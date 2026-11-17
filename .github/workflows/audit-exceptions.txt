@@ -13,3 +13,4 @@
 #
 # Example (commented out):
 #   1244623  minimatch  2027-02-28  # GHSA-g3hv-75wg-m249: DoS on crafted glob patterns; reachable only from ESLint tooling fed with our own config, never from the bundle; owner frontend, reviewed 2026-11-17
+1247710  picomatch  2027-01-31  # ReDoS through repeated extglobs, no fixed release yet (<=4.0.7 is the latest); reachable only from vite/vitest/tinyglobby dev tooling fed with our own globs, never from the bundle; owner frontend, reviewed 2026-11-17
