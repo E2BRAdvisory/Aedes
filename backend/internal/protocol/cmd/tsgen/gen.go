@@ -681,6 +681,25 @@ export interface MessageSpec {
 		b.WriteString(" },\n")
 		out.WriteString(b.String())
 	}
+	out.WriteString("};\n\n")
+
+	out.WriteString(`/** What a receiver applies to a frame of one server to client type; the values are those of the Go registry. */
+export interface S2CLimits {
+  /** Largest envelope, in bytes. */
+  readonly maxBytes: number;
+  /** Deepest JSON nesting of the frame. */
+  readonly maxDepth: number;
+  /** Most JSON tokens (strings, numbers, literals and opening brackets) of the frame. */
+  readonly maxTokens: number;
+}
+
+`)
+	out.WriteString("export const S2C_SPECS: { readonly [K in S2CMessageType]: S2CLimits } = {\n")
+	for _, s := range s2c {
+		maxBytes, lim := s.Limits()
+		out.WriteString("  " + tsString(string(s.Type)) + ": { maxBytes: " + strconv.Itoa(maxBytes) +
+			", maxDepth: " + strconv.Itoa(lim.MaxDepth) + ", maxTokens: " + strconv.Itoa(lim.MaxTokens) + " },\n")
+	}
 	out.WriteString("};\n")
 	return nil
 }

@@ -25,11 +25,11 @@ func TestTsgenDeterministicAndComplete(t *testing.T) {
 		"export type ErrorCode =\n  | \"protocol.bad_json\"", "export type Role =\n  | \"host\"",
 		"export type CollabMsg =", "export const ReservedRoomIDs", "export const EmojiRanges", "export const WbObjectTypes",
 		"export const WbNestedTypes", "export type C2SMessageType =", "export type S2CMessageType =", "export interface C2SPayloadMap",
-		"export interface S2CPayloadMap", "export type PayloadOf<", "export const C2S_SPECS", "export const ERROR_CODES",
+		"export interface S2CPayloadMap", "export type PayloadOf<", "export const C2S_SPECS", "export const S2C_SPECS", "export interface S2CLimits", "export const ERROR_CODES",
 		"version: number /* uint64 */", "export interface Envelope<T extends MessageType = MessageType, P = unknown>", "export type Msg<T extends MessageType", "& { type: T; payload: P };",
 		"export type ClientToServer = { [K in C2SMessageType]: Msg<K, C2SPayloadMap[K]> }[C2SMessageType];",
 		"export type ServerToClient = { [K in S2CMessageType]: Msg<K, S2CPayloadMap[K]> }[S2CMessageType];",
-		"export type ClientType = C2SMessageType;", "export type ServerType = S2CMessageType;", "payload?: P;", "\"wb.object.upsert\": { class: \"request\"",
+		"export type ClientType = C2SMessageType;", "export type ServerType = S2CMessageType;", "payload?: P;", "\"wb.object.upsert\": { class: \"request\"", "\"wb.snapshot\": { maxBytes: 1048576, maxDepth: 32, maxTokens: 524288 }", "\"wb.object.upsert\": { maxBytes: 656384, maxDepth: 18, maxTokens: 100100 }",
 	} {
 		if !strings.Contains(a, want) {
 			t.Errorf("output lacks %q", want)

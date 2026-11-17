@@ -194,7 +194,8 @@ func TestRegistrySpecInvariants(t *testing.T) {
 				t.Errorf("%s: class %s", name, s.Class)
 			}
 			if s.Auth != AuthNone || s.Target != TargetNone || s.Retry || s.Bucket != "" || s.Rate != 0 || s.Burst != 0 ||
-				s.Timeout != 0 || s.Result != nil || len(s.Responses) != 0 || s.MaxBytes != 0 || s.validate != nil {
+				s.Timeout != 0 || s.Result != nil || len(s.Responses) != 0 || s.validate != nil {
+				// MaxBytes and Shape are the receive budget of the copy (TestRegistryS2C*), not a client policy.
 				t.Errorf("%s: a server to client spec carries a client to server policy: %+v", name, s)
 			}
 			if s.New == nil {

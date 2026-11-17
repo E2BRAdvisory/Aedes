@@ -187,7 +187,28 @@ const (
 	TranscribeEnvelopeMaxBytes = TranscribeAudioMaxChars + TranscribeEnvelopeOverhead
 	// WebRTCIceEnvelopeMaxBytes is the envelope limit of webrtc.ice (02 section 1.5).
 	WebRTCIceEnvelopeMaxBytes = 2 << 10
+	// RelayCopyExtraMaxBytes is what the server adds to the copy of a relayed message:
+	// senderId (a UUID), version, authorId, authorName and drawerId of the largest
+	// (whiteboard upsert: about 250 bytes), with room to spare. The server to client Spec of a
+	// relay has the envelope budget of the client to server one plus this.
+	RelayCopyExtraMaxBytes = 1 << 10
+	// OutboundEnvelopeMaxBytes is the largest message that the server writes (02 section 1.5,
+	// "Outbound message size"). It is the budget of the server to client types whose size is
+	// that of room state and not of one client message: session.welcome (up to 16 ICE servers
+	// of 16 URLs), room.joined, lobby.list, poll.list, breakout.state, wb.snapshot (a part is
+	// at most 1 MiB, whole objects only), the ack that carries the result of a list, and
+	// ai.done, whose text is the whole answer and has no limit in the protocol (the provider's
+	// max_tokens bounds it, up to 131072 tokens).
+	OutboundEnvelopeMaxBytes = 1 << 20
+	// OutboundTokensMax is the JSON token budget of those messages: at most one token per two
+	// bytes of the 1 MiB message.
+	OutboundTokensMax = OutboundEnvelopeMaxBytes / 2
 )
+
+// outboundShape is the structural budget of the types with OutboundEnvelopeMaxBytes. A
+// whiteboard object of WbObjectDepthMax levels sits four levels down in wb.snapshot, so the
+// default depth is enough.
+var outboundShape = DecodeLimits{MaxDepth: JSONDepthMax, MaxTokens: OutboundTokensMax}
 
 // ackTimeoutDefault is the client ack timeout of a request that declares none (02 section 3.3).
 const ackTimeoutDefault = 10 * time.Second
@@ -482,6 +503,8 @@ func registerPair(c Spec, n func() Payload) {
 		n = c.New
 	}
 	d := s2c(c.Type, ClassPush, n)
+	// The copy carries what the original does and the members that the server adds.
+	d.MaxBytes, d.Shape = c.EnvelopeMaxBytes()+RelayCopyExtraMaxBytes, c.Shape
 	d.Droppable, d.Relay, d.E2EE = c.Droppable, c.Relay, c.E2EE
 	register(d)
 }
@@ -501,12 +524,12 @@ func init() {
 		responses("session.pong"))
 	register(c2s("session.ice_refresh", ClassRequest, AuthSession, every(60, 2), newOf[SessionICERefresh]).
 		result(newOf[ICEConfig]))
-	register(s2c("session.welcome", ClassResponse, newOf[SessionWelcome]))
+	register(s2c("session.welcome", ClassResponse, newOf[SessionWelcome]).big(OutboundEnvelopeMaxBytes, outboundShape))
 	register(s2c("session.pong", ClassResponse, newOf[SessionPong]))
 	register(s2c("session.error", ClassPush, newOf[SessionError]))
 	register(s2c("session.shutdown", ClassPush, newOf[SessionShutdown]))
 	register(s2c("session.kicked", ClassPush, newOf[SessionKicked]))
-	register(s2c("ack", ClassResponse, newOf[Ack]))
+	register(s2c("ack", ClassResponse, newOf[Ack]).big(OutboundEnvelopeMaxBytes, outboundShape))
 
 	// ---- room (rows 11-24) ----
 	register(c2s("room.join", ClassRequest, AuthSession, perSec(1, 3), newOf[RoomJoin]).
@@ -517,7 +540,7 @@ func init() {
 	register(c2s("room.joinlock.set", ClassRequest, AuthPresenter, rRoomCtl, newOf[RoomJoinLockSet]).retry())
 	register(c2s("room.password.check", ClassRequest, AuthSession, perSec(1, 3), newOf[RoomPasswordCheck]).
 		result(newOf[RoomPasswordCheckResult]))
-	register(s2c("room.joined", ClassResponse, newOf[RoomJoined]))
+	register(s2c("room.joined", ClassResponse, newOf[RoomJoined]).big(OutboundEnvelopeMaxBytes, outboundShape))
 	register(s2c("room.denied", ClassResponse, newOf[RoomDenied]))
 	register(s2c("room.peer.joined", ClassPush, newOf[RoomPeerJoined]))
 	register(s2c("room.peer.left", ClassPush, newOf[RoomPeerLeft]))
@@ -530,7 +553,7 @@ func init() {
 	register(s2c("lobby.waiting", ClassResponse, newOf[LobbyWaiting]))
 	register(s2c("lobby.admitted", ClassPush, newOf[LobbyAdmitted]))
 	register(s2c("lobby.rejected", ClassPush, newOf[LobbyRejected]))
-	register(s2c("lobby.list", ClassPush, newOf[LobbyList]))
+	register(s2c("lobby.list", ClassPush, newOf[LobbyList]).big(OutboundEnvelopeMaxBytes, outboundShape))
 	register(c2s("lobby.accept", ClassRequest, AuthPresenter, rLobby, newOf[LobbyAccept]).
 		retry().target(TargetRequired).result(newOf[LobbyChangedResult]))
 	register(c2s("lobby.reject", ClassRequest, AuthPresenter, rLobby, newOf[LobbyReject]).
@@ -591,7 +614,7 @@ func init() {
 	// ---- whiteboard (rows 55-60) ----
 	register(c2s("wb.snapshot.get", ClassRequest, AuthMember, every(5, 2), newOf[WbSnapshotGet]).
 		timeout(15 * time.Second).result(newOf[WbSnapshotGetResult]))
-	register(s2c("wb.snapshot", ClassPush, newOf[WbSnapshot]).sealed("/objects/*/object"))
+	register(s2c("wb.snapshot", ClassPush, newOf[WbSnapshot]).sealed("/objects/*/object").big(OutboundEnvelopeMaxBytes, outboundShape))
 	registerPair(c2s("wb.object.upsert", ClassRequest, AuthMember, rWb, newOf[WbObjectUpsert]).
 		retry().sealed("/object").result(newOf[WbVersionResult]).
 		big(WbUpsertEnvelopeMaxBytes, DecodeLimits{MaxDepth: WbUpsertDepthMax, MaxTokens: WbUpsertTokensMax}), newOf[WbObjectUpserted])
@@ -643,13 +666,13 @@ func init() {
 	register(c2s("poll.close", ClassRequest, AuthMember, rPoll, newOf[PollRef]).retry())
 	register(c2s("poll.delete", ClassRequest, AuthMember, rPoll, newOf[PollRef]).retry())
 	register(c2s("poll.list", ClassRequest, AuthMember, perSec(1, 3), newOf[PollListRequest]).result(newOf[PollList]))
-	register(s2c("poll.list", ClassPush, newOf[PollList]))
+	register(s2c("poll.list", ClassPush, newOf[PollList]).big(OutboundEnvelopeMaxBytes, outboundShape))
 	register(s2c("poll.update", ClassPush, newOf[PollUpdate]))
 	register(s2c("poll.deleted", ClassPush, newOf[PollDeleted]))
 
 	// ---- breakout (rows 91-101) ----
 	register(c2s("breakout.state", ClassRequest, AuthMember, rBo, newOf[BreakoutStateRequest]).result(newOf[BreakoutState]))
-	register(s2c("breakout.state", ClassPush, newOf[BreakoutStatePush]))
+	register(s2c("breakout.state", ClassPush, newOf[BreakoutStatePush]).big(OutboundEnvelopeMaxBytes, outboundShape))
 	register(c2s("breakout.open", ClassRequest, AuthPresenter, rBo, newOf[BreakoutOpen]).retry().result(newOf[BreakoutOpenResult]))
 	register(c2s("breakout.close", ClassRequest, AuthPresenter, rBo, newOf[BreakoutClose]).retry())
 	register(c2s("breakout.move", ClassRequest, AuthPresenter, rBo, newOf[BreakoutMoveReq]).
@@ -673,7 +696,7 @@ func init() {
 		validated(configuredRule(func(p *AIRequest, v *Validator, o ValidateOptions) error { return p.ValidateMax(v, o.excerptLines()) })))
 	register(c2s("ai.cancel", ClassRequest, AuthMember, perSec(2, 4), newOf[AICancel]))
 	register(s2c("ai.chunk", ClassPush, newOf[AIChunk]).relayed())
-	register(s2c("ai.done", ClassPush, newOf[AIDone]).relayed())
+	register(s2c("ai.done", ClassPush, newOf[AIDone]).relayed().big(OutboundEnvelopeMaxBytes, outboundShape))
 	register(s2c("ai.error", ClassPush, newOf[AIError]).relayed())
 	register(c2s("translate.request", ClassRequest, AuthMember, perMin(20, 5), newOf[TranslateRequest]).
 		timeout(30 * time.Second).result(newOf[TranslateResult]).

@@ -219,10 +219,12 @@ func DecodeEnvelope(data []byte, lim DecodeLimits) (Envelope, error) {
 // yields protocol.too_large, and depth or token counts above the limits yield
 // protocol.bad_json. In the first two cases the returned Envelope carries ID and
 // Type (Payload cleared) so the caller can address its reply; its other fields
-// are unset. Once id and type have both been read (clients send them first) an
-// oversized or unknown frame is rejected without reading or copying the rest of
-// it; otherwise the read limit of the connection (1 MiB + headroom) bounds the
-// work done before the type is known.
+// are unset. The structural scan (depth, tokens, UTF-8) runs over the whole frame
+// before the type is known, and the field walk that follows buffers the frame again
+// (encoding/json.Decoder); the walk stops as soon as id and type are read, so an
+// oversized or unknown frame is not decoded further and no payload is copied out of
+// it. What bounds the work on a frame that is refused is therefore the read limit of
+// the connection (1 MiB + headroom), a small multiple of which is allocated.
 func DecodeEnvelopeFor(data []byte, limitsFor TypeLimitsFunc) (Envelope, error) {
 	return decodeEnvelope(data, DecodeLimits{MaxDepth: JSONDepthMax}, limitsFor)
 }
