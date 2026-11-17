@@ -318,6 +318,8 @@ linters:
           allow:
             - "$gostd"
             - "github.com/E2BRAdvisory/aedes/backend/internal/protocol"
+            # D-10: the only external dependency of protocol (NFC normalisation, 02 section 2.7)
+            - "golang.org/x/text/unicode/norm"
         buildinfo-stdlib-only:
           list-mode: strict
           files: ["**/internal/buildinfo/**", "!$test"]
