@@ -1,0 +1,37 @@
+# The example of Context/Analisi.md section 3, verbatim: it must load unchanged.
+ai:
+  enabled: true
+  default_provider: "local-ollama"
+  allow_user_custom_providers: true   # Permette agli utenti nella UI di configurare il proprio endpoint/chiave
+  request_timeout_seconds: 60
+  max_context_messages: 20
+
+  providers:
+    - id: "local-ollama"
+      name: "Ollama Locale"
+      base_url: "http://127.0.0.1:11434/v1"
+      api_key: "ollama"
+      default_model: "qwen2.5:14b"
+      models: ["qwen2.5:14b", "llama3.3:70b", "gemma2:9b"]
+      system_prompt: "Sei un assistente tecnico integrato in una videoconferenza. Rispondi in modo conciso e strutturato."
+      extra_headers: {}
+
+    - id: "litellm-gateway"
+      name: "LiteLLM / Corporate Router"
+      base_url: "https://llm-proxy.internal.local/v1"
+      api_key: "${LITELLM_API_KEY}"
+      default_model: "gpt-4o-mini"
+      models: [] # Se vuoto, il backend interroga GET {base_url}/models dinamicamente
+      system_prompt: "Sei un assistente per meeting aziendali."
+      extra_headers:
+        X-Source-App: "mirotalk-go"
+
+    - id: "openrouter"
+      name: "OpenRouter Cloud"
+      base_url: "https://openrouter.ai/api/v1"
+      api_key: "${OPENROUTER_API_KEY}"
+      default_model: "anthropic/claude-3.5-sonnet"
+      models: ["anthropic/claude-3.5-sonnet", "openai/gpt-4o", "google/gemini-2.0-flash-001"]
+      extra_headers:
+        HTTP-Referer: "https://meet.example.com"
+        X-Title: "MiroTalk Go"

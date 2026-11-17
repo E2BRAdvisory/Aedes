@@ -25,7 +25,6 @@ type legacyRule struct {
 
 	ignore     string // non-empty: the variable is ignored, this is the reason
 	ignoreWarn bool   // report the ignore at WARN instead of INFO
-	deferred   bool   // recognised, applied by the AI gateway (P3-T01)
 
 	// apply stores v. A non-empty note means "nothing was applied" and is reported at
 	// INFO instead of the usual mapping WARN. nil apply: parse v into target by type.
@@ -260,22 +259,6 @@ var legacyRules = []legacyRule{
 	mapEntry("EMAIL_SUBJECT", "brand.about", "email_subject"),
 }
 
-// legacyAIKeys are the CHATGPT_*, CHAT_TRANSLATION_* and WHISPER_* variables.
-// They map to the ai section exactly as [03] section 2.7 says, which the AI
-// gateway task (P3-T01) implements; until then they are recognised and reported.
-var legacyAIKeys = []struct {
-	key    string
-	secret bool
-}{
-	{"CHATGPT_ENABLED", false}, {"CHATGPT_BASE_PATH", false}, {"CHATGPT_APIKEY", true}, {"CHATGPT_MODEL", false},
-	{"CHATGPT_MAX_TOKENS", false}, {"CHATGPT_TEMPERATURE", false}, {"CHATGPT_REASONING_EFFORT", false},
-	{"CHAT_TRANSLATION_ENABLED", false}, {"CHAT_TRANSLATION_BASE_PATH", false}, {"CHAT_TRANSLATION_APIKEY", true},
-	{"CHAT_TRANSLATION_MODEL", false}, {"CHAT_TRANSLATION_REASONING_EFFORT", false}, {"CHAT_TRANSLATION_MAX_CHARS", false},
-	{"CHAT_TRANSLATION_MAX_TOKENS", false}, {"CHAT_TRANSLATION_RATE_LIMIT", false},
-	{"WHISPER_ENABLED", false}, {"WHISPER_BASE_PATH", false}, {"WHISPER_API_KEY", true}, {"WHISPER_MODEL", false},
-	{"WHISPER_LANGUAGE", false}, {"WHISPER_SEGMENT_SECONDS", false}, {"WHISPER_MAX_AUDIO_BYTES", false},
-}
-
 // legacyFieldFamilies are the variables Appendix B names only by prefix and that map onto a
 // typed section: PREFIX_X goes to <target>x when the schema has such a key; otherwise a WARN
 // says there is no equivalent. ignore lists the suffixes that are known to be unused.
@@ -354,8 +337,8 @@ func (s *state) applyLegacy() {
 		if a.secret {
 			handled[a.key+"_FILE"] = true
 		}
-		s.applyLegacyRule(legacyRule{key: a.key, secret: a.secret, deferred: true})
 	}
+	s.applyLegacyAI() // legacy_ai.go
 	for _, r := range legacyButtonRows {
 		handled[r.env] = true
 		s.applyLegacyButton(r)
@@ -364,13 +347,11 @@ func (s *state) applyLegacy() {
 }
 
 func (s *state) applyLegacyRule(r legacyRule) {
-	if r.ignore != "" || r.deferred {
+	if r.ignore != "" {
 		if s.env[r.key] == "" && s.env[r.key+"_FILE"] == "" {
 			return
 		}
 		switch {
-		case r.deferred:
-			s.warn(r.key, "legacy MiroTalk env recognised; the AI settings are applied by the AI gateway, which this build does not include yet")
 		case r.ignoreWarn:
 			s.warn(r.key, "legacy MiroTalk env ignored: "+r.ignore)
 		default:

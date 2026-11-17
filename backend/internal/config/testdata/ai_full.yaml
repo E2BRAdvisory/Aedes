@@ -1,0 +1,131 @@
+# The annotated reference block of [03] section 2.2, verbatim: every key at its documented value.
+ai:
+  enabled: true                       # master switch; false hides every AI feature (UI + endpoints → 503 ai.disabled)
+  default_provider: "local-ollama"     # must reference providers[].id with the "chat" capability
+  allow_user_custom_providers: false   # Analisi.md §3 key, kept as alias of byok.enabled (see 2.5 V7)
+  request_timeout_seconds: 60          # time-to-first-byte budget for upstream (header timeout); per-provider `timeout` overrides
+  max_stream_seconds: 300              # hard cap on a single streamed response
+  stream_idle_timeout_seconds: 60      # max gap between two upstream SSE events (reasoning models may think long)
+  max_context_messages: 20             # max user/assistant messages forwarded (client history or room AI thread)
+  max_message_chars: 8000              # per message content cap after normalization
+  max_meeting_instructions_chars: 2000 # cap for the user's "meeting system prompt" (tier-3 instructions)
+  log_content: false                   # NEVER true in production; forced false unless AEDES_DEV=1
+  expose_upstream_errors: byok_only    # none | byok_only | all — sanitized upstream message in error.details
+  hot_reload: false                    # reload the ai: block on SIGHUP (+ optional mtime polling)
+  hot_reload_poll_seconds: 0           # 0 = SIGHUP only
+
+  byok:
+    enabled: false                     # users may supply base_url + key per request ("Custom endpoint" tab)
+    allowed_base_url_patterns: []      # empty = any public endpoint passing the SSRF guard
+      # examples:
+      # - "https://api.openai.com/v1"
+      # - "https://openrouter.ai/api/v1"
+      # - "https://*.groq.com/openai/v1"
+      # - "https://llm.corp.example/**"
+    deny_private_networks: true        # reject loopback/private/link-local/CGNAT/metadata after DNS resolution
+    allow_http: false                  # allow plain http:// BYOK endpoints (key would travel in clear!)
+    allowed_ports: [443]               # 80 is added automatically when allow_http is true
+    max_key_length: 512
+    default_headers:                   # operator-defined headers added to every BYOK upstream request
+      X-Title: "Aedes"
+    models_probe: true                 # /test and /providers/custom/models may call GET {base_url}/models
+
+  rate_limits:                         # token buckets; rate = requests per minute, burst = bucket size
+    per_peer:   { rate: 6,  burst: 3, concurrent_streams: 2 }   # = 02 catalog limit of ai.request (6/min, burst 3)
+    per_room:   { rate: 60, burst: 10, concurrent_streams: 4, max_output_tokens_per_hour: 200000 }
+    per_ip:     { rate: 30, burst: 10 }
+    test:       { rate: 5,  burst: 2 }  # /api/v1/ai/test and BYOK model probing, per peer
+
+  capabilities:
+    chat:
+      enabled: true
+      provider: ""                     # "" = default_provider
+      model: ""                        # "" = provider default_model
+      allow_broadcast: true            # "@ai" answers shared with the whole room (via WS)
+      room_context: ai_thread          # none | ai_thread | ai_thread_and_excerpts (see §5.1)
+      max_excerpt_messages: 20         # chat excerpt lines a client may attach to ai.request (max 20; total ≤ 16 KiB, fixed)
+    translate:
+      enabled: false
+      provider: ""                     # "" = default_provider; must have the "translate" capability
+      model: ""
+      max_chars: 1000                  # MiroTalk CHAT_TRANSLATION_MAX_CHARS
+      max_tokens: 1000
+      reasoning_effort: "none"
+      rate_per_minute: 20              # per peer, MiroTalk CHAT_TRANSLATION_RATE_LIMIT
+      languages: []                    # empty = the built-in 35-language catalogue (§5.2); otherwise a subset of codes
+    transcribe:
+      enabled: false
+      provider: ""                     # must have the "transcribe" capability
+      model: "whisper-1"
+      language: ""                     # ISO-639-1 hint; "" = auto-detect
+      segment_seconds: 3               # advertised to clients in session.welcome.features (02)
+      max_audio_bytes: 26214400        # 25 MiB hard cap (REST); WS cap is min(this, 02's envelope cap)
+      timeout_seconds: 30
+      rate_per_minute: 40              # per peer
+      response_format: verbose_json    # needed for the segment-based filter
+      hallucination_filter:
+        enabled: true
+        phrases: []                    # extra normalized phrases appended to the built-in list
+        no_speech_prob_threshold: 0.6  # drop if avg no_speech_prob >  threshold
+        avg_logprob_threshold: -0.4    #   AND avg avg_logprob      <  threshold
+    summarize:
+      enabled: true
+      provider: ""
+      model: ""
+      max_input_chars: 120000          # after trimming; longer inputs use map-reduce up to max_chunks
+      max_chunks: 4
+      max_tokens: 2000
+      presenter_only: true             # only presenters/hosts may summarize (cost control)
+      rate_per_10_minutes: 3           # per room
+
+  providers:
+    - id: "local-ollama"               # ^[a-z0-9][a-z0-9-]{0,62}$ ; "custom" is reserved for BYOK
+      name: "Ollama (local)"
+      base_url: "http://127.0.0.1:11434/v1"
+      api_key: ""                      # optional; "${OLLAMA_API_KEY}" style interpolation supported
+      api_key_file: ""                 # alternative: read key from file (Docker/K8s secrets); mutually exclusive with api_key
+      default_model: "qwen2.5:14b"
+      models: ["qwen2.5:14b", "llama3.3:70b", "gemma2:9b"]   # non-empty = static allowlist; empty = discover via GET /models
+      allow_any_model: false           # if true, requests may name models not in the list/discovery
+      system_prompt: "You are a concise technical assistant inside a video meeting."
+      extra_headers: {}                # values are secrets (redacted)
+      timeout: "60s"                   # overrides request_timeout_seconds
+      max_tokens: 1000                 # cap AND default
+      temperature: 0.2                 # default when the client omits it
+      top_p: 1.0
+      reasoning_effort: ""             # "" | none | minimal | low | medium | high | xhigh | max (sent only when non-empty)
+      token_param: max_tokens          # max_tokens | max_completion_tokens (OpenAI reasoning models need the latter)
+      capabilities: [chat, translate, summarize, models]
+      tls:
+        ca_file: ""                    # extra CA for private PKI
+        insecure_skip_verify: false    # discouraged; logs a WARN at start-up
+
+    - id: "litellm-gateway"
+      name: "LiteLLM / Corporate Router"
+      base_url: "https://llm-proxy.internal.local/v1"
+      api_key: "${LITELLM_API_KEY}"
+      default_model: "gpt-4o-mini"
+      models: []
+      system_prompt: "You are an assistant for business meetings."
+      extra_headers:
+        X-Source-App: "aedes"
+      capabilities: [chat, translate, summarize, models]
+
+    - id: "openrouter"
+      name: "OpenRouter Cloud"
+      base_url: "https://openrouter.ai/api/v1"
+      api_key: "${OPENROUTER_API_KEY}"
+      default_model: "anthropic/claude-3.5-sonnet"
+      models: ["anthropic/claude-3.5-sonnet", "openai/gpt-4o", "google/gemini-2.0-flash-001"]
+      extra_headers:
+        HTTP-Referer: "https://meet.example.com"
+        X-Title: "Aedes"
+      capabilities: [chat, summarize, models]
+
+    - id: "speaches"
+      name: "Speaches (faster-whisper, local)"
+      base_url: "http://speaches:8000/v1"
+      api_key: ""
+      default_model: "Systran/faster-whisper-small"
+      models: ["Systran/faster-whisper-small"]
+      capabilities: [transcribe]

@@ -142,11 +142,9 @@ func legacyCases() []legacyCase {
 		{key: "APP_SWITCHER_ENABLED", env: list("APP_SWITCHER_ENABLED=true"), check: func(c *Config) any { return c.Brand.AppSwitcher["enabled"] }, want: "true", level: LevelWarn},
 		{key: "WHO_ARE_YOU_HEADING", env: list("WHO_ARE_YOU_HEADING=Who?"), check: func(c *Config) any { return c.Brand.Pages.WhoAreYou["heading"] }, want: "Who?", level: LevelWarn},
 	}
-	// CHATGPT_*, CHAT_TRANSLATION_* and WHISPER_* follow [03] 2.7, which the AI gateway task
-	// (P3-T01) implements; until then each key is recognised and reported, never applied.
-	for _, a := range legacyAIKeys {
-		cases = append(cases, legacyCase{key: a.key, env: list(a.key + "=SENTINEL-value"), level: LevelWarn, note: "AI gateway"})
-	}
+	// CHATGPT_*, CHAT_TRANSLATION_* and WHISPER_* follow [03] 2.7 (legacy_ai.go); their cases,
+	// one per key with the companion variables each needs, are in legacy_ai_test.go.
+	cases = append(cases, aiLegacyCases()...)
 	return cases
 }
 
@@ -309,11 +307,12 @@ func TestLegacyPlaceholdersAreRefused(t *testing.T) {
 }
 
 func TestLegacyOpenAIPlaceholderKeyIsNeverApplied(t *testing.T) {
+	// The template value of MiroTalk's .env is treated as "no key" ([03] 2.7), with a WARN.
 	cfg, warns, errs := legacyOnly(t, nil, "CHATGPT_ENABLED=true", "CHATGPT_APIKEY=YourOpenAiApiKey")
-	if len(errs) != 0 || cfg.AI.Enabled {
-		t.Fatalf("errs=%v enabled=%v", errs, cfg.AI.Enabled)
+	if len(errs) != 0 || prov(cfg, "legacy-chatgpt").APIKey.IsSet() {
+		t.Fatalf("errs=%v provider=%+v", errs, prov(cfg, "legacy-chatgpt"))
 	}
-	if !hasWarning(warns, LevelWarn, "CHATGPT_APIKEY", "AI gateway") {
+	if !hasWarning(warns, LevelWarn, "CHATGPT_APIKEY", "placeholder") {
 		t.Fatalf("%v", warns)
 	}
 }

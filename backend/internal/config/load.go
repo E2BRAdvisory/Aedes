@@ -57,14 +57,21 @@ func (w Warning) String() string {
 type FieldError struct {
 	Path string
 	Msg  string
+	// Code is the stable machine-readable code of the rule that failed ([03] section 2.5,
+	// e.g. "ai.provider.id_invalid"); empty for problems that have none.
+	Code string
 }
 
 // Error implements error.
 func (e *FieldError) Error() string {
-	if e.Path == "" {
-		return e.Msg
+	msg := e.Msg
+	if e.Code != "" {
+		msg = e.Code + ": " + msg
 	}
-	return e.Path + ": " + e.Msg
+	if e.Path == "" {
+		return msg
+	}
+	return e.Path + ": " + msg
 }
 
 // Error is the error returned by Load: every problem found, not only the first.
@@ -116,6 +123,9 @@ func (s *state) warn(key, msg string) { s.warns = append(s.warns, Warning{LevelW
 func (s *state) info(key, msg string) { s.warns = append(s.warns, Warning{LevelInfo, key, msg}) }
 func (s *state) errorf(path, format string, args ...any) {
 	s.errs = append(s.errs, &FieldError{Path: path, Msg: fmt.Sprintf(format, args...)})
+}
+func (s *state) errorc(path, code, format string, args ...any) {
+	s.errs = append(s.errs, &FieldError{Path: path, Code: code, Msg: fmt.Sprintf(format, args...)})
 }
 
 // Load resolves the configuration. Precedence, later wins:
@@ -169,6 +179,7 @@ func LoadWithFlags(path string, env []string, flags Flags) (*Config, []Warning, 
 	s.applyEnv()
 	s.applyFlags(flags)
 	s.normalize()
+	s.normalizeAI()
 
 	// Validate the state reached so far even when an earlier step failed: every problem
 	// is reported in one pass ([01] 6.3). A key that failed to load keeps its default, so
@@ -176,6 +187,7 @@ func LoadWithFlags(path string, env []string, flags Flags) (*Config, []Warning, 
 	errs, warns := validate(s.cfg)
 	s.errs = append(s.errs, errs...)
 	s.warns = append(s.warns, warns...)
+	s.resolveAIKeyFiles()
 	if len(s.errs) > 0 {
 		return nil, s.warns, &Error{Errs: s.errs}
 	}
@@ -285,11 +297,7 @@ func checkKeys(n *yaml.Node, t reflect.Type, path string, s *state) {
 			return // type errors are reported by the decoder
 		}
 		fields := make(map[string]reflect.Type, t.NumField())
-		for i := range t.NumField() {
-			if f := t.Field(i); f.IsExported() && yamlName(f) != "" {
-				fields[yamlName(f)] = f.Type
-			}
-		}
+		collectFields(t, fields)
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
 			if isMergeKey(k) {
@@ -328,6 +336,20 @@ func checkKeys(n *yaml.Node, t reflect.Type, path string, s *state) {
 				// Nested open sections (themes.presets.<name>) are checked too.
 				checkKeys(n.Content[i+1], t.Elem(), p, s)
 			}
+		}
+	}
+}
+
+// collectFields maps the YAML key of every field of t to its type, flattening inline structs.
+func collectFields(t reflect.Type, into map[string]reflect.Type) {
+	for i := range t.NumField() {
+		f := t.Field(i)
+		switch {
+		case !f.IsExported():
+		case isInlineField(f):
+			collectFields(f.Type, into)
+		case yamlName(f) != "":
+			into[yamlName(f)] = f.Type
 		}
 	}
 }

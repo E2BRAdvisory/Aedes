@@ -88,6 +88,7 @@ func validate(c *Config) ([]error, []Warning) {
 	v.integrations(c)
 	v.notify(c)
 	v.gif(c)
+	v.ai(c)
 	v.geoip(c)
 	v.observability(c)
 	v.links(c)

@@ -115,6 +115,7 @@ func Default() *Config {
 		Notify: NotifyConfig{
 			Email: EmailConfig{SMTP: SMTPConfig{Port: 587}},
 		},
+		AI: defaultAI(), // [03] 2.2; off, no provider
 		GIF: GIFConfig{
 			Limit:         24,     // [04] GifLimit default 24, max 50
 			ContentFilter: "high", // [04] /api/v1/gif/search: default high

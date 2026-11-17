@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,7 +22,9 @@ const maxSecretFileBytes = 64 << 10
 const envPrefix = "AEDES_"
 
 // Environment variables with the AEDES_ prefix that are not configuration keys.
-// AEDES_AI_* belongs to the AI gateway (P3-T01) and AEDES_E2E_* to the test harness.
+// AEDES_E2E_* belongs to the test harness. AEDES_AI_* are real keys: the scalar ones are
+// ordinary leaves, the per-provider ones (AEDES_AI_PROVIDERS_<ID>_<FIELD>) and the
+// default-headers map are resolved by env_ai.go.
 var (
 	nonKeyEnv = map[string]bool{
 		"AEDES_CONFIG":              true,
@@ -28,7 +32,7 @@ var (
 		"AEDES_DEV":                 true,
 		"AEDES_SPEC_DIR":            true,
 	}
-	nonKeyEnvPrefixes = []string{"AEDES_AI_", "AEDES_E2E_"}
+	nonKeyEnvPrefixes = []string{"AEDES_E2E_"}
 )
 
 var (
@@ -71,9 +75,24 @@ func yamlName(f reflect.StructField) string {
 	return name
 }
 
+// isInlineField reports whether f is an embedded struct whose keys belong to the parent mapping
+// (`yaml:",inline"`).
+func isInlineField(f reflect.StructField) bool {
+	_, opts, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+	return f.Anonymous && f.Type.Kind() == reflect.Struct && slices.Contains(strings.Split(opts, ","), "inline")
+}
+
+// envElsewhere lists the open sections whose environment overrides env_ai.go resolves with
+// their own rules (header names are canonicalised, not lower-cased).
+var envElsewhere = map[string]bool{"ai.byok.default_headers": true}
+
 func walkLeaves(t reflect.Type, path string, index []int, out *[]leaf) {
 	for i := range t.NumField() {
 		f := t.Field(i)
+		if f.IsExported() && isInlineField(f) {
+			walkLeaves(f.Type, path, append(append([]int(nil), index...), i), out)
+			continue
+		}
 		name := yamlName(f)
 		if !f.IsExported() || name == "" {
 			continue
@@ -81,6 +100,9 @@ func walkLeaves(t reflect.Type, path string, index []int, out *[]leaf) {
 		p := name
 		if path != "" {
 			p = path + "." + name
+		}
+		if envElsewhere[p] {
+			continue
 		}
 		idx := append(append([]int(nil), index...), i)
 		envName := envPrefix + strings.ToUpper(strings.ReplaceAll(p, ".", "_"))
@@ -93,7 +115,9 @@ func walkLeaves(t reflect.Type, path string, index []int, out *[]leaf) {
 			walkLeaves(ft, p, idx, out)
 		case isScalarKind(ft.Kind()):
 			*out = append(*out, l)
-		case ft.Kind() == reflect.Slice && ft.Elem().Kind() == reflect.String:
+		case ft.Kind() == reflect.Pointer && isScalarKind(ft.Elem().Kind()):
+			*out = append(*out, l) // optional scalar: nil means "not set"
+		case ft.Kind() == reflect.Slice && (ft.Elem().Kind() == reflect.String || ft.Elem().Kind() == reflect.Int):
 			*out = append(*out, l)
 		case ft.Kind() == reflect.Map && ft.Key().Kind() == reflect.String &&
 			(ft.Elem().Kind() == reflect.String || ft.Elem().Kind() == reflect.Bool):
@@ -122,6 +146,14 @@ func fieldOf(cfg *Config, l leaf) reflect.Value {
 
 // setValue parses raw into v according to v's type. Error messages never contain raw.
 func setValue(v reflect.Value, raw string) error {
+	if v.Kind() == reflect.Pointer {
+		nv := reflect.New(v.Type().Elem())
+		if err := setValue(nv.Elem(), raw); err != nil {
+			return err
+		}
+		v.Set(nv)
+		return nil
+	}
 	if v.CanAddr() {
 		if ev, ok := v.Addr().Interface().(envValue); ok {
 			return ev.setFromEnv(raw)
@@ -166,6 +198,18 @@ func setValue(v reflect.Value, raw string) error {
 		list, err := splitList(raw)
 		if err != nil {
 			return err
+		}
+		if v.Type().Elem().Kind() == reflect.Int {
+			ints := make([]int, 0, len(list))
+			for _, e := range list {
+				n, perr := strconv.Atoi(e)
+				if perr != nil {
+					return errors.New("invalid integer list")
+				}
+				ints = append(ints, n)
+			}
+			v.Set(reflect.ValueOf(ints))
+			return nil
 		}
 		v.Set(reflect.ValueOf(list))
 	default:
@@ -231,17 +275,27 @@ func (s *state) lookup(name string, secret bool) (string, bool, error) {
 func readSecretFile(path string) (string, error) {
 	f, err := os.Open(path) // #nosec G304 -- the path is operator-provided by design (*_FILE indirection)
 	if err != nil {
-		return "", fmt.Errorf("open secret file: %w", err)
+		return "", secretFileError(err)
 	}
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxSecretFileBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("read secret file: %w", err)
+		return "", secretFileError(err)
 	}
 	if len(data) > maxSecretFileBytes {
 		return "", fmt.Errorf("secret file larger than %d bytes", maxSecretFileBytes)
 	}
 	return strings.TrimSpace(string(data)), nil
+}
+
+// secretFileError classifies a failure without wrapping it: the OS error carries the path,
+// and a secret pasted into a *_FILE setting by mistake must never reach an error, a log line
+// or the reload status. The caller names the configuration key.
+func secretFileError(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return errors.New("secret file not found")
+	}
+	return errors.New("secret file not readable")
 }
 
 // applyEnv applies the AEDES_<SECTION>_<KEY> overrides (step 5 of the precedence).
@@ -304,6 +358,8 @@ func (s *state) applyEnv() {
 			break
 		}
 	}
+
+	s.applyEnvAI(known)
 
 	for _, name := range names {
 		if !strings.HasPrefix(name, envPrefix) || known[name] || nonKeyEnv[name] || s.referenced[name] {
