@@ -1,0 +1,16 @@
+# Aedes CI: explicit quarantine list (P6-T03, SR-6).
+#
+# A test listed here is SKIPPED by the matching CI suite (and announced with a ::notice:: line in the job log).
+# The list is empty on purpose: a test enters it only through a reviewed change, and leaves it as soon as the flake
+# is fixed. CI never retries anything except the e2e job (max 1 retry).
+#
+# Format, one entry per line:   <suite> <pattern>   # reason, owner, date
+#   go    regular expression passed to `go test -skip`; anchor it yourself (e.g. ^TestFoo$). `go test -skip` splits
+#         its regex on "/" (one regex per subtest level), so a go entry may NOT contain "/": list the top-level test.
+#   e2e   regular expression passed to `playwright test --grep-invert` (matched against the full test title).
+# The trailing comment "# reason, owner, date" is MANDATORY: a line without it makes the CI job fail with an error
+# pointing at the line (so does an unknown suite, an empty pattern or a go entry with "/"). The first "#" always
+# starts the comment: do not use it inside a pattern. Blank lines and lines starting with # are ignored.
+#
+# Example (commented out):
+#   e2e  glare \(two peers\)   # flaky on 2-vCPU runners, owner: qa, 2026-11-17
