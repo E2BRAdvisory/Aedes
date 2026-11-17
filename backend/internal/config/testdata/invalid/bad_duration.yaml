@@ -1,0 +1,4 @@
+auth:
+  secret: b49ea6e2964187be1304358f49de46d3581c4a1692c247a159e4db3eb2a834c9
+room:
+  idle_ttl: soon

@@ -1,0 +1,194 @@
+# Exercises every section of the schema. Secrets that are not fixture-only come
+# from the environment, as in a real deployment.
+server:
+  listen: 0.0.0.0:9090
+  public_url: https://meet.example.com
+  tls:
+    cert_file: /etc/aedes/tls.crt
+    key_file: /etc/aedes/tls.key
+  trusted_proxies: [10.0.0.0/8, 127.0.0.1]
+  shutdown_timeout: 20s
+
+log:
+  level: warn
+  format: json
+  anonymize_ip: true
+  hash_room_ids: true
+
+http:
+  cors:
+    origins: [https://app.example.com]
+  embed:
+    origins: [https://partner.example.org]
+  csp:
+    extra_img_src: [https://cdn.example.com]
+  ip_allow: [192.0.2.0/24, 2001:db8::/32]
+  compression: false
+
+auth:
+  secret: ${AEDES_TEST_AUTH_SECRET}
+  host_users: "alice:0e3f9a1c77d4:Alice:standup*|retro,bob:6d1a90b2c5e8"
+  presenters: [alice@example.com]
+  jwt:
+    issuer: https://issuer.example.com
+    audience: aedes
+    jwks_url: https://issuer.example.com/jwks.json
+    ttl: 2h
+  token:
+    max_ttl: 3d
+  oidc:
+    enabled: true
+    issuer: https://issuer.example.com
+    client_id: aedes-web
+    client_secret: ${AEDES_TEST_OIDC_SECRET}
+    redirect_url: https://meet.example.com/auth/callback
+    lock_name: true
+    allowed_domains: [example.com]
+    required: true
+    allowed_redirect_hosts: [meet.example.com]
+
+access:
+  host_protected: true
+  user_auth: false
+  allow_create_for_auth_users: true
+  default:
+    mode: [open]
+  rules:
+    - match: "board-*"
+      mode: [password]
+      password_hash: "$2y$12$UbpOfFFi2tcx2xB2zIvYXuO7UEJmzauxAu5IBaGOzEl7sl4p0iO0."
+    - match: "staff"
+      mode: [oidc]
+
+turn:
+  stun_urls: ["stun:stun.example.com:3478"]
+  turn_urls: ["turn:turn.example.com:3478?transport=udp", "turns:turn.example.com:5349"]
+  secret: ${AEDES_TEST_TURN_SECRET}
+  credential_ttl: 6h
+  realm: example.com
+  force_relay: true
+  icetest_public: false
+
+room:
+  max_participants: 4
+  unique_names: false
+  single_session_per_identity: true
+  max_active_rooms: 100
+  idle_ttl: 2m
+  reaper_interval: 30s
+  host_reelection: false
+  lobby_default: true
+  time_limit: 90m
+  max_duration: 120m
+  bans_max: 50
+  ban_by_ip: true
+  polls: {max: 5, options_max: 6}
+  breakout: {enabled: false, max_rooms: 5, max_minutes: 60}
+  annotations: {max_shapes: 100, max_texts: 50}
+  whiteboard: {max_objects: 500, max_object_bytes: 262144, max_bytes: 8388608}
+
+signaling:
+  ping_interval: 15
+  pong_timeout: 10s
+  resume_grace: 45s
+  compression: no_context_takeover
+  outbound_queue: {messages: 256, bytes: 2097152}
+  max_conns_per_ip: 10
+  allowed_origins: [https://extra.example.com]
+
+ratelimit:
+  http:
+    login: {max: 3, window: 10m, burst: 3}
+    gif: {max: 10, window: 1m, burst: 5}
+  ws:
+    violations_max: 50
+
+api:
+  keys:
+    - name: ci
+      key: 982cbc88f5b01a5e9011e309ffd85d368f410cac4c98b113f7bf4d42c9823fc2
+  disabled: [meetings]
+  show_active_rooms: true
+  active_rooms_auth: required
+
+webhook:
+  enabled: true
+  url: https://hooks.example.com/aedes
+  secret: 42adc5291a833b29c9cf9b0da3597568c4c24a569ff7d0838f8aa9e2a77eba85
+  events: [join, disconnect]
+  workers: 2
+
+integrations:
+  slack:
+    enabled: true
+    signing_secret: 055d7501748445863a08a01a48959f4f190cf920ab322187e6c4c1359bbd44c0
+  mattermost:
+    enabled: true
+    server_url: https://chat.example.com
+    token: 32b505a716a9ae6c3e7cbf44edc3a91407b03db197613b3b01236db655bbaa4b
+    commands: [aedes]
+
+notify:
+  email:
+    enabled: true
+    smtp: {host: smtp.example.com, port: 465, user: aedes, password: 7c2e51d09ab3f648, from: aedes@example.com}
+    to: [ops@example.com]
+
+ai:
+  enabled: false
+
+gif:
+  enabled: true
+  klipy_key: 3d5a8e0f61b94c27
+  limit: 12
+  content_filter: high
+
+geoip:
+  enabled: true
+  url_template: https://geo.example.com/{ip}
+
+observability:
+  metrics:
+    enabled: true
+    listen: 127.0.0.1:9100
+  sentry:
+    enabled: false
+    traces_sample_rate: 0.1
+
+stats:
+  enabled: true
+  src: https://stats.example.com/script.js
+  website_id: 1f0a3b0e-5d2c-4c43-9d3a-0a1b2c3d4e5f
+
+tunnel:
+  enabled: false
+
+survey:
+  enabled: true
+  url: https://survey.example.com/${AEDES_TEST_SURVEY_PATH:-default}
+
+redirect:
+  enabled: true
+  url: https://example.com/bye
+
+brand:
+  default_language: pt-BR
+  app:
+    name: Example Meet
+    title: "Example: meetings"
+  og: {title: Example Meet}
+  html:
+    injection: false
+  pages:
+    waiting_room:
+      music_url: https://cdn.example.com/waiting.mp3
+
+themes:
+  default: light
+  presets:
+    ocean: {"--accent-primary": "#1d6fa5"}
+
+buttons:
+  main: {pip: false}
+  remote: {audio_click_allowed: true}
+  ai: {chat: true}

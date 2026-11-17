@@ -1,0 +1,3 @@
+# Long and with plenty of distinct symbols, but one 16-byte block repeated.
+auth:
+  secret: 9f2c61ab07d4e3589f2c61ab07d4e3589f2c61ab07d4e358

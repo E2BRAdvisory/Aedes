@@ -1,0 +1,230 @@
+# Aedes reference configuration (annotated).
+#
+# Copy to config.yaml and adjust. Precedence, later wins:
+#   built-in defaults -> this file -> ${VAR} interpolation of string values ->
+#   legacy MiroTalk env vars (only for keys not set here; AEDES_COMPAT_MIROTALK_ENV=false disables) ->
+#   AEDES_<SECTION>_<KEY> environment variables -> flags (--config, --listen, --log-level).
+#
+# * Every key below can be overridden from the environment: nested keys are joined with "_"
+#   (room.max_participants -> AEDES_ROOM_MAX_PARTICIPANTS). Lists are comma-separated.
+# * Every secret also accepts the _FILE form (AEDES_AUTH_SECRET_FILE=/run/secrets/aedes_auth),
+#   which reads the value from a file; setting both forms is an error.
+# * "${VAR}" and "${VAR:-default}" are expanded inside string values; write "$${" for a literal "${".
+# * Durations accept "90s", "12h", "7d" or a plain integer (seconds).
+# * Unknown keys are an error (reported with their full path); the server refuses to start with
+#   a weak or placeholder secret and lists every problem at once.
+#
+# SECRETS ARE NOT SET IN THIS FILE. Provide them through the environment (see docker-compose):
+#   AEDES_AUTH_SECRET   root secret, at least 32 bytes of random data:  openssl rand -hex 32
+#   AEDES_TURN_SECRET   coturn static-auth-secret (use-auth-secret), same value as in coturn.conf
+
+server:
+  listen: ":3000"                  # host:port; override with --listen
+  public_url: ${AEDES_SERVER_PUBLIC_URL:-http://localhost:3000}   # externally visible base URL
+  # tls:                           # terminate TLS in the process (leave unset behind a reverse proxy)
+  #   cert_file: /etc/aedes/tls.crt
+  #   key_file: /etc/aedes/tls.key
+  trusted_proxies: []              # IPs/CIDRs whose X-Forwarded-* headers are believed, e.g. [10.0.0.0/8]
+  shutdown_timeout: 10s            # graceful shutdown budget (hard exit after it)
+
+log:
+  level: info                      # debug | info | warn | error; override with --log-level
+  format: json                     # json | text
+  anonymize_ip: false              # truncate client IPs in logs
+  hash_room_ids: false             # log a hash of the room id instead of the slug
+
+http:
+  cors:
+    origins: []                    # extra origins allowed on /api/v1 (same-origin needs none)
+  embed:
+    origins: []                    # origins allowed to frame the app (frame-ancestors); no wildcard
+  ip_allow: []                     # when set, only these IPs/CIDRs may reach any route
+  compression: true
+
+auth:
+  # secret: provided by AEDES_AUTH_SECRET (never commit it).
+  # host_users:                    # accounts allowed to host when access.host_protected is true
+  #   - username: alice            # compact form also works: "alice:password:Alice:room1|room2,bob:password"
+  #     password: "<password or bcrypt hash>"   # the MiroTalk defaults (username/password) are refused
+  #     display_name: Alice
+  #     allowed_rooms: ["*"]
+  presenters: []                   # verified identities (email or subject, "*" = anyone) that join as presenter
+  jwt:
+    audience: aedes                # expected "aud" of peer JWTs
+    ttl: 1h                        # lifetime of tokens issued by the server (must be <= token.max_ttl)
+    # issuer: https://issuer.example.com   # for externally issued peer JWTs
+    # audience: aedes
+    # jwks_url: https://issuer.example.com/.well-known/jwks.json   # RS256 verification keys
+  token:
+    max_ttl: 7d
+  oidc:
+    enabled: false
+    # issuer: https://issuer.example.com
+    # client_id: aedes
+    # client_secret: provided by AEDES_AUTH_OIDC_CLIENT_SECRET
+    # redirect_url: https://meet.example.com/auth/callback
+    # lock_name: true              # force the display name to the verified OIDC name
+    # allowed_domains: [example.com]
+    # required: false              # guard the landing/newcall/activeRooms pages behind a login
+
+access:
+  host_protected: false            # only authenticated hosts may create rooms (needs auth.host_users or OIDC)
+  user_auth: false                 # every joiner must log in
+  allow_create_for_auth_users: false
+  default:
+    mode: [open]                   # open | password | jwt | oidc, composable
+  # rules:                         # first match wins
+  #   - match: "board-*"           # glob on the room id
+  #     mode: [oidc, jwt]          # any-of
+  #   - match: "ops-*"
+  #     mode: [password]
+  #     password_hash: "<bcrypt hash>"   # e.g. htpasswd -nbBC 12 x <password> | cut -d: -f2; plain text is refused
+
+turn:
+  # Ephemeral credentials (HMAC of turn.secret, coturn use-auth-secret) are issued at join time.
+  stun_urls: []                    # empty: no third party is contacted. Example: ["stun:stun.l.google.com:19302"]
+  turn_urls: ["turn:${AEDES_TURN_HOST:-localhost}:3478"]   # must match your coturn; "turns:" for TLS
+  # secret: provided by AEDES_TURN_SECRET (required while turn_urls is set)
+  credential_ttl: 12h
+  realm: aedes
+  force_relay: false               # relay-only ICE (needs turn_urls)
+  icetest_public: false            # let anonymous visitors use /icetest
+
+room:
+  max_participants: 8              # full-mesh: the practical limit is 4-8
+  unique_names: true
+  single_session_per_identity: false
+  max_active_rooms: 0              # 0 = unlimited
+  idle_ttl: 60s                    # empty rooms are closed after this
+  reaper_interval: 15s
+  first_joiner_presenter: true
+  host_reelection: true            # promote another peer when the host leaves
+  lobby_default: false
+  time_limit: 0s                   # 0 = no limit; counted from the first presenter joining
+  max_duration: 0s                 # upper bound for the per-room duration a presenter may request
+  bans_max: 500
+  ban_enabled: true
+  ban_by_ip: false
+  expose_client_info: true         # share self-declared browser/OS names with the room members
+  hub_queue: 1024
+  polls: {max: 20, options_max: 10}
+  breakout: {enabled: true, max_rooms: 20, max_minutes: 240}
+  annotations: {max_shapes: 500, max_texts: 200}
+  whiteboard: {max_objects: 2000, max_object_bytes: 524288, max_bytes: 16777216}
+
+signaling:
+  ping_interval: 15s
+  pong_timeout: 10s
+  write_timeout: 10s
+  resume_grace: 30s                # a dropped session stays resumable this long
+  outbound_queue: {messages: 512, bytes: 4194304}
+  max_frame_bytes: 1064960
+  max_conns_per_ip: 20
+  ticket_bind_ip: true
+  compression: disabled           # disabled | no_context_takeover
+  allowed_origins: []              # extra WebSocket origins (public_url and http.embed.origins are implicit)
+  allow_missing_origin: false
+
+ratelimit:
+  http:                            # per IP; token buckets: max per window, bucket size burst
+    login: {max: 5, window: 1m, burst: 5}
+    connect_token: {max: 20, window: 1m, burst: 10}
+    service_tokens: {max: 10, window: 1m, burst: 10}
+    api: {max: 60, window: 1m, burst: 60}          # per key and IP
+    gif: {max: 30, window: 1m, burst: 30}
+    is_room_active: {max: 30, window: 1m, burst: 30}
+    test: {max: 5, window: 1m, burst: 5}
+    ws_upgrade: {max: 30, window: 1m, burst: 10}
+  ws:
+    bytes_per_second: 524288
+    burst_bytes: 8388608
+    violations_max: 100
+    violation_window: 1m
+
+api:
+  enabled: true
+  # keys:                          # x-api-key values; names are for logs and revocation
+  #   - name: ci
+  #     key: "<random value; keys shorter than 16 bytes or of low entropy only produce a warning>"
+  disabled: [token, meetings]      # endpoints switched off (403 api.endpoint_disabled); [] enables all
+  show_active_rooms: false
+  active_rooms_auth: public        # public | required
+
+webhook:                           # signed, asynchronous, retried with exponential backoff
+  enabled: false
+  # url: https://hooks.example.com/aedes
+  # secret: provided by AEDES_WEBHOOK_SECRET (required when enabled)
+  events: [join, disconnect]
+  timeout: 5s                      # per attempt
+  max_attempts: 6
+  queue_size: 1000
+  workers: 4
+
+integrations:
+  slack:
+    enabled: false
+    # signing_secret: provided by AEDES_INTEGRATIONS_SLACK_SIGNING_SECRET
+  mattermost:
+    enabled: false
+    # server_url: https://chat.example.com
+    # token: provided by AEDES_INTEGRATIONS_MATTERMOST_TOKEN
+    secure: true
+
+notify:
+  email:
+    enabled: false
+    # smtp: {host: smtp.example.com, port: 587, user: aedes, from: aedes@example.com}
+    #   (password: provided by AEDES_NOTIFY_EMAIL_SMTP_PASSWORD)
+    # to: [ops@example.com]
+
+ai:
+  # The AI gateway section (providers, BYOK, capabilities) is added with the gateway itself.
+  enabled: false
+
+gif:
+  enabled: false
+  # klipy_key: provided by AEDES_GIF_KLIPY_KEY (the key never reaches the browser)
+  limit: 24
+  content_filter: high
+
+geoip:
+  enabled: false                   # sends client IPs to the service in url_template
+  # url_template: https://geo.example.com/{ip}   # required when enabled; no default (no third party)
+  timeout: 3s
+  cache_ttl: 24h
+
+observability:
+  metrics:
+    enabled: false
+    # listen: 127.0.0.1:9100       # dedicated address; empty serves /metrics on the main listener
+    # token: provided by AEDES_OBSERVABILITY_METRICS_TOKEN (required unless listening on loopback)
+  sentry:
+    enabled: false
+    traces_sample_rate: 0
+
+stats:                             # Umami snippet
+  enabled: false
+
+tunnel:                            # ngrok, for demos
+  enabled: false
+
+survey: {enabled: false}           # URL shown after leaving
+redirect: {enabled: false}         # URL opened after leaving
+
+brand:
+  default_language: en
+  app:
+    name: Aedes
+    # title: Aedes
+    # description: Self-hosted video meetings
+  html:
+    injection: true
+  # og / site / about / app_switcher / widget are open key-value sections, e.g.
+  # og: {title: Aedes}
+
+themes:
+  default: dark                    # dark | light | a preset name
+  # presets:
+  #   ocean: {"--accent-primary": "#1d6fa5"}
+
+buttons: {}                        # UI feature flags by group: main, chat, caption, settings, remote, local, whiteboard

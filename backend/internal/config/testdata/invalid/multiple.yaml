@@ -1,0 +1,12 @@
+# Several independent problems: every one must be reported.
+auth:
+  secret: password
+  host_users: "username:password"
+server:
+  listen: not-an-address
+log:
+  level: loud
+turn:
+  turn_urls: ["turn:turn.example.com:3478"]
+webhook:
+  enabled: true

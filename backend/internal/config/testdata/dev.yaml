@@ -1,0 +1,28 @@
+# Development configuration: the dev server of the Verify commands in the implementation plan
+# (`go -C backend run ./cmd/server --config ./internal/config/testdata/dev.yaml`, [05] 1.5):
+#   http://127.0.0.1:3000   API key "test-key" (P1-T17)   metrics on http://127.0.0.1:9100 (P1-T19)
+# The secret is a throwaway random value that only exists in this fixture; never reuse it.
+# The API key is deliberately trivial: loading it produces a WARN, not an error.
+server:
+  listen: 127.0.0.1:3000
+  public_url: http://127.0.0.1:3000
+
+log:
+  level: debug
+  format: text
+
+auth:
+  secret: b49ea6e2964187be1304358f49de46d3581c4a1692c247a159e4db3eb2a834c9
+
+api:
+  keys:
+    - name: dev
+      key: test-key
+
+observability:
+  metrics:
+    enabled: true
+    listen: 127.0.0.1:9100
+
+room:
+  idle_ttl: 30s

@@ -1,0 +1,3 @@
+# MiroTalk's default JWT_KEY.
+auth:
+  secret: mirotalkp2p_default_secret

@@ -1,0 +1,3 @@
+# YAML merge keys would bypass the schema check: refused.
+room:
+  <<: {max_participants: 4}

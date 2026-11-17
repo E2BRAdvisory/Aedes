@@ -1,0 +1,3 @@
+# Long enough, but a repeated pattern.
+auth:
+  secret: abababababababababababababababababababab
