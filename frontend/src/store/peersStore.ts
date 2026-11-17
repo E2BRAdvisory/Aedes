@@ -194,7 +194,15 @@ export const peersStore = createStore<PeersState>()((set) => {
       }));
     },
     setSpeaking: (peerId, speaking, level) => {
-      update(peerId, (p) => ({ ...p, speaking, volumeLevel: level === undefined ? p.volumeLevel : clamp01(level) }));
+      const apply = (p: PeerView): PeerView => ({ ...p, speaking, volumeLevel: level === undefined ? p.volumeLevel : clamp01(level) });
+      set((s) => {
+        if (s.self?.peerId === peerId) return { self: apply(s.self) };
+        const cur = s.peers.get(peerId);
+        if (!cur) return s;
+        const peers = new Map(s.peers);
+        peers.set(peerId, apply(cur));
+        return { peers };
+      });
     },
     setLocalVolume: (peerId, volume) => {
       update(peerId, (p) => ({ ...p, localVolume: clamp01(volume) }));

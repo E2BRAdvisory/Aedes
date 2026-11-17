@@ -5,9 +5,11 @@
   "Join room": "Join room",
   "Leave": "Leave",
   "New name": "New name",
+  "Pin": "Pin",
   "Rename me": "Rename me",
   "Save": "Save",
   "Sign in": "Sign in",
   "Start a call": "Start a call",
-  "Start call": "Start call"
+  "Start call": "Start call",
+  "Unpin": "Unpin"
 }

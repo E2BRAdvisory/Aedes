@@ -1,0 +1,9 @@
+// Spatium (video grid). `Spatium` is the root component the room route mounts.
+export { Grid, Grid as Spatium, type GridProps } from './Grid';
+export { VideoTile, type VideoTileProps, type TileVariant } from './VideoTile';
+export { AvatarFallback, initialsOf, type AvatarFallbackProps } from './AvatarFallback';
+export { TileStatus, TileConnection, connectionKind, type TileFlags, type ConnectionKind } from './TileStatus';
+export { TileMenu, type TileMenuItem, type TileMenuProps } from './TileMenu';
+export { MediaUnlockContext, type MediaUnlockRegistry } from './media';
+export { computeGrid, pickStage, type GridLayout, type TileDescriptor, type TileKind } from './layout';
+export { isSafeImageSrc } from './safeImage';

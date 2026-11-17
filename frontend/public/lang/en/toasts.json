@@ -1,4 +1,5 @@
 {
+  "Connection to {{name}} failed": "Connection to {{name}} failed",
   "Something went wrong.": "Something went wrong.",
   "error.ai.budget_exceeded": "The AI usage limit for this room has been reached.",
   "error.ai.byok_disabled": "Using your own AI key is turned off.",
@@ -126,5 +127,7 @@
   "notice.media.sink_unsupported": "This browser cannot choose the audio output.",
   "notice.media.type": "The media request was not valid.",
   "notice.media.unknown": "The camera or microphone could not be started.",
-  "notice.media.unsupported": "This browser cannot capture this kind of media."
+  "notice.media.unsupported": "This browser cannot capture this kind of media.",
+  "{{name}} started sharing their screen": "{{name}} started sharing their screen",
+  "{{name}} stopped sharing their screen": "{{name}} stopped sharing their screen"
 }
