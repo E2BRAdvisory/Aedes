@@ -1,0 +1,187 @@
+import { createStore, useStore } from 'zustand';
+
+import type {
+  BreakoutState,
+  DenyReason,
+  Features,
+  IdentitySummary,
+  KickKind,
+  LobbyEntry,
+  LobbyRejectReason,
+  Limits,
+  Role,
+  ServerMeta,
+} from '../core/signaling/protocol.gen';
+
+export type RoomConnection = 'idle' | 'connecting' | 'joined' | 'resuming' | 'lobby' | 'denied' | 'ended';
+
+/** Server capabilities from `session.welcome` (survive room changes: they belong to the session). */
+export interface ServerInfo {
+  features: Features;
+  limits: Limits;
+  server: ServerMeta;
+  identity: IdentitySummary;
+}
+
+export interface RoomFlags {
+  locked?: boolean;
+  joinLocked?: boolean;
+  lobbyEnabled?: boolean;
+  hostId?: string | null;
+}
+
+export interface JoinedSnapshot {
+  roomId: string;
+  mainRoomId: string;
+  selfPeerId: string;
+  role: Role;
+  locked: boolean;
+  joinLocked: boolean;
+  lobbyEnabled: boolean;
+  maxParticipants: number;
+  hostId: string | null;
+  timeLimit: { endsAt: number; graceUntil: number | null } | null;
+  breakout: BreakoutView | null;
+  lobbyWaiting: LobbyEntry[];
+}
+
+export interface BreakoutView {
+  state: BreakoutState | null;
+  /** serverNow - localNow, from `breakout.state.now` */
+  clockOffset: number;
+  myRoom: { index: number; name: string } | null;
+}
+
+export interface RoomState {
+  roomId: string | null;
+  mainRoomId: string | null;
+  selfPeerId: string | null;
+  role: Role | null;
+  connection: RoomConnection;
+  deniedReason: DenyReason | LobbyRejectReason | null;
+  endedReason: KickKind | 'room_closed' | 'shutdown' | null;
+  locked: boolean;
+  joinLocked: boolean;
+  lobbyEnabled: boolean;
+  hostId: string | null;
+  maxParticipants: number | null;
+  lobbyWaiting: LobbyEntry[];
+  timeLimit: { endsAt: number; graceUntil: number | null } | null;
+  breakout: BreakoutView;
+  clavis: { enabled: boolean; fingerprint: string | null };
+  /** serverTime - localTime measured at `session.welcome` (milliseconds). */
+  clockOffsetMs: number;
+  serverInfo: ServerInfo | null;
+
+  setSession(selfPeerId: string, serverInfo: ServerInfo, clockOffsetMs: number): void;
+  setConnection(connection: RoomConnection): void;
+  setJoined(snapshot: JoinedSnapshot): void;
+  setDenied(reason: DenyReason | LobbyRejectReason, connection?: 'denied' | 'lobby'): void;
+  setEnded(reason: NonNullable<RoomState['endedReason']>): void;
+  applyRoomFlags(flags: RoomFlags): void;
+  setRole(role: Role): void;
+  setLobbyList(entries: LobbyEntry[]): void;
+  setTimeLimit(timeLimit: RoomState['timeLimit']): void;
+  setBreakoutState(state: BreakoutState | null, clockOffset?: number): void;
+  setClavis(clavis: RoomState['clavis']): void;
+  /** Forgets the room but keeps what belongs to the session (self id, serverInfo, clock offset, clavis). */
+  resetRoom(): void;
+}
+
+const emptyBreakout = (): BreakoutView => ({ state: null, clockOffset: 0, myRoom: null });
+
+const roomInitial = () => ({
+  roomId: null,
+  mainRoomId: null,
+  role: null,
+  connection: 'idle' as RoomConnection,
+  deniedReason: null,
+  endedReason: null,
+  locked: false,
+  joinLocked: false,
+  lobbyEnabled: false,
+  hostId: null,
+  maxParticipants: null,
+  lobbyWaiting: [] as LobbyEntry[],
+  timeLimit: null,
+  breakout: emptyBreakout(),
+});
+
+export const roomStore = createStore<RoomState>()((set) => ({
+  ...roomInitial(),
+  selfPeerId: null,
+  clavis: { enabled: false, fingerprint: null },
+  clockOffsetMs: 0,
+  serverInfo: null,
+
+  setSession: (selfPeerId, serverInfo, clockOffsetMs) => {
+    set({ selfPeerId, serverInfo, clockOffsetMs });
+  },
+  setConnection: (connection) => {
+    set({ connection });
+  },
+  setJoined: (s) => {
+    set({
+      roomId: s.roomId,
+      mainRoomId: s.mainRoomId,
+      selfPeerId: s.selfPeerId,
+      role: s.role,
+      connection: 'joined',
+      deniedReason: null,
+      endedReason: null,
+      locked: s.locked,
+      joinLocked: s.joinLocked,
+      lobbyEnabled: s.lobbyEnabled,
+      maxParticipants: s.maxParticipants,
+      hostId: s.hostId,
+      timeLimit: s.timeLimit,
+      breakout: s.breakout ?? emptyBreakout(),
+      lobbyWaiting: s.lobbyWaiting,
+    });
+  },
+  setDenied: (reason, connection = 'denied') => {
+    set({ deniedReason: reason, connection });
+  },
+  setEnded: (reason) => {
+    set({ endedReason: reason, connection: 'ended' });
+  },
+  applyRoomFlags: (f) => {
+    set((s) => ({
+      locked: f.locked ?? s.locked,
+      joinLocked: f.joinLocked ?? s.joinLocked,
+      lobbyEnabled: f.lobbyEnabled ?? s.lobbyEnabled,
+      hostId: f.hostId === undefined ? s.hostId : f.hostId,
+    }));
+  },
+  setRole: (role) => {
+    set({ role });
+  },
+  setLobbyList: (lobbyWaiting) => {
+    set({ lobbyWaiting });
+  },
+  setTimeLimit: (timeLimit) => {
+    set({ timeLimit });
+  },
+  setBreakoutState: (state, clockOffset) => {
+    set((s) => ({
+      breakout: {
+        state,
+        clockOffset: clockOffset ?? s.breakout.clockOffset,
+        myRoom: state?.room ? { index: state.room.index, name: state.room.name } : null,
+      },
+    }));
+  },
+  setClavis: (clavis) => {
+    set({ clavis });
+  },
+  resetRoom: () => {
+    set(roomInitial());
+  },
+}));
+
+export function useRoomStore<T>(selector: (s: RoomState) => T): T {
+  return useStore(roomStore, selector);
+}
+
+/** Server unix ms "now", from the local clock and the offset measured at welcome. */
+export const selectServerNow = (s: RoomState, localNow: number): number => localNow + s.clockOffsetMs;

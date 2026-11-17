@@ -1,0 +1,406 @@
+/**
+ * The ONLY place where EventBus events become store actions (01 section 5.1).
+ *
+ * `bindStores(bus)` is idempotent per bus (a second call returns the same unbind function: no duplicate listeners,
+ * Fix 16) and fully removable: the returned function drops every bus listener and every store subscription.
+ *
+ * Room scoping: a `room.joined` for a DIFFERENT roomId (breakout move, new room) or a `room.exit` clears peers, chat,
+ * collaboration, AI streams and room UI, so no stale peer or message survives a room change. A resumed join for the same
+ * room keeps chat and replaces the peer snapshot (authoritative). Session-level data (serverInfo, settings, selected
+ * devices, AI provider selection) is never reset by a room change.
+ */
+import type { EventBus } from '../core/events/EventBus';
+import { aiStore } from './aiStore';
+import { CONVERSATION_AI, CONVERSATION_ALL, type ChatMessage, chatStore } from './chatStore';
+import { collabStore } from './collabStore';
+import { mediaStore } from './mediaStore';
+import { peersStore } from './peersStore';
+import { roomStore } from './roomStore';
+import { settingsStore } from './settingsStore';
+import { uiStore } from './uiStore';
+import type { ChatBody, DCChatMsg } from '../core/signaling/protocol.gen';
+
+export interface BindOptions {
+  /** Clock used for message timestamps and clock offsets; injectable for tests. */
+  now?: () => number;
+}
+
+const bound = new WeakMap<object, () => void>();
+
+export function resetRoomScopedStores(options: { keepRoom?: boolean } = {}): void {
+  peersStore.getState().reset();
+  chatStore.getState().reset();
+  collabStore.getState().reset();
+  aiStore.getState().resetRoom();
+  uiStore.getState().resetRoom();
+  if (!options.keepRoom) roomStore.getState().resetRoom();
+}
+
+const isPlainBody = (b: unknown): b is ChatBody =>
+  typeof b === 'object' &&
+  b !== null &&
+  typeof (b as Record<string, unknown>)['text'] === 'string' &&
+  typeof (b as Record<string, unknown>)['msgId'] === 'string';
+
+/**
+ * Network messages never land in CONVERSATION_AI, whatever their `kind`: a received `kind:'ai'` message is an AI answer
+ * shared in the room chat (or privately by its sender) and keeps its kind only for rendering.
+ */
+function conversationOf(isPrivate: boolean, otherPeer: string): string {
+  return isPrivate && otherPeer !== CONVERSATION_ALL && otherPeer !== CONVERSATION_AI ? otherPeer : CONVERSATION_ALL;
+}
+
+function messageFrom(from: string, m: DCChatMsg | ChatBody, conversation: string, ts: number, to?: string, enc?: boolean): ChatMessage {
+  const msg: ChatMessage = {
+    id: m.msgId,
+    conversation,
+    from,
+    kind: m.kind,
+    text: m.text,
+    ts,
+    editedTs: null,
+    deleted: false,
+    reactions: {},
+  };
+  if (to !== undefined) msg.to = to;
+  if (m.gifUrl !== undefined) msg.gifUrl = m.gifUrl;
+  if (m.replyTo !== undefined) msg.replyTo = m.replyTo;
+  if (enc) msg.enc = true;
+  return msg;
+}
+
+export function bindStores(bus: EventBus, options: BindOptions = {}): () => void {
+  const existing = bound.get(bus);
+  if (existing) return existing;
+
+  const now = options.now ?? Date.now;
+  const room = roomStore;
+  const peers = peersStore;
+  const media = mediaStore;
+  const chat = chatStore;
+  const collab = collabStore;
+  const ai = aiStore;
+  const ui = uiStore;
+  const settings = settingsStore;
+
+  const offs: Array<() => void> = [];
+  const on: EventBus['on'] = (type, fn) => {
+    const off = bus.on(type, fn);
+    offs.push(off);
+    return off;
+  };
+
+  // ---- settings <-> media: hydrate once, then persist device selections --------------------------------------
+  {
+    const st = settings.getState();
+    media.getState().select(st.devices);
+    media.getState().setEffect('noise', st.noiseSuppression);
+    media.getState().setEffect('vbg', st.vbgMode, st.vbgImageId);
+    media.getState().setPtt({ enabled: st.pushToTalk });
+    offs.push(
+      media.subscribe((s, prev) => {
+        if (s.selected === prev.selected) return;
+        const cur = settings.getState().devices;
+        if (cur.mic !== s.selected.mic || cur.cam !== s.selected.cam || cur.speaker !== s.selected.speaker) {
+          settings.getState().set('devices', { ...s.selected });
+        }
+      }),
+    );
+  }
+
+  // ---- session / signaling ------------------------------------------------------------------------------------
+  on('session.welcome', ({ payload: p }) => {
+    room.getState().setSession(
+      p.peerId,
+      { features: p.features, limits: p.limits, server: p.server, identity: p.identity },
+      p.serverTime - now(),
+    );
+    const c = room.getState().connection;
+    if (p.resumed) {
+      if (c === 'resuming') room.getState().setConnection('joined');
+    } else if (c === 'joined' || c === 'resuming') {
+      room.getState().setConnection('connecting'); // the client re-sends room.join; room.joined replaces the snapshot
+    }
+  });
+  on('signaling.state', ({ state }) => {
+    const c = room.getState().connection;
+    if (state === 'reconnecting' && c === 'joined') room.getState().setConnection('resuming');
+    else if (state === 'closed' && (c === 'joined' || c === 'resuming')) room.getState().setEnded('shutdown');
+  });
+  on('session.shutdown', () => {
+    if (room.getState().connection === 'joined') room.getState().setConnection('resuming');
+  });
+  on('session.kicked', ({ payload: p }) => {
+    resetRoomScopedStores({ keepRoom: true });
+    room.getState().setEnded(p.kind);
+  });
+  on('room.exit', () => {
+    resetRoomScopedStores();
+  });
+  on('clavis.state', (p) => {
+    room.getState().setClavis({ enabled: p.enabled, fingerprint: p.fingerprint });
+  });
+
+  // ---- room ---------------------------------------------------------------------------------------------------
+  on('room.joined', ({ payload: p }) => {
+    const prev = room.getState().roomId;
+    if (prev !== null && prev !== p.roomId) resetRoomScopedStores({ keepRoom: true });
+    const t = now();
+    room.getState().setJoined({
+      roomId: p.roomId,
+      mainRoomId: p.mainRoomId,
+      selfPeerId: p.self.peerId,
+      role: p.self.role,
+      locked: p.room.locked,
+      joinLocked: p.room.joinLocked,
+      lobbyEnabled: p.room.lobbyEnabled,
+      maxParticipants: p.room.maxParticipants,
+      hostId: p.room.hostId ?? null,
+      timeLimit: p.room.timeLimit ? { endsAt: p.room.timeLimit.endsAt, graceUntil: null } : null,
+      breakout: p.breakout
+        ? {
+            state: p.breakout,
+            clockOffset: p.breakout.now - t,
+            myRoom: p.breakout.room ? { index: p.breakout.room.index, name: p.breakout.room.name } : null,
+          }
+        : null,
+      lobbyWaiting: p.lobby ?? [],
+    });
+    peers.getState().setPeers(p.self, p.peers);
+    collab.getState().setPolls(p.polls);
+    collab.getState().applyWbMeta(p.wb);
+    collab.getState().setPlayer(p.player?.url ?? null, p.player?.openedBy ?? null);
+    collab.getState().setCaptionsState(
+      p.captions ? { running: p.captions.active, lang: p.captions.language } : { running: false, lang: null },
+    );
+    collab.getState().setAnnotate({ disabledFor: [...p.annotations.disabled] });
+    ai.getState().setPolicy(p.aiPolicy);
+  });
+  on('room.denied', ({ payload: p }) => {
+    room.getState().setDenied(p.reason);
+  });
+  on('lobby.waiting', () => {
+    room.getState().setConnection('lobby');
+  });
+  on('lobby.rejected', ({ payload: p }) => {
+    room.getState().setDenied(p.reason);
+  });
+  on('lobby.list', ({ payload: p }) => {
+    room.getState().setLobbyList(p.entries);
+  });
+  on('room.updated', ({ payload: p }) => {
+    const flags: Parameters<ReturnType<typeof room.getState>['applyRoomFlags']>[0] = {};
+    if (p.locked !== undefined) flags.locked = p.locked;
+    if (p.joinLocked !== undefined) flags.joinLocked = p.joinLocked;
+    if (p.lobbyEnabled !== undefined) flags.lobbyEnabled = p.lobbyEnabled;
+    if (p.hostId !== undefined) flags.hostId = p.hostId;
+    room.getState().applyRoomFlags(flags);
+  });
+  on('room.timelimit.started', ({ payload: p }) => {
+    room.getState().setTimeLimit({ endsAt: p.endsAt, graceUntil: null });
+  });
+  on('room.timelimit.ended', ({ payload: p }) => {
+    const cur = room.getState().timeLimit;
+    room.getState().setTimeLimit({ endsAt: cur?.endsAt ?? p.disconnectAt, graceUntil: p.disconnectAt });
+  });
+  on('breakout.state', ({ payload: p }) => {
+    room.getState().setBreakoutState(p.state, p.state.now - now());
+  });
+
+  // ---- peers --------------------------------------------------------------------------------------------------
+  on('room.peer.joined', ({ payload: p }) => {
+    peers.getState().upsertPeer(p.peer);
+  });
+  on('room.peer.left', ({ payload: p }) => {
+    peers.getState().removePeer(p.peerId);
+    collab.getState().failTransfersOf(p.peerId);
+    if (ui.getState().pinnedTile === p.peerId) ui.getState().pin(null);
+  });
+  on('room.peer.updated', ({ payload: p }) => {
+    peers.getState().applyChanges(p.peerId, p.changes);
+    if (p.changes.role !== undefined && p.peerId === room.getState().selfPeerId) {
+      room.getState().setRole(p.changes.role);
+    }
+  });
+  on('peer.connection', (p) => {
+    const patch: { ice?: NonNullable<typeof p.ice>; signaling?: NonNullable<typeof p.signaling> } = {};
+    if (p.ice !== undefined) patch.ice = p.ice;
+    if (p.signaling !== undefined) patch.signaling = p.signaling;
+    peers.getState().setPeerConnection(p.peerId, patch);
+  });
+  on('peer.path', (p) => {
+    peers.getState().setPeerPath(p.peerId, p.path, p.rttMs, p.bitrateKbps);
+  });
+  on('peer.stream', (p) => {
+    peers.getState().setPeerStream(p.peerId, p.role, p.stream);
+  });
+  on('peer.speaking', (p) => {
+    peers.getState().setSpeaking(p.peerId, p.speaking, p.level);
+  });
+
+  // ---- local media --------------------------------------------------------------------------------------------
+  on('media.devices', (p) => {
+    media.getState().setDevices(p.devices);
+  });
+  on('media.selected', (p) => {
+    const patch: Parameters<ReturnType<typeof media.getState>['select']>[0] = {};
+    if (p.mic !== undefined) patch.mic = p.mic;
+    if (p.cam !== undefined) patch.cam = p.cam;
+    if (p.speaker !== undefined) patch.speaker = p.speaker;
+    media.getState().select(patch);
+  });
+  on('media.local', (p) => {
+    media.getState().setLocalTrack(p.role, p.stream, p.enabled);
+  });
+  on('media.permission', (p) => {
+    media.getState().setPermission(p.kind, p.state);
+  });
+  on('media.recording', (p) => {
+    media.getState().setRecording(p.state, p.startedAt, p.mime);
+  });
+  on('media.ptt', (p) => {
+    media.getState().setPtt({ pressed: p.pressed });
+  });
+  on('media.effect', (p) => {
+    if (p.effect === 'vbg') {
+      const mode = p.value === 'blur' || p.value === 'image' ? p.value : 'off';
+      media.getState().setEffect('vbg', mode, p.imageId);
+    } else {
+      const mode = p.value === 'rnnoise' || p.value === 'native' ? p.value : 'off';
+      media.getState().setEffect('noise', mode);
+    }
+  });
+
+  // ---- chat ---------------------------------------------------------------------------------------------------
+  on('dc.chat.msg', (p) => {
+    // the author is the channel's peer, never a field of the message
+    chat.getState().addMessage(
+      messageFrom(p.peerId, p.msg, conversationOf(p.msg.private, p.peerId), now(), undefined, p.encrypted),
+    );
+  });
+  on('chat.relay', (env) => {
+    const { senderId, payload } = env;
+    if (!senderId || !isPlainBody(payload.body)) return; // sealed bodies are opened by core, which re-emits dc.chat.msg
+    const body = payload.body;
+    const priv = env.targetPeerId !== undefined;
+    chat.getState().addMessage(messageFrom(senderId, body, conversationOf(priv, senderId), now()));
+  });
+  on('chat.sent', (p) => {
+    const self = room.getState().selfPeerId;
+    if (!self) return;
+    const conversation = conversationOf(p.to !== undefined, p.to ?? '');
+    chat.getState().addMessage(messageFrom(self, p.msg, conversation, p.msg.sentAt, p.to), { own: true });
+  });
+  on('dc.chat.edit', (p) => {
+    chat.getState().editMessage(p.edit.msgId, p.peerId, p.edit.text, now());
+  });
+  on('dc.chat.delete', (p) => {
+    chat.getState().deleteMessage(p.del.msgId, p.peerId);
+  });
+  on('dc.chat.reaction', (p) => {
+    chat.getState().react(p.reaction.msgId, p.peerId, p.reaction.emoji, p.reaction.op === 'add');
+  });
+
+  // ---- collaboration ------------------------------------------------------------------------------------------
+  on('wb.snapshot', ({ payload: p }) => {
+    collab.getState().applyWbSnapshot(p.version);
+  });
+  on('wb.object.upsert', ({ payload: p }) => {
+    collab.getState().applyWbOp(p.version);
+  });
+  on('wb.object.remove', ({ payload: p }) => {
+    collab.getState().applyWbOp(p.version);
+  });
+  on('wb.action', ({ payload: p }) => {
+    const c = collab.getState();
+    switch (p.action) {
+      case 'open':
+        c.applyWbAction({ open: true });
+        break;
+      case 'close':
+        c.applyWbAction({ open: false });
+        break;
+      case 'lock':
+        c.applyWbAction({ locked: true });
+        break;
+      case 'unlock':
+        c.applyWbAction({ locked: false });
+        break;
+      case 'bgcolor':
+        if (p.color !== undefined) c.applyWbAction({ bg: p.color });
+        break;
+      case 'participant_names':
+        if (p.enabled !== undefined) c.applyWbAction({ participantNames: p.enabled });
+        break;
+      case 'clear':
+      case 'undo':
+      case 'redo':
+        break;
+    }
+    c.applyWbOp(p.version);
+  });
+  on('annotate.permissions', ({ payload: p }) => {
+    const cur = collab.getState().annotate.disabledFor.filter((id) => id !== p.screenOwnerId);
+    collab.getState().setAnnotate({ disabledFor: p.allowed ? cur : [...cur, p.screenOwnerId] });
+  });
+  on('poll.list', ({ payload: p }) => {
+    collab.getState().setPolls(p.polls);
+  });
+  on('poll.update', ({ payload: p }) => {
+    collab.getState().upsertPoll(p.poll);
+  });
+  on('poll.deleted', ({ payload: p }) => {
+    collab.getState().removePoll(p.pollId);
+  });
+  on('player.open', (env) => {
+    collab.getState().setPlayer(env.payload.url, env.senderId ?? null);
+  });
+  on('player.close', () => {
+    collab.getState().setPlayer(null);
+  });
+  on('caption.request_start', ({ payload: p }) => {
+    collab.getState().setCaptionsState({ running: true, lang: p.language });
+  });
+  on('caption.stop', () => {
+    collab.getState().setCaptionsState({ running: false });
+  });
+  on('dc.speech', (p) => {
+    collab.getState().addCaption({
+      peerId: p.peerId,
+      text: p.speech.text,
+      final: p.speech.final,
+      lang: p.speech.lang ?? null,
+      at: p.speech.at,
+    });
+  });
+  on('transfer.progress', (p) => {
+    collab.getState().updateTransfer({ ...p });
+  });
+
+  // ---- AI -----------------------------------------------------------------------------------------------------
+  on('ai.providers', (p) => {
+    ai.getState().setProviders(p.providers);
+  });
+  on('ai.policy', ({ payload: p }) => {
+    ai.getState().setPolicy(p);
+  });
+  on('ai.chunk', ({ payload: p }) => {
+    ai.getState().appendChunk(p);
+  });
+  on('ai.done', ({ payload: p }) => {
+    ai.getState().finish(p.requestId, p.text, p.finishReason, { requestedBy: p.requestedBy });
+  });
+  on('ai.error', ({ payload: p }) => {
+    ai.getState().fail(p.requestId, p.code, p.message, p.requestedBy);
+  });
+
+  let unbound = false;
+  const unbind = (): void => {
+    if (unbound) return;
+    unbound = true;
+    for (const off of offs.splice(0)) off();
+    bound.delete(bus);
+  };
+  bound.set(bus, unbind);
+  return unbind;
+}
