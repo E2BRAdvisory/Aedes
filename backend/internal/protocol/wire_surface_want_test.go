@@ -74,52 +74,55 @@ type Ack struct
   Ack.Result json.RawMessage json:"result,omitempty" tstype:"unknown"
   Ack.Error *ErrorBody json:"error,omitempty"
 type AnnotateClear struct
-  AnnotateClear.(embedded) AnnotateTarget
+  AnnotateClear.(embedded) AnnotateTarget tstype:",extends"
   AnnotateClear.DrawerID string json:"drawerId,omitempty"
   AnnotateClear.ClearAll bool json:"clearAll,omitempty"
 type AnnotateLaser struct
-  AnnotateLaser.(embedded) AnnotateTarget
+  AnnotateLaser.(embedded) AnnotateTarget tstype:",extends"
   AnnotateLaser.Point Sealable json:"point" tstype:"Sealable<Point>"
   AnnotateLaser.End bool json:"end"
   AnnotateLaser.DrawerID string json:"drawerId,omitempty"
 type AnnotatePermissions struct
-  AnnotatePermissions.(embedded) AnnotateTarget
+  AnnotatePermissions.(embedded) AnnotateTarget tstype:",extends"
   AnnotatePermissions.Allowed bool json:"allowed"
 type AnnotateRef struct
-  AnnotateRef.(embedded) AnnotateTarget
+  AnnotateRef.(embedded) AnnotateTarget tstype:",extends"
   AnnotateRef.AnnotationID string json:"annotationId"
 type AnnotateShapeCreate struct
-  AnnotateShapeCreate.(embedded) AnnotateTarget
+  AnnotateShapeCreate.(embedded) AnnotateTarget tstype:",extends"
   AnnotateShapeCreate.AnnotationID string json:"annotationId"
   AnnotateShapeCreate.Shape Sealable json:"shape" tstype:"Sealable<ShapeBody>"
   AnnotateShapeCreate.DrawerID string json:"drawerId,omitempty"
 type AnnotateShapeMove struct
-  AnnotateShapeMove.(embedded) AnnotateTarget
+  AnnotateShapeMove.(embedded) AnnotateTarget tstype:",extends"
   AnnotateShapeMove.AnnotationID string json:"annotationId"
   AnnotateShapeMove.Points Sealable json:"points" tstype:"Sealable<Point[]>"
 type AnnotateStroke struct
-  AnnotateStroke.(embedded) AnnotateTarget
+  AnnotateStroke.(embedded) AnnotateTarget tstype:",extends"
   AnnotateStroke.Stroke Sealable json:"stroke" tstype:"Sealable<StrokeBody>"
   AnnotateStroke.End bool json:"end"
   AnnotateStroke.DrawerID string json:"drawerId,omitempty"
 type AnnotateTarget struct
   AnnotateTarget.ScreenOwnerID string json:"screenOwnerId"
 type AnnotateText struct
-  AnnotateText.(embedded) AnnotateTarget
+  AnnotateText.(embedded) AnnotateTarget tstype:",extends"
   AnnotateText.AnnotationID string json:"annotationId"
   AnnotateText.Text Sealable json:"text" tstype:"Sealable<TextBody>"
   AnnotateText.DrawerID string json:"drawerId,omitempty"
 type AnnotateTextMove struct
-  AnnotateTextMove.(embedded) AnnotateTarget
+  AnnotateTextMove.(embedded) AnnotateTarget tstype:",extends"
   AnnotateTextMove.AnnotationID string json:"annotationId"
   AnnotateTextMove.Pos Sealable json:"pos" tstype:"Sealable<Point>"
 type AnnotationsState struct
   AnnotationsState.Disabled []string json:"disabled"
   AnnotationsState.Shapes []StoredShape json:"shapes"
   AnnotationsState.Texts []StoredText json:"texts"
+type AuthLevel uint8
 type BreakoutBroadcast struct
   BreakoutBroadcast.Message string json:"message"
   BreakoutBroadcast.RoomIndex *int json:"roomIndex,omitempty"
+type BreakoutBroadcastResult struct
+  BreakoutBroadcastResult.Delivered int json:"delivered"
 type BreakoutClose struct
 type BreakoutHelp struct
   BreakoutHelp.PeerName string json:"peerName"
@@ -129,6 +132,8 @@ type BreakoutHelpNotice struct
   BreakoutHelpNotice.RoomName string json:"roomName"
   BreakoutHelpNotice.PeerName string json:"peerName"
 type BreakoutHelpReq struct
+type BreakoutHelpResult struct
+  BreakoutHelpResult.Pending bool json:"pending"
 type BreakoutJoin struct
   BreakoutJoin.RoomIndex int json:"roomIndex"
 type BreakoutMember struct
@@ -149,6 +154,8 @@ type BreakoutMoveOrder struct
 type BreakoutMoveReason string
 type BreakoutMoveReq struct
   BreakoutMoveReq.RoomIndex int json:"roomIndex"
+type BreakoutMoveResult struct
+  BreakoutMoveResult.Moved bool json:"moved"
 type BreakoutOpen struct
   BreakoutOpen.Rooms []string json:"rooms"
   BreakoutOpen.DurationMin int json:"durationMin"
@@ -222,9 +229,12 @@ type ChatKind string
 type ChatRelay struct
   ChatRelay.Body Sealable json:"body" tstype:"Sealable<ChatBody>"
   ChatRelay.Recipients []string json:"recipients,omitempty"
+type ChatRelayResult struct
+  ChatRelayResult.Delivered int json:"delivered"
 type ChatRoomEmoji struct
   ChatRoomEmoji.Emoji string json:"emoji"
   ChatRoomEmoji.Shortcodes string json:"shortcodes,omitempty"
+type Class uint8
 type ClientMeta struct
   ClientMeta.App string json:"app"
   ClientMeta.Version string json:"version"
@@ -332,6 +342,7 @@ type Deprecation struct
   Deprecation.RemoveIn string json:"removeIn"
   Deprecation.Note string json:"note,omitempty"
 type DeviceClass string
+type Direction uint8
 type Envelope struct
   Envelope.ID string json:"id"
   Envelope.Type MessageType json:"type"
@@ -381,6 +392,8 @@ type FileMeta struct
 type FileMetaMsg struct
   FileMetaMsg.TransferID string json:"transferId"
   FileMetaMsg.Meta Sealable json:"meta" tstype:"Sealable<FileMeta>"
+type FileMetaResult struct
+  FileMetaResult.Delivered int json:"delivered"
 type FileReceiveAbort struct
   FileReceiveAbort.TransferID string json:"transferId"
 type GeoDeny struct
@@ -437,6 +450,10 @@ type LobbyAccept struct
 type LobbyAcceptAll struct
 type LobbyAdmitted struct
   LobbyAdmitted.By string json:"by,omitempty"
+type LobbyChangedResult struct
+  LobbyChangedResult.Changed bool json:"changed"
+type LobbyCountResult struct
+  LobbyCountResult.Count int json:"count"
 type LobbyEntry struct
   LobbyEntry.PeerID string json:"peerId"
   LobbyEntry.DisplayName string json:"displayName"
@@ -476,6 +493,7 @@ type ModerationResult struct
 type ModerationRoleSet struct
   ModerationRoleSet.Role Role json:"role"
 type ModerationStopScreen struct
+type Payload any
 type PeerChanges struct
   PeerChanges.DisplayName *string json:"displayName,omitempty"
   PeerChanges.Avatar *string json:"avatar,omitempty"
@@ -651,7 +669,7 @@ type ServerMeta struct
   ServerMeta.Version string json:"version"
   ServerMeta.Node string json:"node,omitempty"
 type SessionError struct
-  SessionError.(embedded) ErrorBody
+  SessionError.(embedded) ErrorBody tstype:",extends"
   SessionError.RefID string json:"refId,omitempty"
   SessionError.RefType MessageType json:"refType,omitempty"
   SessionError.Fatal bool json:"fatal"
@@ -703,6 +721,25 @@ type ShapeBody struct
   ShapeBody.Points []Point json:"points"
 type ShapeTool string
 type ShutdownReason string
+type Spec struct
+  Spec.Type MessageType
+  Spec.Dir Direction
+  Spec.Class Class
+  Spec.Auth AuthLevel
+  Spec.Target TargetRule
+  Spec.MaxBytes int
+  Spec.Shape DecodeLimits
+  Spec.Bucket string
+  Spec.Rate float64
+  Spec.Burst int
+  Spec.Retry bool
+  Spec.Droppable bool
+  Spec.Relay bool
+  Spec.E2EE []string
+  Spec.Responses []MessageType
+  Spec.Result func() Payload
+  Spec.Timeout time.Duration
+  Spec.New func() Payload
 type SpeechBody struct
   SpeechBody.Text string json:"text"
   SpeechBody.Final bool json:"final"
@@ -724,6 +761,7 @@ type StrokeBody struct
   StrokeBody.Color string json:"color,omitempty"
   StrokeBody.Width float64 json:"width,omitempty"
 type StrokeTool string
+type TargetRule uint8
 type TextAlign string
 type TextBody struct
   TextBody.Text string json:"text"
@@ -776,6 +814,10 @@ type TranslationLang struct
   TranslationLang.Name string json:"name"
 type Transport uint8
 type TypeLimitsFunc func(t MessageType) (maxBytes int, lim DecodeLimits, ok bool)
+type ValidateOptions struct
+  ValidateOptions.FileBytesMax int64
+  ValidateOptions.AIExcerptLinesMax int
+  ValidateOptions.TranslateCharsMax int
 type Validator struct
 type WbAction struct
   WbAction.Action WbActionKind json:"action"
@@ -799,7 +841,7 @@ type WbObjectUpsert struct
   WbObjectUpsert.ObjectID string json:"objectId"
   WbObjectUpsert.Object Sealable json:"object" tstype:"Sealable<FabricObject>"
 type WbObjectUpserted struct
-  WbObjectUpserted.(embedded) WbObjectUpsert
+  WbObjectUpserted.(embedded) WbObjectUpsert tstype:",extends"
   WbObjectUpserted.Version uint64 json:"version"
   WbObjectUpserted.AuthorID string json:"authorId"
   WbObjectUpserted.AuthorName string json:"authorName"
@@ -878,6 +920,13 @@ const AnnotateTextsMax untyped int = 200
 const AnnotateWidthMax untyped float = 1/20
 const AnnotateWidthMin untyped float = 1/1000
 const AnnotationIDPattern untyped string = "^[A-Za-z0-9:_\\-]{1,100}$"
+const AuthHost AuthLevel = 6
+const AuthLobbyOrMember AuthLevel = 3
+const AuthMember AuthLevel = 4
+const AuthNone AuthLevel = 0
+const AuthPre AuthLevel = 1
+const AuthPresenter AuthLevel = 5
+const AuthSession AuthLevel = 2
 const AvatarDataURLMaxLen untyped int = 49152
 const BCP47TagMaxLen untyped int = 35
 const BCP47TagPattern untyped string = "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
@@ -900,6 +949,7 @@ const BreakoutRoomNameMaxLen untyped int = 40
 const BreakoutRoomsMax untyped int = 20
 const BreakoutSuffixLen untyped int = 12
 const BreakoutTicketMaxLen untyped int = 2048
+const C2S Direction = 1
 const CapabilitiesMax untyped int = 32
 const CapabilityMaxLen untyped int = 32
 const CaptionEngineWebSpeech CaptionEngine = "webspeech"
@@ -914,6 +964,10 @@ const ChatRecipientsMax untyped int = 64
 const ChatRelayBodyMaxBytes untyped int = 16384
 const ChatShortcodesMaxLen untyped int = 64
 const ChatTextMaxLen untyped int = 4000
+const ClassEvent Class = 2
+const ClassPush Class = 3
+const ClassRequest Class = 1
+const ClassResponse Class = 4
 const ClientMetaFieldMaxLen untyped int = 32
 const ClientUUIDMaxLen untyped int = 100
 const ClientUUIDPattern untyped string = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -1132,6 +1186,7 @@ const DeviceTablet DeviceClass = "tablet"
 const DisplayNameMaxLen untyped int = 64
 const EmojiPresentationSelector rune = 65039
 const EnvelopeMaxBytes untyped int = 1064960
+const EnvelopeTokensMargin untyped int = 100
 const FileBytesMaxDefault int64 = 2147483648
 const FileMimeMaxLen untyped int = 127
 const FileNameMaxLen untyped int = 255
@@ -1205,6 +1260,7 @@ const RoomIDPattern untyped string = "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,63}$"
 const RoomLeaveBreakout RoomLeaveReason = "breakout"
 const RoomLeaveNavigate RoomLeaveReason = "navigate"
 const RoomLeaveUser RoomLeaveReason = "user"
+const S2C Direction = 2
 const SDPMaxBytes untyped int = 60000
 const SealedAlgorithm untyped string = "A256GCM"
 const SealedCTMaxChars untyped int = 1048576
@@ -1224,6 +1280,9 @@ const ShutdownRestart ShutdownReason = "restart"
 const SpeechTextMaxLen untyped int = 1000
 const StrokePen StrokeTool = "pen"
 const StrokeVanishing StrokeTool = "vanishing"
+const TargetNone TargetRule = 0
+const TargetOptional TargetRule = 2
+const TargetRequired TargetRule = 1
 const TextAlignCenter TextAlign = "center"
 const TextAlignLeft TextAlign = "left"
 const TextAlignRight TextAlign = "right"
@@ -1235,6 +1294,8 @@ const TransceiverScreenAudio TransceiverRole = "screen-audio"
 const TransceiversMax untyped int = 16
 const TranscribeAudioMaxChars untyped int = 1048576
 const TranscribeDurationMaxMs untyped int = 30000
+const TranscribeEnvelopeMaxBytes untyped int = 1049600
+const TranscribeEnvelopeOverhead untyped int = 1024
 const TranscribeMimeMaxLen untyped int = 128
 const TransferIDPattern untyped string = "^[0-9a-f]{32}$"
 const TranslateCharsMaxDefault untyped int = 1000
@@ -1264,5 +1325,8 @@ const WbObjectsMax untyped int = 5000
 const WbRoomMaxBytes untyped int = 16777216
 const WbSnapshotPartMaxBytes untyped int = 1048576
 const WbTextMaxLen untyped int = 10000
+const WbUpsertDepthMax untyped int = 18
 const WbUpsertEnvelopeMaxBytes untyped int = 655360
+const WbUpsertTokensMax untyped int = 100100
+const WebRTCIceEnvelopeMaxBytes untyped int = 2048
 `

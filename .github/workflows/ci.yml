@@ -225,8 +225,8 @@ jobs:
 
   # ---------------------------------------------------------------------------------------------------------------
   # contract: generated code must be in sync with its source. `go generate` generators that read docs/architecture/
-  # skip themselves without AEDES_SPEC_DIR (D-08), so in CI they are no-ops by design. Active today (no-op until
-  # P2-T04 adds the tygo directive for frontend/src/core/signaling/protocol.gen.ts).
+  # skip themselves without AEDES_SPEC_DIR (D-08), so in CI they are no-ops by design. The tygo/tsgen directive of
+  # internal/protocol (P2-T04) regenerates frontend/src/core/signaling/protocol.gen.ts without AEDES_SPEC_DIR.
   # ---------------------------------------------------------------------------------------------------------------
   contract:
     name: contract

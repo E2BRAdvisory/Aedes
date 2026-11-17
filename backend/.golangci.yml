@@ -314,7 +314,8 @@ linters:
               desc: "internal/buildinfo may import only the internal packages listed in [01] 2.5"
         protocol-stdlib-only:
           list-mode: strict
-          files: ["**/internal/protocol/**", "!$test"]
+          # cmd/tsgen is the build-time generator of the TypeScript contract (tygo, yaml): a developer tool, not part of the package
+          files: ["**/internal/protocol/**", "!**/internal/protocol/cmd/**", "!$test"]
           allow:
             - "$gostd"
             - "github.com/E2BRAdvisory/aedes/backend/internal/protocol"

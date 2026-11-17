@@ -602,8 +602,14 @@ type Sealed struct {
 }
 
 // Sealable is a field that is either the plaintext value or a Sealed wrapper.
-// Decoders call DecodeSealable. tygo emits "T | Sealed" per field.
+// Decoders call DecodeSealable. In TypeScript it is the generic Sealable<T> =
+// T | Sealed, and each field names its T with a tstype tag.
 type Sealable = json.RawMessage
+
+// The TypeScript definition of Sealable<T>, emitted verbatim by tygo.
+//
+//tygo:emit
+var _ = `export type Sealable<T> = T | Sealed;`
 
 // Sealed wrapper constants.
 const (

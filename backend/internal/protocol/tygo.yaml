@@ -1,0 +1,12 @@
+# Configuration of tygo, read by cmd/tsgen (see generate.go). tsgen overrides output_path with a
+# scratch file and assembles the final protocol.gen.ts from tygo's output.
+packages:
+  - path: "github.com/E2BRAdvisory/aedes/backend/internal/protocol"
+    # "types": keep the documentation of types and fields, drop the trailing comments of constants.
+    preserve_comments: "types"
+    # The registry (Spec, Direction, Class, ...) is the Go form of the contract: tsgen writes its
+    # TypeScript form from the live values, not from the declarations.
+    exclude_files:
+      - "registry.go"
+    type_mappings:
+      "json.RawMessage": "unknown"

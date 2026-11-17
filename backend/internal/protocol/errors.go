@@ -342,10 +342,10 @@ type ErrorBody struct {
 
 // SessionError is the payload of session.error (S to C push).
 type SessionError struct {
-	ErrorBody
-	RefID   string      `json:"refId,omitempty"`   // envelope id that caused it, if known
-	RefType MessageType `json:"refType,omitempty"` // type of that envelope
-	Fatal   bool        `json:"fatal"`             // true: a close frame follows
+	ErrorBody `tstype:",extends"`
+	RefID     string      `json:"refId,omitempty"`   // envelope id that caused it, if known
+	RefType   MessageType `json:"refType,omitempty"` // type of that envelope
+	Fatal     bool        `json:"fatal"`             // true: a close frame follows
 }
 
 // DenyReason is the reason of room.denied (02 section 5.3.2).

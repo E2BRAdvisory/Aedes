@@ -54,6 +54,12 @@ const (
 	WbCoordinateMax = 100000
 )
 
+// The TypeScript type of a whiteboard object in plaintext: a Fabric
+// object serialisation, an open record that always has a type. tygo emits it verbatim.
+//
+//tygo:emit
+var _ = `export type FabricObject = Record<string, unknown> & { type: string };`
+
 // WbObjectTypes is the closed set of Fabric-compatible object types accepted in
 // plaintext objects (and in the "objects" of groups). Treat as read-only.
 var WbObjectTypes = []string{
@@ -176,10 +182,10 @@ func (u *WbObjectUpsert) Validate(v *Validator) error {
 
 // WbObjectUpserted is the delivered copy of an upsert (S to C).
 type WbObjectUpserted struct {
-	WbObjectUpsert
-	Version    uint64 `json:"version"`
-	AuthorID   string `json:"authorId"`
-	AuthorName string `json:"authorName"`
+	WbObjectUpsert `tstype:",extends"`
+	Version        uint64 `json:"version"`
+	AuthorID       string `json:"authorId"`
+	AuthorName     string `json:"authorName"`
 }
 
 // WbObjectRemove removes an object (C to S).

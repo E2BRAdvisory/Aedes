@@ -98,8 +98,8 @@ func (t *AnnotateTarget) validateTarget(v *Validator) error {
 
 // AnnotatePermissions lets the sharer allow or forbid drawing by others (C to S, S to all).
 type AnnotatePermissions struct {
-	AnnotateTarget
-	Allowed bool `json:"allowed"`
+	AnnotateTarget `tstype:",extends"`
+	Allowed        bool `json:"allowed"`
 }
 
 // Validate checks screenOwnerId.
@@ -133,10 +133,10 @@ func (b *StrokeBody) Validate(v *Validator) error {
 
 // AnnotateStroke is a live stroke segment (C to S, S to all).
 type AnnotateStroke struct {
-	AnnotateTarget
-	Stroke   Sealable `json:"stroke" tstype:"Sealable<StrokeBody>"`
-	End      bool     `json:"end"`
-	DrawerID string   `json:"drawerId,omitempty"` // S to C only
+	AnnotateTarget `tstype:",extends"`
+	Stroke         Sealable `json:"stroke" tstype:"Sealable<StrokeBody>"`
+	End            bool     `json:"end"`
+	DrawerID       string   `json:"drawerId,omitempty"` // S to C only
 }
 
 // Validate checks screenOwnerId and the stroke; DrawerID is cleared.
@@ -150,10 +150,10 @@ func (a *AnnotateStroke) Validate(v *Validator) error {
 
 // AnnotateLaser is the laser pointer position (C to S, S to all).
 type AnnotateLaser struct {
-	AnnotateTarget
-	Point    Sealable `json:"point" tstype:"Sealable<Point>"` // Point | Sealed; the trail fades after 1 s client-side
-	End      bool     `json:"end"`
-	DrawerID string   `json:"drawerId,omitempty"` // S to C only
+	AnnotateTarget `tstype:",extends"`
+	Point          Sealable `json:"point" tstype:"Sealable<Point>"` // Point | Sealed; the trail fades after 1 s client-side
+	End            bool     `json:"end"`
+	DrawerID       string   `json:"drawerId,omitempty"` // S to C only
 }
 
 // Validate checks screenOwnerId and that the plaintext point is in [0,1]; DrawerID is cleared.
@@ -193,10 +193,10 @@ func (b *ShapeBody) Validate(v *Validator) error {
 // payload serves annotate.shape.restore, where the owner re-creates an erased
 // shape on behalf of its drawer (ValidateRestore).
 type AnnotateShapeCreate struct {
-	AnnotateTarget
-	AnnotationID string   `json:"annotationId"`
-	Shape        Sealable `json:"shape" tstype:"Sealable<ShapeBody>"`
-	DrawerID     string   `json:"drawerId,omitempty"` // required for restore; S to C always set
+	AnnotateTarget `tstype:",extends"`
+	AnnotationID   string   `json:"annotationId"`
+	Shape          Sealable `json:"shape" tstype:"Sealable<ShapeBody>"`
+	DrawerID       string   `json:"drawerId,omitempty"` // required for restore; S to C always set
 }
 
 // Validate checks a create request: screenOwnerId, annotationId and the shape;
@@ -227,9 +227,9 @@ func (a *AnnotateShapeCreate) validateBody(v *Validator) error {
 
 // AnnotateShapeMove replaces the points of a stored shape (C to S, S to all).
 type AnnotateShapeMove struct {
-	AnnotateTarget
-	AnnotationID string   `json:"annotationId"`
-	Points       Sealable `json:"points" tstype:"Sealable<Point[]>"` // []Point | Sealed
+	AnnotateTarget `tstype:",extends"`
+	AnnotationID   string   `json:"annotationId"`
+	Points         Sealable `json:"points" tstype:"Sealable<Point[]>"` // []Point | Sealed
 }
 
 // Validate checks the ids and, in plaintext, 2..2048 points in [0,1].
@@ -247,8 +247,8 @@ func (a *AnnotateShapeMove) Validate(v *Validator) error {
 
 // AnnotateRef names one stored annotation (shape.delete, text.delete).
 type AnnotateRef struct {
-	AnnotateTarget
-	AnnotationID string `json:"annotationId"`
+	AnnotateTarget `tstype:",extends"`
+	AnnotationID   string `json:"annotationId"`
 }
 
 // Validate checks screenOwnerId and annotationId.
@@ -261,9 +261,9 @@ func (a *AnnotateRef) Validate(v *Validator) error {
 
 // AnnotateClear clears the annotations of a screen (shape.clear, text.clear).
 type AnnotateClear struct {
-	AnnotateTarget
-	DrawerID string `json:"drawerId,omitempty"` // S to C only
-	ClearAll bool   `json:"clearAll,omitempty"` // S to C only (shape.clear)
+	AnnotateTarget `tstype:",extends"`
+	DrawerID       string `json:"drawerId,omitempty"` // S to C only
+	ClearAll       bool   `json:"clearAll,omitempty"` // S to C only (shape.clear)
 }
 
 // Validate checks screenOwnerId; the server-set fields are cleared.
@@ -331,10 +331,10 @@ func (b *TextBody) validate(v *Validator, minLen int) error {
 
 // AnnotateText carries a text body: draft, create, restore and update.
 type AnnotateText struct {
-	AnnotateTarget
-	AnnotationID string   `json:"annotationId"`
-	Text         Sealable `json:"text" tstype:"Sealable<TextBody>"`
-	DrawerID     string   `json:"drawerId,omitempty"` // required for restore; S to C always set
+	AnnotateTarget `tstype:",extends"`
+	AnnotationID   string   `json:"annotationId"`
+	Text           Sealable `json:"text" tstype:"Sealable<TextBody>"`
+	DrawerID       string   `json:"drawerId,omitempty"` // required for restore; S to C always set
 }
 
 // Validate checks create and update requests: ids and a text body of 1..1000
@@ -371,9 +371,9 @@ func (a *AnnotateText) validateBody(v *Validator, minLen int) error {
 
 // AnnotateTextMove moves a text annotation (C to S, S to all).
 type AnnotateTextMove struct {
-	AnnotateTarget
-	AnnotationID string   `json:"annotationId"`
-	Pos          Sealable `json:"pos" tstype:"Sealable<Point>"` // Point | Sealed
+	AnnotateTarget `tstype:",extends"`
+	AnnotationID   string   `json:"annotationId"`
+	Pos            Sealable `json:"pos" tstype:"Sealable<Point>"` // Point | Sealed
 }
 
 // Validate checks the ids and, in plaintext, that pos is in [0,1].
