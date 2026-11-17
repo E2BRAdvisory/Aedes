@@ -332,7 +332,8 @@ linters:
             - "github.com/E2BRAdvisory/aedes/backend/internal/buildinfo"
         room-stdlib-only:
           list-mode: strict
-          files: ["**/internal/room/**", "!$test"]
+          # roomtest is test support (goleak) imported only from _test.go files.
+          files: ["**/internal/room/**", "!$test", "!**/internal/room/roomtest/**"]
           allow:
             - "$gostd"
             - "github.com/E2BRAdvisory/aedes/backend/internal/room"

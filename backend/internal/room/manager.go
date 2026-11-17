@@ -1,0 +1,519 @@
+package room
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
+)
+
+// Config is the room package's slice of the server configuration. cmd/server
+// maps config.RoomConfig onto it (room does not import config). Zero fields take
+// the DefaultConfig value.
+type Config struct {
+	// MaxActiveRooms caps live hubs (breakout sub-rooms included); 0 = unlimited.
+	MaxActiveRooms int
+	// IdleTTL is how long an empty room survives (room.idle_ttl).
+	IdleTTL time.Duration
+	// ReaperInterval is the reaper period (room.reaper_interval).
+	ReaperInterval time.Duration
+	// HubQueue is the capacity of each hub's command channel (room.hub_queue).
+	HubQueue int
+	// EventQueue is the capacity of the hub-to-sink event queue.
+	EventQueue int
+	// PanicLimit panics inside PanicWindow trigger a rebuild of the hub (OQ-8).
+	PanicLimit  int
+	PanicWindow time.Duration
+	// ShutdownFlush is the delay between session.shutdown and the 4010 close.
+	ShutdownFlush time.Duration
+	// SnapshotTimeout bounds how long Snapshot and the reaper wait for hubs.
+	SnapshotTimeout time.Duration
+}
+
+// DefaultConfig returns the values fixed by 01 section 3.
+func DefaultConfig() Config {
+	return Config{
+		IdleTTL:         time.Minute,
+		ReaperInterval:  15 * time.Second,
+		HubQueue:        1024,
+		EventQueue:      1024,
+		PanicLimit:      5,
+		PanicWindow:     60 * time.Second,
+		ShutdownFlush:   time.Second,
+		SnapshotTimeout: 250 * time.Millisecond,
+	}
+}
+
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.IdleTTL <= 0 {
+		c.IdleTTL = d.IdleTTL
+	}
+	if c.ReaperInterval <= 0 {
+		c.ReaperInterval = d.ReaperInterval
+	}
+	if c.HubQueue <= 0 {
+		c.HubQueue = d.HubQueue
+	}
+	if c.EventQueue <= 0 {
+		c.EventQueue = d.EventQueue
+	}
+	if c.PanicLimit <= 0 {
+		c.PanicLimit = d.PanicLimit
+	}
+	if c.PanicWindow <= 0 {
+		c.PanicWindow = d.PanicWindow
+	}
+	if c.ShutdownFlush <= 0 {
+		c.ShutdownFlush = d.ShutdownFlush
+	}
+	if c.SnapshotTimeout <= 0 {
+		c.SnapshotTimeout = d.SnapshotTimeout
+	}
+	return c
+}
+
+// Deps are the injected ports. Every field is optional: nil means a safe default
+// (RealClock, discarding sink, NopMetrics, discarding logger, UUIDv7 ids). Turn
+// and AI may stay nil until the features that need them are wired.
+type Deps struct {
+	Clock   Clock
+	Sink    EventSink
+	Turn    TurnIssuer
+	AI      AIRunner
+	Metrics Metrics
+	Logger  *slog.Logger
+	NewID   func() string
+}
+
+// RoomManager owns the map of hubs and the reaper (01 section 3.3).
+type RoomManager interface {
+	// GetOrCreate is atomic: concurrent callers for one id get the same hub. With
+	// allowCreate=false it returns ErrRoomNotFound for an unknown room.
+	GetOrCreate(ctx context.Context, id RoomID, allowCreate bool, opts CreateOptions) (hub RoomHub, created bool, err error)
+	Get(id RoomID) (RoomHub, bool)
+	// IsMember answers the REST apiToken membership check from the hub's atomic
+	// member snapshot. It never submits a command and never blocks on a hub.
+	IsMember(roomID RoomID, sessionID SessionID) bool
+	// Snapshot returns immutable summaries; a hub that does not answer within the
+	// snapshot timeout is reported with Busy set.
+	Snapshot(ctx context.Context) ([]RoomSummary, error)
+	// Shutdown closes every room gracefully (01 section 3.9) and stops the reaper and
+	// the event pump. Idempotent. If ctx ends first the remaining hubs are abandoned
+	// (their context is cancelled) and ctx's error is returned.
+	Shutdown(ctx context.Context, msg string) error
+}
+
+type manager struct {
+	mu      sync.RWMutex // leaf lock: never held across Submit, a reply wait or an event publish that can block
+	rooms   map[RoomID]*hub
+	closing atomic.Bool
+
+	cfg  Config
+	deps Deps
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	events     chan Event
+	pumpStop   chan struct{}
+	pumpDone   chan struct{}
+	reaperDone chan struct{}
+
+	shutdownOnce sync.Once
+	shutdownErr  error
+}
+
+// NewManager starts a RoomManager. Its goroutines (reaper, event pump, one per
+// hub) end on Shutdown or when ctx is cancelled.
+func NewManager(ctx context.Context, deps Deps, cfg Config) RoomManager {
+	return newManager(ctx, deps, cfg)
+}
+
+func newManager(ctx context.Context, deps Deps, cfg Config) *manager {
+	if deps.Clock == nil {
+		deps.Clock = RealClock{}
+	}
+	if deps.Sink == nil {
+		deps.Sink = discardSink{}
+	}
+	if deps.Metrics == nil {
+		deps.Metrics = NopMetrics{}
+	}
+	if deps.Logger == nil {
+		deps.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if deps.NewID == nil {
+		clock := deps.Clock
+		deps.NewID = func() string { return newUUIDv7(clock.Now()) }
+	}
+	cfg = cfg.withDefaults()
+	mctx, cancel := context.WithCancel(ctx)
+	m := &manager{
+		rooms: map[RoomID]*hub{}, cfg: cfg, deps: deps, ctx: mctx, cancel: cancel,
+		events:   make(chan Event, cfg.EventQueue),
+		pumpStop: make(chan struct{}), pumpDone: make(chan struct{}), reaperDone: make(chan struct{}),
+	}
+	go m.pump()
+	go m.reaper(deps.Clock.NewTicker(cfg.ReaperInterval)) // ticker armed before return: no lost first tick
+	return m
+}
+
+type discardSink struct{}
+
+func (discardSink) Publish(Event) {}
+
+// ---- event pump ----
+
+// publish is the hub-side, non-blocking event entry: a full queue drops and counts.
+func (m *manager) publish(e Event) {
+	select {
+	case m.events <- e:
+	default:
+		m.deps.Metrics.EventDropped()
+	}
+}
+
+// pump delivers events to the sink in order. A sink that blocks forever blocks
+// only this goroutine; hubs keep dropping into the full queue.
+func (m *manager) pump() {
+	defer close(m.pumpDone)
+	for {
+		select {
+		case e := <-m.events:
+			m.deps.Sink.Publish(e)
+		case <-m.pumpStop:
+			for { // best-effort flush of what is already queued
+				select {
+				case e := <-m.events:
+					m.deps.Sink.Publish(e)
+				default:
+					return
+				}
+			}
+		case <-m.ctx.Done():
+			return
+		}
+	}
+}
+
+// ---- lookup / creation ----
+
+func (m *manager) Get(id RoomID) (RoomHub, bool) {
+	m.mu.RLock()
+	h, ok := m.rooms[id]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	return h, true
+}
+
+func (m *manager) IsMember(roomID RoomID, sessionID SessionID) bool {
+	m.mu.RLock()
+	h, ok := m.rooms[roomID]
+	m.mu.RUnlock()
+	if !ok {
+		return false
+	}
+	s := h.members.Load()
+	if s == nil {
+		return false
+	}
+	_, member := s.sessions[sessionID]
+	return member
+}
+
+func (m *manager) GetOrCreate(ctx context.Context, id RoomID, allowCreate bool, opts CreateOptions) (RoomHub, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, fmt.Errorf("get or create room: %w", err)
+	}
+	if m.closing.Load() {
+		return nil, false, ErrServerDraining
+	}
+	m.mu.RLock()
+	h, ok := m.rooms[id]
+	m.mu.RUnlock()
+	if ok {
+		return h, false, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if h, ok := m.rooms[id]; ok {
+		return h, false, nil
+	}
+	if m.closing.Load() {
+		return nil, false, ErrServerDraining
+	}
+	if !allowCreate {
+		return nil, false, ErrRoomNotFound
+	}
+	if m.cfg.MaxActiveRooms > 0 && len(m.rooms) >= m.cfg.MaxActiveRooms {
+		return nil, false, ErrTooManyRooms
+	}
+	// The hub's lifetime is the manager's, not the creating request's.
+	nh := newHub(m.ctx, id, opts, make(chan Command, m.cfg.HubQueue), nil, m) //nolint:contextcheck
+	m.publish(RoomCreated{eventBase: nh.base(), Breakout: opts.Parent != nil})
+	go nh.run() // started before it is visible to other goroutines
+	m.rooms[id] = nh
+	return nh, true, nil
+}
+
+// SubmitToRoom delivers c to the hub of id, creating the room if allowed. It
+// closes the join-versus-reaper race: when the hub terminated between lookup and
+// Submit (ErrHubClosed) it looks the room up again, at most three times.
+func SubmitToRoom(ctx context.Context, m RoomManager, id RoomID, allowCreate bool, opts CreateOptions, c Command) (RoomHub, error) {
+	var lastErr error
+	for range 3 {
+		h, _, err := m.GetOrCreate(ctx, id, allowCreate, opts)
+		if err != nil {
+			return nil, err
+		}
+		if err = h.Submit(ctx, c); err == nil {
+			return h, nil
+		}
+		if !isClosed(err) {
+			return h, err
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func isClosed(err error) bool { return errors.Is(err, ErrHubClosed) }
+
+// remove deletes the entry only if it still points at h (a newer hub is never removed).
+func (m *manager) remove(h *hub) {
+	m.mu.Lock()
+	if m.rooms[h.id] == h {
+		delete(m.rooms, h.id)
+	}
+	m.mu.Unlock()
+}
+
+// hubDone runs on the finishing hub's goroutine: it either replaces the hub by a
+// successor (rebuild) or removes the map entry. Only the manager lock is taken, and
+// nothing is submitted while holding it.
+func (m *manager) hubDone(h *hub, out hubOutcome) {
+	if out != outcomeRebuild {
+		m.remove(h)
+		return
+	}
+	// Even while closing or cancelled the successor takes over: it sees the cancelled
+	// context at once and closes the members properly (4010, peer.left, room.closed).
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rooms[h.id] != h {
+		return
+	}
+	nh := newHub(m.ctx, h.id, h.opts, h.cmds, h.st.lastGood, m)
+	m.publish(RoomRebuilt{eventBase: nh.base(), Members: len(h.st.lastGood)})
+	m.deps.Metrics.HubRebuilt()
+	h.successor.Store(nh)
+	go nh.run()
+	m.rooms[h.id] = nh
+}
+
+// ---- reaper ----
+
+func (m *manager) reaper(tk Ticker) {
+	defer close(m.reaperDone)
+	defer tk.Stop()
+	for {
+		select {
+		case <-tk.C():
+			m.reapOnce()
+		case <-m.ctx.Done():
+			return
+		}
+	}
+}
+
+// reapOnce asks every top-level hub whether it is idle; the hub decides. Entries
+// are deleted by pointer equality only.
+func (m *manager) reapOnce() {
+	m.mu.RLock()
+	hubs := make([]*hub, 0, len(m.rooms))
+	for _, h := range m.rooms {
+		if h.opts.Parent == nil {
+			hubs = append(hubs, h)
+		}
+	}
+	m.mu.RUnlock()
+
+	type ask struct {
+		h *hub
+		r chan Reply[bool]
+	}
+	asks := make([]ask, 0, len(hubs))
+	for _, h := range hubs {
+		r := NewReply[bool]()
+		if h.TrySubmit(CloseIfIdle{TTL: m.cfg.IdleTTL, Reply: r}) == nil {
+			asks = append(asks, ask{h, r})
+		}
+	}
+	ctx, stop := m.deadline(m.ctx, m.cfg.SnapshotTimeout)
+	defer stop()
+	for _, a := range asks {
+		select {
+		case rep := <-a.r:
+			if rep.Err == nil && rep.Value {
+				m.remove(a.h)
+			}
+		case <-a.h.Done():
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// deadline derives a context cancelled after d of Clock time (not wall time).
+func (m *manager) deadline(parent context.Context, d time.Duration) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
+	t := m.deps.Clock.AfterFunc(d, cancel)
+	return ctx, func() { t.Stop(); cancel() }
+}
+
+// ---- snapshot ----
+
+func (m *manager) Snapshot(ctx context.Context) ([]RoomSummary, error) {
+	m.mu.RLock()
+	hubs := make([]*hub, 0, len(m.rooms))
+	for _, h := range m.rooms {
+		hubs = append(hubs, h)
+	}
+	m.mu.RUnlock()
+	sort.Slice(hubs, func(i, j int) bool { return hubs[i].id < hubs[j].id })
+
+	replies := make([]chan Reply[RoomSummary], len(hubs))
+	for i, h := range hubs {
+		r := NewReply[RoomSummary]()
+		if h.TrySubmit(SnapshotQuery{Reply: r}) == nil {
+			replies[i] = r
+		}
+	}
+	wctx, stop := m.deadline(ctx, m.cfg.SnapshotTimeout)
+	defer stop()
+	out := make([]RoomSummary, 0, len(hubs))
+	for i, h := range hubs {
+		busy := RoomSummary{ID: h.id, Busy: true}
+		if replies[i] == nil {
+			out = append(out, busy)
+			continue
+		}
+		select {
+		case rep := <-replies[i]:
+			if rep.Err != nil {
+				continue // the hub closed while answering
+			}
+			out = append(out, rep.Value)
+		case <-h.Done():
+			continue
+		case <-wctx.Done():
+			out = append(out, busy)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("snapshot: %w", err)
+	}
+	return out, nil
+}
+
+// ---- shutdown ----
+
+func (m *manager) Shutdown(ctx context.Context, msg string) error {
+	m.shutdownOnce.Do(func() { m.shutdownErr = m.shutdown(ctx, msg) })
+	return m.shutdownErr
+}
+
+func (m *manager) shutdown(ctx context.Context, msg string) error {
+	m.mu.Lock()
+	m.closing.Store(true)
+	hubs := make([]*hub, 0, len(m.rooms))
+	for _, h := range m.rooms {
+		hubs = append(hubs, h)
+	}
+	m.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, h := range hubs {
+		wg.Add(1)
+		go func() { // ends with the hub or with ctx
+			defer wg.Done()
+			_ = h.Submit(ctx, ShutdownCmd{Reason: protocol.ShutdownRestart, Message: msg})
+			select {
+			case <-h.Done():
+			case <-ctx.Done():
+			}
+		}()
+	}
+	wg.Wait()
+
+	var err error
+	if cerr := ctx.Err(); cerr != nil {
+		for _, h := range hubs {
+			if !h.isDone() {
+				err = fmt.Errorf("shutdown: hubs abandoned: %w", cerr)
+				break
+			}
+		}
+	}
+	// A rebuild racing with the shutdown may have left a successor: it is stopped by cancel below.
+	close(m.pumpStop)
+	select {
+	case <-m.pumpDone:
+	case <-ctx.Done():
+	}
+	m.cancel()
+	<-m.reaperDone
+	m.waitHubs(ctx)
+	return err
+}
+
+// waitHubs waits (bounded by the hubs' own prompt reaction to the cancelled
+// context) for every remaining hub goroutine.
+func (m *manager) waitHubs(ctx context.Context) {
+	m.mu.RLock()
+	hubs := make([]*hub, 0, len(m.rooms))
+	for _, h := range m.rooms {
+		hubs = append(hubs, h)
+	}
+	m.mu.RUnlock()
+	for _, h := range hubs {
+		select {
+		case <-h.Done():
+		case <-ctx.Done():
+		}
+	}
+}
+
+// Request submits the command built by build (given a fresh reply channel) and
+// waits for its reply, retrying on a new hub (at most 3 attempts) when the room
+// closed before answering (ErrHubClosed, ErrRoomGone). It is the safe way to run
+// a request-style command against a room that the reaper may close.
+func Request[T any](ctx context.Context, m RoomManager, id RoomID, allowCreate bool, opts CreateOptions, build func(reply chan Reply[T]) Command) (Reply[T], error) {
+	var lastErr error
+	for range 3 {
+		reply := NewReply[T]()
+		h, err := SubmitToRoom(ctx, m, id, allowCreate, opts, build(reply))
+		if err != nil {
+			return Reply[T]{}, err
+		}
+		rep, err := Await(ctx, h, reply)
+		if err == nil {
+			return rep, nil
+		}
+		if !errors.Is(err, ErrHubClosed) && !errors.Is(err, ErrRoomGone) {
+			return Reply[T]{}, err
+		}
+		lastErr = err
+	}
+	return Reply[T]{}, lastErr
+}

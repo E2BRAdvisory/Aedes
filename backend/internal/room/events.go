@@ -1,0 +1,91 @@
+package room
+
+import (
+	"time"
+
+	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
+)
+
+// Event is a domain event emitted after a state transition. Events leave the
+// hub through the manager's bounded event queue and reach the EventSink on a
+// dedicated goroutine, in publication order. Implementations are immutable
+// value types.
+type Event interface {
+	// EventName is the stable dotted name ("room.created", "peer.left", ...).
+	EventName() string
+	Room() RoomID
+	At() time.Time
+}
+
+type eventBase struct {
+	room RoomID
+	at   time.Time
+}
+
+// Room returns the room the event belongs to.
+func (e eventBase) Room() RoomID { return e.room }
+
+// At returns the (injected-clock) time of the transition.
+func (e eventBase) At() time.Time { return e.at }
+
+// LeaveServerShutdown is the PeerLeft reason used when the process stops.
+// It is event-only (webhook "disconnect"): it never appears on the wire, where
+// the peers receive session.shutdown and a 4010 close instead.
+const LeaveServerShutdown protocol.LeaveReason = "server_shutdown"
+
+// Room close reasons carried by RoomClosed.
+const (
+	CloseReasonIdle     = "idle"     // reaper: empty for longer than the idle TTL
+	CloseReasonShutdown = "shutdown" // ShutdownCmd or manager context cancelled
+)
+
+// RoomCreated: the manager created a hub.
+type RoomCreated struct {
+	eventBase
+	// Breakout is true for a sub-room created with CreateOptions.Parent.
+	Breakout bool
+}
+
+// EventName implements Event.
+func (RoomCreated) EventName() string { return "room.created" }
+
+// RoomClosed: a hub terminated for good.
+type RoomClosed struct {
+	eventBase
+	Reason string // CloseReasonIdle | CloseReasonShutdown
+}
+
+// EventName implements Event.
+func (RoomClosed) EventName() string { return "room.closed" }
+
+// RoomRebuilt: the hub was rebuilt from its last consistent membership snapshot
+// after repeated command panics. Members are kept; the re-announcement of
+// room.joined to each of them is the join pipeline's job (P2-T09).
+type RoomRebuilt struct {
+	eventBase
+	Members int
+}
+
+// EventName implements Event.
+func (RoomRebuilt) EventName() string { return "room.rebuilt" }
+
+// PeerJoined: a membership was committed.
+type PeerJoined struct {
+	eventBase
+	Peer    PeerID
+	Session SessionID
+}
+
+// EventName implements Event.
+func (PeerJoined) EventName() string { return "peer.joined" }
+
+// PeerLeft: a membership ended. Emitted exactly once per membership.
+type PeerLeft struct {
+	eventBase
+	Peer    PeerID
+	Session SessionID
+	Reason  protocol.LeaveReason
+}
+
+// EventName implements Event.
+func (PeerLeft) EventName() string { return "peer.left" }
