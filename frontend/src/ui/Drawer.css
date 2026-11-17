@@ -1,0 +1,108 @@
+@import './base.css';
+
+.ae-drawer {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  inline-size: var(--ae-drawer-width, 340px);
+  max-inline-size: 100%;
+  block-size: 100%;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  outline: none;
+}
+
+/* The border always faces the content the drawer sits next to: logical sides, so RTL swaps them. */
+.ae-drawer--end {
+  border-inline-start: 1px solid var(--border-subtle);
+}
+
+.ae-drawer--start {
+  border-inline-end: 1px solid var(--border-subtle);
+}
+
+.ae-drawer[hidden] {
+  display: none;
+}
+
+.ae-drawer__header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-block-size: var(--header-height);
+  box-sizing: border-box;
+  padding-inline: 1rem;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.ae-drawer__title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.ae-drawer__body {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
+.ae-drawer__footer {
+  flex: none;
+  padding: 0.75rem 1rem;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+/* ---- modal variant: overlay that slides in from its side ---- */
+.ae-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ae-z-overlay);
+  display: flex;
+  background-color: var(--bg-overlay);
+  animation: ae-drawer-fade var(--ae-duration) var(--ae-ease);
+}
+
+.ae-drawer-backdrop--end {
+  justify-content: flex-end;
+}
+
+.ae-drawer-backdrop--start {
+  justify-content: flex-start;
+}
+
+.ae-drawer-backdrop > .ae-drawer {
+  animation: ae-drawer-in var(--ae-duration) var(--ae-ease);
+}
+
+/* The panel slides in from the edge it sits on; `start`/`end` flip with the writing direction. */
+.ae-drawer-backdrop--end > .ae-drawer {
+  --ae-drawer-from: 2rem;
+}
+
+.ae-drawer-backdrop--start > .ae-drawer {
+  --ae-drawer-from: -2rem;
+}
+
+.ae-drawer-backdrop--end:dir(rtl) > .ae-drawer {
+  --ae-drawer-from: -2rem;
+}
+
+.ae-drawer-backdrop--start:dir(rtl) > .ae-drawer {
+  --ae-drawer-from: 2rem;
+}
+
+@keyframes ae-drawer-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes ae-drawer-in {
+  from {
+    transform: translateX(var(--ae-drawer-from, 2rem));
+    opacity: 0;
+  }
+}

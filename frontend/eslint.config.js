@@ -2,6 +2,7 @@ import css from '@eslint/css';
 import js from '@eslint/js';
 import { defineConfig } from 'eslint/config';
 import react from 'eslint-plugin-react';
+import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
@@ -67,6 +68,16 @@ export default defineConfig(
     rules: {
       'react/no-danger': 'error',
       'react/prop-types': 'off', // TypeScript types the props
+    },
+  },
+
+  {
+    name: 'aedes/react-hooks',
+    files: ['src/**/*.{ts,tsx}'],
+    plugins: { 'react-hooks': reactHooks },
+    rules: {
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'error',
     },
   },
 

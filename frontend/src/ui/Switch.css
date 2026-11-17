@@ -1,0 +1,61 @@
+@import './base.css';
+
+.ae-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.ae-switch__control {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 2.25rem;
+  block-size: 1.25rem;
+  padding: 0;
+  border: 1px solid var(--text-secondary);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface-hover);
+  cursor: pointer;
+  transition:
+    background-color var(--ae-duration-fast) var(--ae-ease),
+    border-color var(--ae-duration-fast) var(--ae-ease);
+}
+
+.ae-switch__control[aria-checked='true'] {
+  border-color: var(--accent-primary);
+  background-color: var(--accent-primary);
+}
+
+.ae-switch__control:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+
+.ae-switch__control:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ae-switch__thumb {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 0.125rem;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--text-secondary);
+  transform: translateY(-50%);
+  transition:
+    inset-inline-start var(--ae-duration-fast) var(--ae-ease),
+    background-color var(--ae-duration-fast) var(--ae-ease);
+}
+
+.ae-switch__control[aria-checked='true'] > .ae-switch__thumb {
+  inset-inline-start: 1.125rem;
+  background-color: var(--bg-canvas);
+}
+
+.ae-switch__label {
+  cursor: pointer;
+}

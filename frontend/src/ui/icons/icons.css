@@ -1,0 +1,12 @@
+@import '../base.css';
+
+.ae-icon {
+  flex: none;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* Directional glyphs (chevrons, arrows, send) mirror when the element is right-to-left. */
+.ae-icon--rtl-mirror:dir(rtl) {
+  transform: scaleX(-1);
+}

@@ -1,0 +1,62 @@
+@import './base.css';
+
+.ae-tabs__list {
+  display: flex;
+  gap: 0.25rem;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.ae-tabs__tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  min-block-size: var(--ae-control-md);
+  padding-block: 0;
+  padding-inline: 0.875rem;
+  border: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--ae-duration-fast) var(--ae-ease);
+}
+
+.ae-tabs__tab:hover:not(:disabled) {
+  color: var(--text-primary);
+  background-color: var(--bg-surface-hover);
+}
+
+.ae-tabs__tab:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: calc(var(--ae-focus-width) * -1);
+}
+
+.ae-tabs__tab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* The selected tab: primary text and a 2px indicator in the active-border colour. */
+.ae-tabs__tab[aria-selected='true'] {
+  color: var(--text-primary);
+}
+
+.ae-tabs__tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: -1px;
+  block-size: 2px;
+  background-color: var(--border-active);
+}
+
+.ae-tabs__panel:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}

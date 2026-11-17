@@ -1,0 +1,52 @@
+:root {
+  /* === Superfici (Dark-First: Ardesia & Pietra Lavica) === */
+  --bg-canvas:        #121417; /* Ardesia Profonda - sfondo stanza */
+  --bg-surface:       #1C2026; /* Pietra Lavica - pannelli, card, tile video */
+  --bg-surface-hover: #242931; /* Basalto - controlli interattivi hover */
+  --bg-overlay:       rgba(18, 20, 23, 0.82);
+
+  /* === Bordi Architettonici (Hairline) === */
+  --border-subtle:    rgba(242, 239, 233, 0.08);
+  --border-strong:    rgba(242, 239, 233, 0.16);
+  --border-active:    #389882;
+
+  /* === Tipografia & Gerarchia Testuale === */
+  --text-primary:     #F2EFE9; /* Travertino Caldo */
+  --text-secondary:   #A39E93; /* Calce Spenta */
+  --text-muted:       #6E6A61;
+
+  /* === Accenti Semantici === */
+  --accent-primary:   #389882; /* Verde Ossidiana - connessione P2P diretta */
+  --accent-primary-bg:rgba(56, 152, 130, 0.14);
+  --accent-danger:    #C86D51; /* Terracotta - muto, uscita stanza, errore */
+  --accent-danger-bg: rgba(200, 109, 81, 0.16);
+  --accent-warn:      #D99B52; /* Ocra - connessione via TURN relay */
+
+  /* === Font Families === */
+  --font-display:     'Cormorant Garamond', Georgia, serif;
+  --font-sans:        'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono:        'JetBrains Mono', ui-monospace, monospace;
+
+  /* === Spaziature & Raggi === */
+  --radius-sm:        6px;
+  --radius-md:        12px;
+  --radius-lg:        16px;
+  --radius-pill:      9999px;
+  --dock-height:      64px;
+  --header-height:    56px;
+}
+
+[data-theme="light"] {
+  --bg-canvas:        #F2EFE9; /* Travertino Caldo */
+  --bg-surface:       #E7E3DA;
+  --bg-surface-hover: #DCD7CC;
+  --bg-overlay:       rgba(242, 239, 233, 0.88);
+  --border-subtle:    rgba(18, 20, 23, 0.10);
+  --border-strong:    rgba(18, 20, 23, 0.20);
+  --border-active:    #2E7D6B;
+  --text-primary:     #121417;
+  --text-secondary:   #524F49;
+  --text-muted:       #7D7970;
+  --accent-primary:   #2E7D6B;
+  --accent-primary-bg:rgba(46, 125, 107, 0.12);
+}

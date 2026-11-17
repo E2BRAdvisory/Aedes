@@ -1,0 +1,46 @@
+@import './base.css';
+
+.ae-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  inline-size: 100%;
+}
+
+.ae-select__control {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--ae-control-md);
+  padding-block: 0;
+  padding-inline: 0.75rem 2rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  appearance: none;
+}
+
+.ae-select__control:hover:not(:disabled) {
+  background-color: var(--bg-surface-hover);
+}
+
+.ae-select__control:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+
+.ae-select__control:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ae-select__chevron {
+  position: absolute;
+  inset-inline-end: 0.625rem;
+  color: var(--text-secondary);
+  pointer-events: none;
+}

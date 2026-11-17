@@ -1,0 +1,86 @@
+@import './base.css';
+
+.ae-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ae-z-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background-color: var(--bg-overlay);
+  animation: ae-fade-in var(--ae-duration) var(--ae-ease);
+}
+
+.ae-dialog {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  inline-size: min(100%, var(--ae-dialog-width, 32rem));
+  max-block-size: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  outline: none;
+  animation: ae-dialog-in var(--ae-duration) var(--ae-ease);
+}
+
+.ae-dialog--sm {
+  --ae-dialog-width: 24rem;
+}
+
+.ae-dialog--lg {
+  --ae-dialog-width: 44rem;
+}
+
+.ae-dialog__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 1rem 0.5rem;
+  padding-inline: 1.25rem;
+}
+
+.ae-dialog__title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.ae-dialog__description {
+  margin: 0;
+  padding-inline: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.ae-dialog__body {
+  min-block-size: 0;
+  padding-block: 0.5rem 1rem;
+  padding-inline: 1.25rem;
+  overflow-y: auto;
+}
+
+.ae-dialog__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.75rem 1.25rem;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+@keyframes ae-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes ae-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+}

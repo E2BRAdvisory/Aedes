@@ -6,6 +6,6 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["tools", "tests", "scripts", "*.ts", "build.mjs", "src/**/*.test.ts", "src/**/*.test.tsx"],
+  "include": ["tools", "tests", "scripts", "*.ts", "build.mjs", "src/globals.d.ts", "src/**/*.test.ts", "src/**/*.test.tsx"],
   "exclude": ["node_modules", "dist", ".yarn"]
 }

@@ -1,0 +1,77 @@
+@import './base.css';
+
+.ae-slider {
+  --ae-slider-fill: 0%;
+
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: var(--ae-control-sm);
+  margin: 0;
+  padding: 0;
+  background-color: transparent;
+  cursor: pointer;
+  appearance: none;
+}
+
+.ae-slider:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ae-slider:focus-visible {
+  outline: none;
+}
+
+/* Track: the part up to the thumb is Verde Ossidiana, the rest a hairline-strong rail (mirrored in RTL). */
+.ae-slider::-webkit-slider-runnable-track {
+  block-size: 4px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(to right, var(--accent-primary) var(--ae-slider-fill), var(--border-strong) var(--ae-slider-fill));
+}
+
+.ae-slider:dir(rtl)::-webkit-slider-runnable-track {
+  background: linear-gradient(to left, var(--accent-primary) var(--ae-slider-fill), var(--border-strong) var(--ae-slider-fill));
+}
+
+.ae-slider::-webkit-slider-thumb {
+  box-sizing: border-box;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-block-start: -6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--text-primary);
+  appearance: none;
+}
+
+.ae-slider::-moz-range-track {
+  block-size: 4px;
+  border-radius: var(--radius-pill);
+  background-color: var(--border-strong);
+}
+
+.ae-slider::-moz-range-progress {
+  block-size: 4px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-primary);
+}
+
+.ae-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  inline-size: 16px;
+  block-size: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--text-primary);
+}
+
+.ae-slider:focus-visible::-webkit-slider-thumb {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+
+.ae-slider:focus-visible::-moz-range-thumb {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}

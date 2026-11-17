@@ -1,0 +1,181 @@
+@import './base.css';
+
+.ae-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  min-block-size: var(--ae-control-md);
+  padding-block: 0;
+  padding-inline: 0.875rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--ae-duration-fast) var(--ae-ease),
+    border-color var(--ae-duration-fast) var(--ae-ease),
+    color var(--ae-duration-fast) var(--ae-ease);
+}
+
+.ae-button:hover:not(:disabled, [aria-disabled='true']) {
+  background-color: var(--bg-surface-hover);
+}
+
+.ae-button:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+
+.ae-button:disabled,
+.ae-button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ae-button[aria-busy='true'] {
+  cursor: progress;
+}
+
+/* ---- sizes ---- */
+.ae-button--sm {
+  min-block-size: var(--ae-control-sm);
+  padding-inline: 0.625rem;
+  font-size: 0.8125rem;
+}
+
+.ae-button--lg {
+  min-block-size: var(--ae-control-lg);
+  padding-inline: 1.25rem;
+  font-size: 1rem;
+}
+
+.ae-button--full {
+  inline-size: 100%;
+}
+
+/* ---- variants ---- */
+.ae-button--secondary {
+  background-color: var(--bg-surface);
+}
+
+.ae-button--ghost {
+  border-color: transparent;
+  background-color: transparent;
+}
+
+.ae-button--primary {
+  border-color: var(--accent-primary);
+  background-color: var(--accent-primary);
+  color: var(--bg-canvas);
+}
+
+.ae-button--primary:hover:not(:disabled, [aria-disabled='true']) {
+  background-color: var(--accent-primary);
+  box-shadow: inset 0 0 0 100vmax var(--border-subtle);
+}
+
+/*
+ * Light theme: dark text on the green fill is not available (the light canvas on #2E7D6B is 4.3:1), so the primary
+ * button becomes a Verde Ossidiana tint with a green border and primary text (>= 12:1); green stays the signal.
+ */
+[data-theme='light'] .ae-button--primary {
+  background-color: var(--accent-primary-bg);
+  color: var(--text-primary);
+}
+
+[data-theme='light'] .ae-button--primary:hover:not(:disabled, [aria-disabled='true']) {
+  background-color: var(--accent-primary-bg);
+}
+
+/* Terracotta fill with dark text: the pair that keeps >= 4.5:1 in both themes (the light canvas would give 3.2:1). */
+.ae-button--danger {
+  border-color: var(--accent-danger);
+  background-color: var(--accent-danger);
+  color: var(--bg-canvas);
+}
+
+[data-theme='light'] .ae-button--danger {
+  color: var(--text-primary);
+}
+
+/* Light theme: darkening the Terracotta fill on hover would take the dark label below 4.5:1, so hover only darkens the hairline. */
+[data-theme='light'] .ae-button--danger:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--text-primary);
+  box-shadow: none;
+}
+
+.ae-button--danger:hover:not(:disabled, [aria-disabled='true']) {
+  background-color: var(--accent-danger);
+  box-shadow: inset 0 0 0 100vmax var(--border-subtle);
+}
+
+/* ---- icon-only ---- */
+.ae-button--icon {
+  inline-size: var(--ae-control-md);
+  padding-inline: 0;
+}
+
+.ae-button--icon.ae-button--sm {
+  inline-size: var(--ae-control-sm);
+}
+
+.ae-button--icon.ae-button--lg {
+  inline-size: var(--ae-control-lg);
+}
+
+/* Toggle on (aria-pressed): neutral raised surface, as the Instrumenta dock does for an active control. */
+.ae-button[aria-pressed='true'] {
+  background-color: var(--bg-surface-hover);
+}
+
+/*
+ * Semantic tones of a control: Terracotta = muted / off / leave, Verde Ossidiana = active (screen share on).
+ * They must win over :hover and [aria-pressed] (a muted microphone is pressed AND danger), hence the doubled class
+ * and the explicit hover/pressed variants: every state keeps the --accent-*-bg ground of Brand.md.
+ */
+.ae-button.ae-button--tone-danger,
+.ae-button.ae-button--tone-danger[aria-pressed='true'],
+.ae-button.ae-button--tone-danger:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: transparent;
+  background-color: var(--accent-danger-bg);
+  color: var(--accent-danger);
+}
+
+.ae-button.ae-button--tone-active,
+.ae-button.ae-button--tone-active[aria-pressed='true'],
+.ae-button.ae-button--tone-active:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: transparent;
+  background-color: var(--accent-primary-bg);
+  color: var(--accent-primary);
+}
+
+/*
+ * Light theme: tokens.css does not redefine Terracotta there (3.2:1 on the light canvas, below 3:1 on surfaces), so the
+ * tone is carried by the Terracotta tint and border and the glyph takes the text colour.
+ */
+[data-theme='light'] .ae-button.ae-button--tone-danger,
+[data-theme='light'] .ae-button.ae-button--tone-danger[aria-pressed='true'],
+[data-theme='light'] .ae-button.ae-button--tone-danger:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--accent-danger);
+  color: var(--text-primary);
+}
+
+.ae-button__label {
+  min-inline-size: 0;
+}
+
+.ae-button--loading > .ae-button__label,
+.ae-button--loading > .ae-button__icon {
+  opacity: 0.6;
+}
