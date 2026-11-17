@@ -1,0 +1,29 @@
+// Fixture for the depguard guardrails (backend/.golangci.yml). NOT compiled: the .txt
+// extension and the testdata directory keep it out of `go build`. It imports only
+// packages that always load, so lint fails on depguard findings and not on load errors.
+//
+// Procedure (paths relative to the repository root; the room directory is temporary):
+//
+//	mkdir -p backend/internal/room
+//	cp backend/testdata/depguard_violation.go.txt backend/internal/room/zz_depguard_violation.go
+//	go -C backend run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.1.6 run ./...
+//	rm backend/internal/room/zz_depguard_violation.go
+//	rmdir backend/internal/room
+//
+// Expected: exit status 1 and 3 depguard issues (net/http, net/http/httptest, and
+// internal/buildinfo, which is not in the allow list of room per [01] section 2.5).
+// An exit status of 3 means a load error: the fixture is broken, not the rules.
+package room
+
+import (
+	"net/http"
+	"net/http/httptest"
+
+	"github.com/e22bradvisory/aedes/backend/internal/buildinfo"
+)
+
+var (
+	_ = http.StatusOK
+	_ = httptest.NewRecorder
+	_ = buildinfo.Version
+)

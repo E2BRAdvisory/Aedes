@@ -1,0 +1,368 @@
+# golangci-lint v2 configuration.
+# Run: go -C backend run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.1.6 run ./...
+#
+# depguard encodes docs/architecture/01-SYSTEM-ARCHITECTURE.md section 2.5
+# ("Backend import rules"): anything not listed in the table is forbidden.
+# One rule per internal package, all with the same shape (lax mode, longest match wins):
+#   deny  <module>/internal/        every internal package ...
+#   allow <module>/internal/X$ , X/ ... except itself, its sub-packages and the ones the table lists.
+# Entries come in pairs because depguard matches by string prefix: "X$" is the exact
+# package, "X/" its sub-packages; a bare "internal/web" would also match "internal/webhook".
+# Allowing a package that does not exist yet is harmless, so the config stays green
+# while the tree is being built. A NEW internal package is therefore forbidden everywhere
+# until it is added to the allow list of its importers (and given its own rule).
+#
+# Additions to the table: `buildinfo` (stdlib-only version metadata) is importable by
+# signaling (session.welcome), observability (aedes_build_info), web (app version injected in
+# index.html) and ai (User-Agent of the gateway client); cmd/server is unrestricted.
+# `protocol`, `buildinfo` and `room` (production code) are stdlib-only; `config` adds a YAML decoder.
+# `room` also bans net/http (and sub-packages, tests included) and coder/websocket.
+#
+# Not machine-checkable: `room` may import `auth` for the Principal/Role types only (no I/O);
+# `ai` may import `room` for the port types in ports.go only. Enforced in code review.
+#
+# Fixture proving the rules bite: backend/testdata/depguard_violation.go.txt.
+version: "2"
+
+run:
+  go: "1.23"
+  timeout: 5m
+  tests: true
+
+linters:
+  default: standard   # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - depguard
+    - gosec
+    - errorlint
+    - bodyclose
+    - contextcheck
+    - forbidigo
+  settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^fmt\.(Print|Printf|Println)$'
+          msg: "use log/slog (through internal/logging); stdout is reserved for cmd/server"
+        # Package-level functions (log.Printf, log.New, log.Default, ...) ...
+        - pattern: '^log\.'
+          msg: "use log/slog (through internal/logging), not the std log package"
+        # ... and methods on *log.Logger (log.New(...).Printf, log.Default().Println, ...).
+        - pattern: '^\(\*log\.Logger\)\.'
+          msg: "use log/slog (through internal/logging), not the std log package"
+        - pattern: '^print(ln)?$'
+          msg: "builtin print/println write to stderr unstructured; use log/slog"
+    depguard:
+      rules:
+        protocol:
+          list-mode: lax
+          files: ["**/internal/protocol/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol$"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/protocol may import only the internal packages listed in [01] 2.5"
+        config:
+          list-mode: lax
+          files: ["**/internal/config/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/config may import only the internal packages listed in [01] 2.5"
+        logging:
+          list-mode: lax
+          files: ["**/internal/logging/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/logging may import only the internal packages listed in [01] 2.5"
+        room:
+          list-mode: lax
+          files: ["**/internal/room/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/room$"
+            - "github.com/e22bradvisory/aedes/backend/internal/room/"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol$"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol/"
+            - "github.com/e22bradvisory/aedes/backend/internal/auth$"
+            - "github.com/e22bradvisory/aedes/backend/internal/auth/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/room may import only the internal packages listed in [01] 2.5"
+        auth:
+          list-mode: lax
+          files: ["**/internal/auth/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/auth$"
+            - "github.com/e22bradvisory/aedes/backend/internal/auth/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol$"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/auth may import only the internal packages listed in [01] 2.5"
+        turn:
+          list-mode: lax
+          files: ["**/internal/turn/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/turn$"
+            - "github.com/e22bradvisory/aedes/backend/internal/turn/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol$"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/turn may import only the internal packages listed in [01] 2.5"
+        signaling:
+          list-mode: lax
+          files: ["**/internal/signaling/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/signaling$"
+            - "github.com/e22bradvisory/aedes/backend/internal/signaling/"
+            - "github.com/e22bradvisory/aedes/backend/internal/room$"
+            - "github.com/e22bradvisory/aedes/backend/internal/room/"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol$"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol/"
+            - "github.com/e22bradvisory/aedes/backend/internal/auth$"
+            - "github.com/e22bradvisory/aedes/backend/internal/auth/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/buildinfo$"
+            - "github.com/e22bradvisory/aedes/backend/internal/buildinfo/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/signaling may import only the internal packages listed in [01] 2.5"
+        ai:
+          list-mode: lax
+          files: ["**/internal/ai/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/ai$"
+            - "github.com/e22bradvisory/aedes/backend/internal/ai/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol$"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+            - "github.com/e22bradvisory/aedes/backend/internal/room$"
+            - "github.com/e22bradvisory/aedes/backend/internal/room/"
+            - "github.com/e22bradvisory/aedes/backend/internal/buildinfo$"
+            - "github.com/e22bradvisory/aedes/backend/internal/buildinfo/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/ai may import only the internal packages listed in [01] 2.5"
+        gif:
+          list-mode: lax
+          files: ["**/internal/gif/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/gif$"
+            - "github.com/e22bradvisory/aedes/backend/internal/gif/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/gif may import only the internal packages listed in [01] 2.5"
+        webhook:
+          list-mode: lax
+          files: ["**/internal/webhook/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/webhook$"
+            - "github.com/e22bradvisory/aedes/backend/internal/webhook/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol$"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/webhook may import only the internal packages listed in [01] 2.5"
+        notify:
+          list-mode: lax
+          files: ["**/internal/notify/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/notify$"
+            - "github.com/e22bradvisory/aedes/backend/internal/notify/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/notify may import only the internal packages listed in [01] 2.5"
+        geoip:
+          list-mode: lax
+          files: ["**/internal/geoip/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/geoip$"
+            - "github.com/e22bradvisory/aedes/backend/internal/geoip/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/geoip may import only the internal packages listed in [01] 2.5"
+        api:
+          list-mode: lax
+          files: ["**/internal/api/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/api$"
+            - "github.com/e22bradvisory/aedes/backend/internal/api/"
+            - "github.com/e22bradvisory/aedes/backend/internal/room$"
+            - "github.com/e22bradvisory/aedes/backend/internal/room/"
+            - "github.com/e22bradvisory/aedes/backend/internal/auth$"
+            - "github.com/e22bradvisory/aedes/backend/internal/auth/"
+            - "github.com/e22bradvisory/aedes/backend/internal/ai$"
+            - "github.com/e22bradvisory/aedes/backend/internal/ai/"
+            - "github.com/e22bradvisory/aedes/backend/internal/webhook$"
+            - "github.com/e22bradvisory/aedes/backend/internal/webhook/"
+            - "github.com/e22bradvisory/aedes/backend/internal/gif$"
+            - "github.com/e22bradvisory/aedes/backend/internal/gif/"
+            - "github.com/e22bradvisory/aedes/backend/internal/turn$"
+            - "github.com/e22bradvisory/aedes/backend/internal/turn/"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol$"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/api may import only the internal packages listed in [01] 2.5"
+        web:
+          list-mode: lax
+          files: ["**/internal/web/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/web$"
+            - "github.com/e22bradvisory/aedes/backend/internal/web/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+            - "github.com/e22bradvisory/aedes/backend/internal/buildinfo$"
+            - "github.com/e22bradvisory/aedes/backend/internal/buildinfo/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/web may import only the internal packages listed in [01] 2.5"
+        httpserver:
+          list-mode: lax
+          files: ["**/internal/httpserver/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/httpserver$"
+            - "github.com/e22bradvisory/aedes/backend/internal/httpserver/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol$"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/httpserver may import only the internal packages listed in [01] 2.5"
+        observability:
+          list-mode: lax
+          files: ["**/internal/observability/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/observability$"
+            - "github.com/e22bradvisory/aedes/backend/internal/observability/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+            - "github.com/e22bradvisory/aedes/backend/internal/buildinfo$"
+            - "github.com/e22bradvisory/aedes/backend/internal/buildinfo/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/observability may import only the internal packages listed in [01] 2.5"
+        tunnel:
+          list-mode: lax
+          files: ["**/internal/tunnel/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/tunnel$"
+            - "github.com/e22bradvisory/aedes/backend/internal/tunnel/"
+            - "github.com/e22bradvisory/aedes/backend/internal/config$"
+            - "github.com/e22bradvisory/aedes/backend/internal/config/"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging$"
+            - "github.com/e22bradvisory/aedes/backend/internal/logging/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/tunnel may import only the internal packages listed in [01] 2.5"
+        buildinfo:
+          list-mode: lax
+          files: ["**/internal/buildinfo/**"]
+          allow:
+            - "github.com/e22bradvisory/aedes/backend/internal/buildinfo$"
+            - "github.com/e22bradvisory/aedes/backend/internal/buildinfo/"
+          deny:
+            - pkg: "github.com/e22bradvisory/aedes/backend/internal/"
+              desc: "internal/buildinfo may import only the internal packages listed in [01] 2.5"
+        protocol-stdlib-only:
+          list-mode: strict
+          files: ["**/internal/protocol/**", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol"
+        buildinfo-stdlib-only:
+          list-mode: strict
+          files: ["**/internal/buildinfo/**", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/e22bradvisory/aedes/backend/internal/buildinfo"
+        room-stdlib-only:
+          list-mode: strict
+          files: ["**/internal/room/**", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/e22bradvisory/aedes/backend/internal/room"
+            - "github.com/e22bradvisory/aedes/backend/internal/protocol"
+            - "github.com/e22bradvisory/aedes/backend/internal/auth"
+        config-stdlib-and-yaml:
+          list-mode: strict
+          files: ["**/internal/config/**", "!$test"]
+          allow:
+            - "$gostd"
+            - "github.com/e22bradvisory/aedes/backend/internal/config"
+            - "gopkg.in/yaml.v3"
+            - "go.yaml.in/yaml/v3"
+        room-no-http:
+          list-mode: lax
+          files: ["**/internal/room/**"]
+          deny:
+            - pkg: "net/http$"
+              desc: "room is transport-agnostic: no HTTP"
+            - pkg: "net/http/"
+              desc: "room is transport-agnostic: no HTTP"
+            - pkg: "github.com/coder/websocket"
+              desc: "room is transport-agnostic: no WebSocket"
+
+  exclusions:
+    generated: lax
+    rules:
+      # fmt.Print*/log.*/print are allowed in the binary entrypoint only.
+      - path: ^cmd/server/
+        linters: [forbidigo]
+      # Tests only: hard-coded credentials, weak randoms and variable file paths in fixtures.
+      # Every other gosec rule stays active in _test.go.
+      - path: _test\.go$
+        linters: [gosec]
+        text: "^G(101|304|404):"
+
+formatters:
+  enable:
+    - gofmt

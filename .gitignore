@@ -5,3 +5,31 @@ docs/architecture/
 
 .DS_Store
 **/.DS_Store
+
+# Worktrees of parallel agents (already covered by .claude/, kept explicit)
+.claude/worktrees/
+
+# Frontend build artefacts and dependencies
+frontend/dist/
+frontend/node_modules/
+frontend/test-results/
+frontend/playwright-report/
+frontend/coverage/
+
+# Yarn 4 (Berry): ignore the cache/state, keep the committed bits
+frontend/.yarn/*
+!frontend/.yarn/patches
+!frontend/.yarn/plugins
+!frontend/.yarn/releases
+!frontend/.yarn/sdks
+!frontend/.yarn/versions
+
+# Embedded SPA bundle (the directory itself must exist for //go:embed)
+backend/internal/web/dist/*
+!backend/internal/web/dist/.keep
+
+# Go artefacts (anchored: must not swallow frontend/src/coverage.ts, golden files, ...)
+/backend/bin/
+/backend/*.out
+/backend/coverage.*
+backend/**/*.test
