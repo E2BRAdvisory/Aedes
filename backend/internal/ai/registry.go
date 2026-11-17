@@ -166,6 +166,8 @@ type openAIProvider struct {
 	// models is the static allowlist; empty means discovery through GET /models.
 	models   []string
 	anyModel bool
+	// mc is the discovery cache (models.go); closed with the client.
+	mc *modelCache
 }
 
 func (p *openAIProvider) Info() ProviderInfo { return p.info.clone() }
@@ -192,7 +194,8 @@ func (p *openAIProvider) Models(ctx context.Context) ([]Model, error) {
 	if err := p.need(CapModels); err != nil {
 		return nil, err
 	}
-	return p.client.Models(ctx)
+	l, err := p.ModelList(ctx)
+	return l.Models, err
 }
 
 func (p *openAIProvider) Transcribe(ctx context.Context, req TranscribeRequest) (Transcript, error) {
@@ -220,6 +223,14 @@ type snapshot struct {
 	built       bool // false only for the empty snapshot of a new registry
 }
 
+func (s *snapshot) caches() []*modelCache {
+	out := make([]*modelCache, 0, len(s.providers))
+	for _, p := range s.providers {
+		out = append(out, p.mc)
+	}
+	return out
+}
+
 func (s *snapshot) clients() []*Client {
 	out := make([]*Client, 0, len(s.providers))
 	for _, p := range s.providers {
@@ -239,6 +250,11 @@ func WithRetryClock(c RetryClock, jitter func() float64) RegistryOption {
 	return func(r *Registry) { r.clock, r.jitter = c, jitter }
 }
 
+// WithModelsClock injects the clock of the /models caches (tests).
+func WithModelsClock(now func() time.Time) RegistryOption {
+	return func(r *Registry) { r.modelsNow = now }
+}
+
 // WithRetireDelay overrides the delay after which the clients of a replaced snapshot are
 // closed (default 2 x max_stream_seconds of the old configuration).
 func WithRetireDelay(d time.Duration) RegistryOption { return func(r *Registry) { r.retireDelay = d } }
@@ -251,6 +267,7 @@ type Registry struct {
 	clock       RetryClock
 	jitter      func() float64
 	retireDelay time.Duration
+	modelsNow   func() time.Time // clock of the models caches; nil = time.Now
 
 	snap atomic.Pointer[snapshot]
 
@@ -268,6 +285,7 @@ type Registry struct {
 // in-flight streams finish on the provider they started on.
 type retiree struct {
 	clients []*Client
+	caches  []*modelCache
 	timer   *time.Timer
 }
 
@@ -337,6 +355,10 @@ func (r *Registry) PublicConfig() PublicConfig {
 // A model is checked against the provider's static allowlist (or allow_any_model). A
 // provider without a static list uses discovery; the check against the discovered models is
 // the models cache's (P3-T04), so here any name passes for it.
+//
+// Deprecated: Resolve does not check the models discovered upstream, so a provider without
+// a static list accepts any name through it. Use ResolveContext for chat, translate,
+// summarize and transcribe; Resolve is only for CapModels (see TestResolveOnlyForModels).
 func (r *Registry) Resolve(c Capability, providerID, model string) (Provider, string, error) {
 	s := r.snap.Load()
 	if !s.enabled {
@@ -362,6 +384,25 @@ func (r *Registry) Resolve(c Capability, providerID, model string) (Provider, st
 		return nil, "", protocol.NewError(protocol.CodeAIModelNotAllowed, "model", "model not allowed")
 	}
 	return p, model, nil
+}
+
+// ResolveContext is Resolve plus the allowlist check against the discovered models for a
+// provider without a static list (see openAIProvider.modelAllowed). Callers with a context
+// (Gateway) use this one.
+func (r *Registry) ResolveContext(ctx context.Context, c Capability, providerID, model string) (Provider, string, error) {
+	p, m, err := r.Resolve(c, providerID, model) //aedes:allow-resolve checked right below
+	if err != nil {
+		return nil, "", err
+	}
+	if c == CapModels {
+		return p, m, nil
+	}
+	if op, ok := p.(*openAIProvider); ok {
+		if err := op.modelAllowed(ctx, m); err != nil {
+			return nil, "", err
+		}
+	}
+	return p, m, nil
 }
 
 // Reload validates cfg, builds a new snapshot and swaps it in. cfg is read, never retained:
@@ -453,14 +494,20 @@ func (r *Registry) Close() {
 	r.closed = true
 	r.cancel()
 	var clients []*Client
+	var caches []*modelCache
 	for rt := range r.retired {
 		rt.timer.Stop()
 		clients = append(clients, rt.clients...)
+		caches = append(caches, rt.caches...)
 	}
 	r.retired = map[*retiree]struct{}{}
 	clients = append(clients, r.snap.Load().clients()...)
+	caches = append(caches, r.snap.Load().caches()...)
 	r.mu.Unlock()
 	r.wg.Wait()
+	for _, mc := range caches {
+		mc.close()
+	}
 	for _, c := range clients {
 		c.Close()
 	}
@@ -476,13 +523,16 @@ func (r *Registry) retire(prev *snapshot) {
 	if d <= 0 {
 		d = 2 * prev.maxStream
 	}
-	rt := &retiree{clients: cs}
+	rt := &retiree{clients: cs, caches: prev.caches()}
 	rt.timer = time.AfterFunc(d, func() {
 		r.mu.Lock()
 		delete(r.retired, rt)
 		r.mu.Unlock()
 		for _, c := range rt.clients {
 			c.Close()
+		}
+		for _, mc := range rt.caches {
+			mc.close()
 		}
 	})
 	r.retired[rt] = struct{}{}
@@ -557,7 +607,10 @@ func (r *Registry) newProvider(cfg *config.AIConfig, p config.ProviderConfig) (*
 			info.Capabilities = append(info.Capabilities, c)
 		}
 	}
-	return &openAIProvider{info: info.clone(), caps: caps, client: client, models: slices.Clone(p.Models), anyModel: p.AllowAnyModel}, nil
+	return &openAIProvider{
+		info: info.clone(), caps: caps, client: client, models: slices.Clone(p.Models), anyModel: p.AllowAnyModel,
+		mc: newModelCache(client.Models, r.modelsNow, r.log, p.ID),
+	}, nil
 }
 
 // providerTLS builds the TLS configuration of a provider; nil means the defaults.
@@ -608,7 +661,7 @@ func (g *Gateway) Chat(ctx context.Context, c Capability, providerID string, req
 	default:
 		return nil, fmt.Errorf("%w: capability", ErrInvalidRequest)
 	}
-	p, model, err := g.reg.Resolve(c, providerID, req.Params.Model)
+	p, model, err := g.reg.ResolveContext(ctx, c, providerID, req.Params.Model)
 	if err != nil {
 		return nil, err
 	}
@@ -617,18 +670,28 @@ func (g *Gateway) Chat(ctx context.Context, c Capability, providerID string, req
 	return p.Chat(ctx, req)
 }
 
-// Models lists the models of a server provider (the cache of P3-T04 will sit in front).
+// Models lists the models of a server provider (static list or the cached discovery).
 func (g *Gateway) Models(ctx context.Context, providerID string) ([]Model, error) {
+	l, err := g.ModelList(ctx, providerID)
+	return l.Models, err
+}
+
+// ModelList is Models with the source, fetch time and stale flag the REST answer carries.
+func (g *Gateway) ModelList(ctx context.Context, providerID string) (ModelList, error) {
 	p, _, err := g.reg.Resolve(CapModels, providerID, "")
 	if err != nil {
-		return nil, err
+		return ModelList{}, err
 	}
-	return p.Models(ctx)
+	if op, ok := p.(*openAIProvider); ok {
+		return op.ModelList(ctx)
+	}
+	ms, err := p.Models(ctx)
+	return ModelList{Models: ms, Source: ModelsSourceUpstream}, err
 }
 
 // Transcribe resolves the transcription provider and model and sends the audio.
 func (g *Gateway) Transcribe(ctx context.Context, providerID string, req TranscribeRequest) (Transcript, error) {
-	p, model, err := g.reg.Resolve(CapTranscribe, providerID, req.Model)
+	p, model, err := g.reg.ResolveContext(ctx, CapTranscribe, providerID, req.Model)
 	if err != nil {
 		return Transcript{}, err
 	}

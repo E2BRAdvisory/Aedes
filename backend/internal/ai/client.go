@@ -738,6 +738,7 @@ type exchange struct {
 	accept      string
 	requestID   string
 	maxAttempts int
+	maxBytes    int64 // response cap; 0 means maxResponseBytes
 }
 
 // inflight is one attempt whose response is open. done releases its timer and context; the
@@ -937,7 +938,11 @@ func (c *Client) doBuffered(ctx context.Context, op string, ex *exchange) (body 
 		}
 		defer f.done()
 		defer func() { _ = f.resp.Body.Close() }()
-		b, err := readBuffered(f.resp, maxResponseBytes)
+		limit := ex.maxBytes
+		if limit <= 0 {
+			limit = maxResponseBytes
+		}
+		b, err := readBuffered(f.resp, limit)
 		if err != nil {
 			var ue *UpstreamError
 			if errors.As(err, &ue) {
@@ -1267,7 +1272,7 @@ func (c *Client) parseCompletion(raw []byte) (*ChatResponse, error) {
 // {data:[{id,owned_by}]} and the Ollama-native {models:[{name}]}.
 func (c *Client) Models(ctx context.Context) ([]Model, error) {
 	start := time.Now()
-	ex := &exchange{method: http.MethodGet, path: "/models", accept: "application/json", requestID: c.requestID(ctx, RequestMeta{}), maxAttempts: chatAttempts}
+	ex := &exchange{method: http.MethodGet, path: "/models", accept: "application/json", requestID: c.requestID(ctx, RequestMeta{}), maxAttempts: chatAttempts, maxBytes: modelsMaxResponseBytes}
 	raw, attempts, err := c.doBuffered(ctx, "models", ex)
 	var out []Model
 	if err == nil {
