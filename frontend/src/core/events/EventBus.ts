@@ -85,6 +85,12 @@ export interface LocalEvents {
   'media.recording': { state: RecordingState; startedAt?: number; mime?: string };
   'media.ptt': { pressed: boolean };
   'media.effect': { effect: 'vbg' | 'noise'; value: string; imageId?: string | null };
+  /**
+   * A user-visible outcome of local media handling (acquisition failure, busy-device fallback, lost device,
+   * Bluetooth warning, autoplay block). `code` is a client-only `media.*` code: the UI text is the `toasts` entry
+   * `notice.<code>` (e.g. `notice.media.denied`, not the server `error.*` registry); `message` is the English fallback. Core never imports i18n.
+   */
+  'media.notice': { level: 'info' | 'warn' | 'error'; code: string; source: 'audio' | 'video' | 'screen' | 'speaker'; message: string; deviceId?: string };
 
   'dc.chat.msg': { peerId: string; msg: DCChatMsg; encrypted: boolean };
   'dc.chat.edit': { peerId: string; edit: DCChatEdit };

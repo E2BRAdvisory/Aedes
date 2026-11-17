@@ -111,5 +111,20 @@
   "error.wb.not_found": "That whiteboard item no longer exists.",
   "error.wb.object_limit": "The whiteboard has reached its object limit.",
   "error.wb.pointer_disabled": "Pointers are turned off on the whiteboard.",
-  "error.wb.too_large": "The whiteboard content is too large."
+  "error.wb.too_large": "The whiteboard content is too large.",
+  "notice.media.activation": "Sharing the screen must be started from a click or a key press.",
+  "notice.media.bluetooth_mic": "A Bluetooth microphone lowers the audio quality of the whole headset.",
+  "notice.media.busy": "The camera or microphone is in use by another application.",
+  "notice.media.denied": "Permission to use the camera or microphone was denied.",
+  "notice.media.device_busy": "The selected device is busy, another one is in use instead.",
+  "notice.media.device_lost": "The device was disconnected.",
+  "notice.media.mic_muted_by_system": "The microphone is muted by the system.",
+  "notice.media.not_found": "No matching camera or microphone was found.",
+  "notice.media.screen_denied": "Screen sharing was cancelled or not allowed.",
+  "notice.media.security": "The browser blocked access to the camera or microphone.",
+  "notice.media.sink_failed": "The audio output could not be changed.",
+  "notice.media.sink_unsupported": "This browser cannot choose the audio output.",
+  "notice.media.type": "The media request was not valid.",
+  "notice.media.unknown": "The camera or microphone could not be started.",
+  "notice.media.unsupported": "This browser cannot capture this kind of media."
 }
