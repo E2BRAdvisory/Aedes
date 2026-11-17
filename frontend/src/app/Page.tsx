@@ -1,0 +1,70 @@
+import { useEffect, useRef, useSyncExternalStore, type InputHTMLAttributes, type ReactNode } from 'react';
+
+import './app.css';
+import { getBrand, subscribeBrand, type Brand } from './brand';
+
+export function useBrand(): Brand {
+  return useSyncExternalStore(subscribeBrand, getBrand, getBrand);
+}
+
+export interface PageProps {
+  /** Translated page title: document title and `<h1>`. */
+  title: string;
+  /** Large display heading (Cormorant Garamond), landing only. */
+  display?: boolean;
+  wide?: boolean;
+  children?: ReactNode;
+}
+
+/**
+ * Standard entry page: `<main>` landmark, `<h1>` that receives focus on mount (keyboard and screen reader users land at
+ * the new content after a client-side navigation) and the document title `<page> - <brand>`.
+ */
+export function Page({ title, display = false, wide = false, children }: PageProps) {
+  const brand = useBrand();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    document.title = title === brand.name ? brand.title : `${title} - ${brand.name}`;
+  }, [title, brand]);
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <main id="main" tabIndex={-1} className={wide ? 'ae-page ae-page--wide' : 'ae-page'} aria-labelledby="ae-page-title">
+      <h1 id="ae-page-title" ref={heading} tabIndex={-1} className={display ? 'ae-page__display' : undefined}>
+        {title}
+      </h1>
+      {children}
+    </main>
+  );
+}
+
+export interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'id'> {
+  id: string;
+  label: string;
+  error?: string | null;
+  mono?: boolean;
+}
+
+export function TextField({ id, label, error, mono = false, ...rest }: TextFieldProps) {
+  const errorId = `${id}-error`;
+  return (
+    <div className="ae-field">
+      <label className="ae-field__label" htmlFor={id}>
+        {label}
+      </label>
+      <input
+        {...rest}
+        id={id}
+        className={mono ? 'ae-field__input ae-field__input--mono' : 'ae-field__input'}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
+      />
+      {error ? (
+        <span id={errorId} className="ae-page__error" role="alert">
+          {error}
+        </span>
+      ) : null}
+    </div>
+  );
+}
