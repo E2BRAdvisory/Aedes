@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/E2BRAdvisory/aedes/backend/internal/api"
+	"github.com/E2BRAdvisory/aedes/backend/internal/config"
 	"github.com/E2BRAdvisory/aedes/backend/internal/httpserver/middleware"
 	"github.com/E2BRAdvisory/aedes/backend/internal/logging"
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
@@ -68,5 +70,40 @@ func TestErrorBodyParityBetweenAPIAndMiddleware(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestErrorBodyParityRateLimited compares byte for byte the 429 of the rate limiter with the
+// one api.WriteError writes for the same code, message and retry-after.
+func TestErrorBodyParityRateLimited(t *testing.T) {
+	const msg = "Too many requests, please slow down."
+	for _, path := range []string{"/api/v1/stats", "/api/v1/x"} {
+		t.Run(path, func(t *testing.T) {
+			clk := func() time.Time { return time.Unix(1_700_000_000, 0) }
+			h := middleware.NewRateLimiter(middleware.WithRateClock(middleware.RateClockFunc(clk))).
+				Class("x", config.Rate{Max: 5, Window: config.Duration(time.Minute), Burst: 1})(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+			newReq := func() *http.Request {
+				r := httptest.NewRequest(http.MethodGet, path, nil)
+				return r.WithContext(logging.WithRequestID(r.Context(), "0193a1f2-aa01-7b2a-9f00-1a2b3c4d5e6f"))
+			}
+			// no ClientIP: the shared bucket; the first request spends the burst.
+			h.ServeHTTP(httptest.NewRecorder(), newReq())
+			m := httptest.NewRecorder()
+			h.ServeHTTP(m, newReq())
+			if m.Code != http.StatusTooManyRequests {
+				t.Fatalf("limiter answered %d", m.Code)
+			}
+			a := httptest.NewRecorder()
+			api.WriteError(a, newReq(), protocol.CodeRateLimited, msg, nil, api.WithRetryAfter(12*time.Second))
+			if a.Body.String() != m.Body.String() {
+				t.Fatalf("bodies differ:\napi %s\nmw  %s", a.Body.String(), m.Body.String())
+			}
+			for _, k := range []string{"Retry-After", "Content-Type", "Cache-Control", "X-Content-Type-Options"} {
+				if a.Header().Get(k) != m.Header().Get(k) {
+					t.Errorf("header %s: api %q, mw %q", k, a.Header().Get(k), m.Header().Get(k))
+				}
+			}
+		})
 	}
 }
