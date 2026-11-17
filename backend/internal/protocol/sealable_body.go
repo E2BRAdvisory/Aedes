@@ -8,11 +8,11 @@ import (
 )
 
 // Validation of Sealable fields: the one helper behind every payload that
-// carries a "T | Sealed" member (wb object, annotation bodies, file meta, geo
-// position). It is deliberately self-contained so that it can be merged with the
-// equivalent helper of the other payload files: the only knobs are the byte
-// limit of the field, its structural limits and the keys a plaintext body must
-// carry.
+// carries a "T | Sealed" member (chat and caption relay bodies, wb object,
+// annotation bodies, file meta, geo position). The knobs are the byte limit of
+// the field, the keys a plaintext body must carry and the check of the plaintext
+// type; the structural limits are the same for every body except a whiteboard
+// object, which has its own (wbObjectLimits) and its own sanitiser.
 
 // Byte and token limits of Sealable bodies, measured on the field as
 // transmitted (the sealed wrapper when sealed).
@@ -31,7 +31,7 @@ import (
 //   - file meta, 255 escaped code points: 3 246 B / 4 416 B;
 //   - geo position, laser point, text position: well under 1 KB.
 //
-// Everything except the shape fits DefaultMaxMessageBytes (the default 64 KiB
+// Everything except the shape fits DefaultMessageMaxBytes (the default 64 KiB
 // envelope limit), so only annotate.shape.create, restore and move need a
 // larger per-type limit in the registry.
 const (
@@ -42,20 +42,20 @@ const (
 	// AnnotateEnvelopeOverhead is the room that the envelope and the other
 	// payload members (ids, keys) need around a field.
 	AnnotateEnvelopeOverhead = 1 << 10
-	// AnnotateShapeEnvelopeBytes is the envelope limit of annotate.shape.create,
+	// AnnotateShapeEnvelopeMaxBytes is the envelope limit of annotate.shape.create,
 	// annotate.shape.restore and annotate.shape.move.
-	AnnotateShapeEnvelopeBytes = AnnotateShapeMaxBytes + AnnotateEnvelopeOverhead
-	// AnnotateShapeMaxTokens is the JSON token budget of those envelopes: 2048
+	AnnotateShapeEnvelopeMaxBytes = AnnotateShapeMaxBytes + AnnotateEnvelopeOverhead
+	// AnnotateShapeTokensMax is the JSON token budget of those envelopes: 2048
 	// points have 5 tokens each (the object, "x", its value, "y", its value),
 	// 10 240 in total plus the fixed members, above the 10 000 of the default.
-	AnnotateShapeMaxTokens = 12_000
+	AnnotateShapeTokensMax = 12_000
 	// sealableBodyMaxDepth is the nesting depth of a Sealable body other than a
 	// whiteboard object (body, array, point).
 	sealableBodyMaxDepth = 8
 )
 
 // sealableBodyLimits are the structural limits applied to a Sealable body.
-var sealableBodyLimits = DecodeLimits{MaxDepth: sealableBodyMaxDepth, MaxTokens: AnnotateShapeMaxTokens}
+var sealableBodyLimits = DecodeLimits{MaxDepth: sealableBodyMaxDepth, MaxTokens: AnnotateShapeTokensMax}
 
 // atField returns err re-addressed to the JSON pointer field when it is a CodedError.
 func atField(err error, field string) error {
@@ -139,7 +139,10 @@ func requireKeys(v *Validator, name string, raw []byte, keys []string) error {
 	return nil
 }
 
-// marshalPlain marshals x compactly without HTML escaping.
+// marshalPlain encodes x as compact JSON without HTML escaping ("<", ">" and "&"
+// stay one byte instead of becoming a six-byte \u00XX escape) and without the
+// trailing newline of json.Encoder. U+2028 and U+2029 are still escaped by
+// encoding/json; the text pipeline strips them from every free-text field.
 func marshalPlain(x any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -154,13 +157,15 @@ func marshalPlain(x any) ([]byte, error) {
 //
 //   - The field must be present and not null, and at most maxBytes long
 //     (protocol.too_large above it): the caller picks the limit that the
-//     worst case of its body needs (DefaultMaxMessageBytes, or
+//     worst case of its body needs (DefaultMessageMaxBytes, or
 //     AnnotateShapeMaxBytes for shapes).
 //   - A Sealed field is checked for wrapper shape only.
 //   - A plaintext field must carry every key of required with a non-null value,
 //     is decoded (unknown members ignored), checked by check, and replaced by the
 //     canonical re-encoding of the checked value, so what is relayed is exactly
-//     what was validated.
+//     what was validated. The canonical form obeys the same byte limit as the
+//     input (with HTML escaping off it is never longer than a valid input, so
+//     this is a guard that keeps the normalisation idempotent).
 func sealableBody[B any](v *Validator, name string, field *Sealable, maxBytes int, required []string, check func(b *B, v *Validator) error) error {
 	sealed, err := v.plainOrSealed(name, *field, maxBytes, CodeProtocolTooLarge, sealableBodyLimits)
 	if err != nil || sealed {
@@ -179,6 +184,9 @@ func sealableBody[B any](v *Validator, name string, field *Sealable, maxBytes in
 	out, err := marshalPlain(&b)
 	if err != nil {
 		return v.invalid(name, "value cannot be encoded")
+	}
+	if len(out) > maxBytes {
+		return NewError(CodeProtocolTooLarge, v.pointer(name), "value too large")
 	}
 	*field = out
 	return nil

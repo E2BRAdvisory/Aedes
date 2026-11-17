@@ -32,12 +32,12 @@ type Ack struct {
 
 // Parsing limits of 02 section 2.8 stage 2 and section 1.5.
 const (
-	// MaxJSONDepth is the maximum nesting depth of an inbound frame.
-	MaxJSONDepth = 32
-	// MaxDefaultJSONTokens is the token budget of default-limit message types.
-	MaxDefaultJSONTokens = 10_000
-	// DefaultMaxMessageBytes is the per-type size limit unless the type declares another.
-	DefaultMaxMessageBytes = 64 << 10
+	// JSONDepthMax is the maximum nesting depth of an inbound frame.
+	JSONDepthMax = 32
+	// DefaultJSONTokensMax is the token budget of default-limit message types.
+	DefaultJSONTokensMax = 10_000
+	// DefaultMessageMaxBytes is the per-type size limit unless the type declares another.
+	DefaultMessageMaxBytes = 64 << 10
 
 	// envelopeRoomIDMaxLen bounds roomId at decode time (a breakout id is at most 83 bytes).
 	envelopeRoomIDMaxLen = 128
@@ -53,7 +53,7 @@ type DecodeLimits struct {
 
 // DefaultDecodeLimits are the limits of default-limit types (depth 32, 10 000 tokens).
 // Types with a larger MaxBytes in the registry decode with MaxTokens 0.
-var DefaultDecodeLimits = DecodeLimits{MaxDepth: MaxJSONDepth, MaxTokens: MaxDefaultJSONTokens}
+var DefaultDecodeLimits = DecodeLimits{MaxDepth: JSONDepthMax, MaxTokens: DefaultJSONTokensMax}
 
 func badJSON(msg string) error { return NewError(CodeProtocolBadJSON, "", msg) }
 
@@ -130,15 +130,17 @@ func envelopeError(field, msg string) error {
 
 // trimJSONSpace trims the four JSON whitespace bytes only (not NBSP, NEL, ...).
 func trimJSONSpace(b []byte) []byte {
-	isWS := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
-	for len(b) > 0 && isWS(b[0]) {
+	for len(b) > 0 && isJSONSpace(b[0]) {
 		b = b[1:]
 	}
-	for len(b) > 0 && isWS(b[len(b)-1]) {
+	for len(b) > 0 && isJSONSpace(b[len(b)-1]) {
 		b = b[:len(b)-1]
 	}
 	return b
 }
+
+// isJSONSpace reports whether c is one of the four JSON whitespace bytes.
+func isJSONSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
 
 // scanObject walks the top level of a JSON object in stream order, calling fn
 // with each decoded key and the raw bytes of its value. Duplicate-key policy is
@@ -195,7 +197,7 @@ const (
 )
 
 // TypeLimitsFunc tells DecodeEnvelopeFor how to treat a message type: its byte
-// budget (0 selects DefaultMaxMessageBytes), its structural limits, and whether
+// budget (0 selects DefaultMessageMaxBytes), its structural limits, and whether
 // the type is known for the direction being decoded.
 type TypeLimitsFunc func(t MessageType) (maxBytes int, lim DecodeLimits, ok bool)
 
@@ -222,7 +224,7 @@ func DecodeEnvelope(data []byte, lim DecodeLimits) (Envelope, error) {
 // it; otherwise the read limit of the connection (1 MiB + headroom) bounds the
 // work done before the type is known.
 func DecodeEnvelopeFor(data []byte, limitsFor TypeLimitsFunc) (Envelope, error) {
-	return decodeEnvelope(data, DecodeLimits{MaxDepth: MaxJSONDepth}, limitsFor)
+	return decodeEnvelope(data, DecodeLimits{MaxDepth: JSONDepthMax}, limitsFor)
 }
 
 // decodeEnvelope implements both entry points: valid UTF-8 JSON object, only the
@@ -261,7 +263,7 @@ func decodeEnvelope(data []byte, lim DecodeLimits, limitsFor TypeLimitsFunc) (En
 			return partial, NewError(CodeProtocolUnknownType, "", "unknown message type")
 		}
 		if maxBytes <= 0 {
-			maxBytes = DefaultMaxMessageBytes
+			maxBytes = DefaultMessageMaxBytes
 		}
 		if len(data) > maxBytes {
 			return partial, NewError(CodeProtocolTooLarge, "", "message exceeds the size limit of its type")

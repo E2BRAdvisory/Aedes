@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"strings"
 	"testing"
 )
 
@@ -66,9 +65,6 @@ func t03Run[T any](t *testing.T, cases []t03Case, validate func(p *T, v *Validat
 		})
 	}
 }
-
-// t03Repeat is strings.Repeat that fails loudly on absurd sizes.
-func t03Repeat(s string, n int) string { return strings.Repeat(s, n) }
 
 // mustCompilePattern compiles an exported *Pattern constant.
 func mustCompilePattern(t testing.TB, pattern string) *regexp.Regexp {

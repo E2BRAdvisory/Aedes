@@ -3,6 +3,7 @@ package protocol
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Poll payloads (02 section 5.15). Poll texts are plaintext (never sealed): the
@@ -10,13 +11,13 @@ import (
 
 // Poll limits.
 const (
-	PollMaxPerRoom     = 20  // polls per room
-	PollQuestionMaxLen = 300 // code points
-	PollMinOptions     = 2
-	PollMaxOptions     = 10  // after normalisation and de-duplication
-	PollOptionMaxLen   = 120 // code points
-	PollMaxRawOptions  = 20  // raw option entries inspected
-	PollVoterNameMax   = 60  // code points
+	PollsPerRoomMax     = 20  // polls per room
+	PollQuestionMaxLen  = 300 // code points
+	PollOptionsMin      = 2
+	PollOptionsMax      = 10  // after normalisation and de-duplication
+	PollOptionMaxLen    = 120 // code points
+	PollRawOptionsMax   = 20  // raw option entries inspected
+	PollVoterNameMaxLen = 60  // code points
 	// PollRetractVote is the option value that retracts a vote.
 	PollRetractVote = -1
 )
@@ -48,7 +49,7 @@ type PollCreate struct {
 
 // Validate normalises and checks the poll. The question is single-line,
 // 1..300 code points (empty: poll.question_required). Only the first
-// PollMaxRawOptions option entries are inspected, the rest are ignored; each is
+// PollRawOptionsMax option entries are inspected, the rest are ignored; each is
 // normalised (single-line, at most 120 code points, longer is rejected), empty
 // ones are dropped, and duplicates are dropped case-insensitively keeping the
 // first spelling. Options is replaced by that cleaned list, which must have
@@ -63,8 +64,8 @@ func (p *PollCreate) Validate(v *Validator) error {
 	}
 	p.Question = q
 	raw := p.Options
-	if len(raw) > PollMaxRawOptions {
-		raw = raw[:PollMaxRawOptions]
+	if len(raw) > PollRawOptionsMax {
+		raw = raw[:PollRawOptionsMax]
 	}
 	seen := make(map[string]struct{}, len(raw))
 	out := make([]string, 0, len(raw))
@@ -83,7 +84,7 @@ func (p *PollCreate) Validate(v *Validator) error {
 		seen[k] = struct{}{}
 		out = append(out, o)
 	}
-	if len(out) < PollMinOptions || len(out) > PollMaxOptions {
+	if len(out) < PollOptionsMin || len(out) > PollOptionsMax {
 		return NewError(CodePollInvalidOptions, v.pointer("options"), "a poll needs 2 to 10 distinct options")
 	}
 	p.Options = out
@@ -107,7 +108,7 @@ func (p *PollVote) Validate(v *Validator) error {
 	if err := v.UUIDv7("pollId", p.PollID); err != nil {
 		return err
 	}
-	if p.Option < PollRetractVote || p.Option > PollMaxOptions-1 {
+	if p.Option < PollRetractVote || p.Option > PollOptionsMax-1 {
 		return NewError(CodePollInvalidOption, v.pointer("option"), "option out of range")
 	}
 	return nil
@@ -164,4 +165,60 @@ type PollUpdate struct {
 type PollDeleted struct {
 	PollID    string `json:"pollId"`
 	DeletedBy string `json:"deletedBy"`
+}
+
+// Validate checks the limits that 02 section 5.15 writes down for a poll as a
+// recipient sees it: a question of 1..PollQuestionMaxLen code points,
+// PollOptionsMin..PollOptionsMax options of 1..PollOptionMaxLen code points, voter
+// names of at most PollVoterNameMaxLen code points, and no voter names when the
+// poll is anonymous.
+func (p *PollView) Validate(v *Validator) error {
+	if n := utf8.RuneCountInString(p.Question); n < 1 || n > PollQuestionMaxLen {
+		return v.Fail("question", "question length out of range")
+	}
+	if err := validateRequiredList(v, "options", p.Options == nil); err != nil {
+		return err
+	}
+	if err := v.Count("options", len(p.Options), PollOptionsMin, PollOptionsMax); err != nil {
+		return err
+	}
+	for i := range p.Options {
+		o, ov := &p.Options[i], v.At("options").AtIndex(i)
+		if n := utf8.RuneCountInString(o.Text); n < 1 || n > PollOptionMaxLen {
+			return ov.Fail("text", "option length out of range")
+		}
+		if p.Anonymous && len(o.Voters) > 0 {
+			return ov.Fail("voters", "voters are omitted when the poll is anonymous")
+		}
+		for j, name := range o.Voters {
+			if utf8.RuneCountInString(name) > PollVoterNameMaxLen {
+				return ov.At("voters").AtIndex(j).Fail("", "voter name too long")
+			}
+		}
+	}
+	return nil
+}
+
+// CheckInvariants adds the derived rules: the id is a UUIDv7 (the id that poll.vote,
+// poll.close and poll.delete carry); the counts and the creation time are
+// non-negative integers; myVote is -1 or the index of an option; and totalVotes is
+// the sum of the option votes.
+func (p *PollView) CheckInvariants(v *Validator) error {
+	if err := v.UUIDv7("id", p.ID); err != nil {
+		return err
+	}
+	if err := v.Int("createdAt", p.CreatedAt, 0, maxSafeInteger); err != nil {
+		return err
+	}
+	var sum int64
+	for i := range p.Options {
+		if err := v.At("options").AtIndex(i).Int("votes", int64(p.Options[i].Votes), 0, maxSafeInteger); err != nil {
+			return err
+		}
+		sum += int64(p.Options[i].Votes)
+	}
+	if sum != int64(p.TotalVotes) {
+		return v.Fail("totalVotes", "totalVotes must be the sum of the option votes")
+	}
+	return v.Int("myVote", int64(p.MyVote), PollRetractVote, int64(len(p.Options))-1)
 }

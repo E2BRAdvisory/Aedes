@@ -4,17 +4,19 @@ package protocol
 // 0-based index; -1 is the main room.
 
 // Breakout limits.
+//
+// The highest number of rooms (and so the highest 1-based n of a breakout room
+// id) is BreakoutRoomsMax, defined with the id grammar in validate.go.
 const (
-	BreakoutMaxRooms = 20
 	// BreakoutRoomNameMaxLen is the maximum length of a room name, in code points.
 	BreakoutRoomNameMaxLen = 40
-	// BreakoutMaxDurationMin is the maximum session duration in minutes (0 = no limit).
-	BreakoutMaxDurationMin = 240
+	// BreakoutDurationMaxMinutes is the maximum session duration in minutes (0 = no limit).
+	BreakoutDurationMaxMinutes = 240
 	// BreakoutMessageMaxLen is the maximum length of a broadcast message, in code points.
 	BreakoutMessageMaxLen = 300
-	// BreakoutMaxAssignments bounds BreakoutOpen.Assignments: the upper bound of
+	// BreakoutAssignmentsMax bounds BreakoutOpen.Assignments: the upper bound of
 	// room.max_participants (config validation).
-	BreakoutMaxAssignments = 64
+	BreakoutAssignmentsMax = 64
 	// BreakoutMainRoomIndex addresses the main room.
 	BreakoutMainRoomIndex = -1
 )
@@ -105,11 +107,11 @@ type BreakoutOpen struct {
 
 // Validate checks 1..20 room names (single-line, at most 40 code points, empty
 // allowed: the server names them "Room <n>"; normalised in place), the duration,
-// and at most BreakoutMaxAssignments assignments whose keys are peerIds and whose
+// and at most BreakoutAssignmentsMax assignments whose keys are peerIds and whose
 // values are valid indices of Rooms. Whether the peers are members is for the hub
 // (non-members are skipped).
 func (b *BreakoutOpen) Validate(v *Validator) error {
-	if err := v.Count("rooms", len(b.Rooms), 1, BreakoutMaxRooms); err != nil {
+	if err := v.Count("rooms", len(b.Rooms), 1, BreakoutRoomsMax); err != nil {
 		return err
 	}
 	for i, name := range b.Rooms {
@@ -118,10 +120,10 @@ func (b *BreakoutOpen) Validate(v *Validator) error {
 			return err
 		}
 	}
-	if err := v.Int("durationMin", int64(b.DurationMin), 0, BreakoutMaxDurationMin); err != nil {
+	if err := v.Int("durationMin", int64(b.DurationMin), 0, BreakoutDurationMaxMinutes); err != nil {
 		return err
 	}
-	if err := v.Count("assignments", len(b.Assignments), 0, BreakoutMaxAssignments); err != nil {
+	if err := v.Count("assignments", len(b.Assignments), 0, BreakoutAssignmentsMax); err != nil {
 		return err
 	}
 	for peerID, idx := range b.Assignments {
@@ -155,7 +157,7 @@ type BreakoutMoveReq struct {
 
 // Validate checks that roomIndex is -1..19.
 func (m *BreakoutMoveReq) Validate(v *Validator) error {
-	return v.Int("roomIndex", int64(m.RoomIndex), BreakoutMainRoomIndex, BreakoutMaxRooms-1)
+	return v.Int("roomIndex", int64(m.RoomIndex), BreakoutMainRoomIndex, BreakoutRoomsMax-1)
 }
 
 // BreakoutMoveOrder is the order to migrate to another room (S to C). It is
@@ -176,7 +178,7 @@ type BreakoutJoin struct {
 
 // Validate checks that roomIndex is -1..19 (-1 is the main room).
 func (j *BreakoutJoin) Validate(v *Validator) error {
-	return v.Int("roomIndex", int64(j.RoomIndex), BreakoutMainRoomIndex, BreakoutMaxRooms-1)
+	return v.Int("roomIndex", int64(j.RoomIndex), BreakoutMainRoomIndex, BreakoutRoomsMax-1)
 }
 
 // BreakoutReturn returns the sender to the main room (C to S, "{}").
@@ -203,7 +205,7 @@ func (b *BreakoutBroadcast) Validate(v *Validator) error {
 	}
 	b.Message = msg
 	if b.RoomIndex != nil {
-		return v.Int("roomIndex", int64(*b.RoomIndex), BreakoutMainRoomIndex, BreakoutMaxRooms-1)
+		return v.Int("roomIndex", int64(*b.RoomIndex), BreakoutMainRoomIndex, BreakoutRoomsMax-1)
 	}
 	return nil
 }
@@ -239,4 +241,66 @@ type BreakoutMessage struct {
 type BreakoutWarning struct {
 	EndsAt      int64 `json:"endsAt"`
 	RemainingMs int64 `json:"remainingMs"`
+}
+
+// validateBreakoutIndex checks the 0-based index of a session room.
+func validateBreakoutIndex(v *Validator, name string, idx int) error {
+	return v.Int(name, int64(idx), 0, BreakoutRoomsMax-1)
+}
+
+// validateBreakoutMembers checks a list of room members: every peerId is a UUIDv7.
+func validateBreakoutMembers(v *Validator, name string, ms []BreakoutMember) error {
+	for i := range ms {
+		if err := v.At(name).AtIndex(i).UUIDv7("peerId", ms[i].PeerID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Validate checks what 02 section 5.16 writes down for the state: the room of the
+// recipient, when present, has a 0-based index below BreakoutRoomsMax; the manager
+// lists have at most BreakoutRoomsMax rooms, with indices in that range, and
+// members that are peerIds.
+func (s *BreakoutState) Validate(v *Validator) error {
+	if s.Room != nil {
+		if err := validateBreakoutIndex(v.At("room"), "index", s.Room.Index); err != nil {
+			return err
+		}
+	}
+	if err := validateBreakoutMembers(v, "mainMembers", s.MainMembers); err != nil {
+		return err
+	}
+	if err := v.Count("rooms", len(s.Rooms), 0, BreakoutRoomsMax); err != nil {
+		return err
+	}
+	for i := range s.Rooms {
+		r, rv := &s.Rooms[i], v.At("rooms").AtIndex(i)
+		if err := validateBreakoutIndex(rv, "index", r.Index); err != nil {
+			return err
+		}
+		if err := validateBreakoutMembers(rv, "members", r.Members); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckInvariants adds the derived rules: the times (now, endsAt, and the time of a
+// pending help request) are non-negative integers.
+func (s *BreakoutState) CheckInvariants(v *Validator) error {
+	if err := v.Int("now", s.Now, 0, maxSafeInteger); err != nil {
+		return err
+	}
+	if err := v.Int("endsAt", s.EndsAt, 0, maxSafeInteger); err != nil {
+		return err
+	}
+	for i := range s.Rooms {
+		if h := s.Rooms[i].Help; h != nil {
+			if err := v.At("rooms").AtIndex(i).At("help").Int("at", h.At, 0, maxSafeInteger); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

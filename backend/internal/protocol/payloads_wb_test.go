@@ -25,7 +25,7 @@ var (
 
 // t03Deep builds a rect whose property "d" nests m objects: the depth of the whole value is 1+m.
 func t03Deep(m int) string {
-	return `{"type":"rect","d":` + t03Repeat(`{"d":`, m-1) + `{}` + t03Repeat(`}`, m-1) + `}`
+	return `{"type":"rect","d":` + repeatStr(`{"d":`, m-1) + `{}` + repeatStr(`}`, m-1) + `}`
 }
 
 func t03WbUpsert(object string) string {
@@ -33,7 +33,7 @@ func t03WbUpsert(object string) string {
 }
 
 func TestPayloadsWbObjectUpsert(t *testing.T) {
-	longText := t03Repeat("a", WbMaxTextCodePoints+1)
+	longText := repeatStr("a", WbTextMaxLen+1)
 	cases := []t03Case{
 		{name: "rect", js: t03WbUpsert(`{"type":"rect","left":1,"top":2,"width":10,"height":10}`)},
 		{name: "every type", js: t03WbUpsert(`{"type":"group","objects":[{"type":"rect"},{"type":"circle"},{"type":"ellipse"},{"type":"triangle"},{"type":"line"},{"type":"polyline"},{"type":"polygon"},{"type":"path"},{"type":"i-text","text":"x"},{"type":"textbox","text":"x"},{"type":"text","text":"x"},{"type":"image","src":"https://example.com/a.png"},{"type":"activeSelection","objects":[]}]}`)},
@@ -69,25 +69,25 @@ func TestPayloadsWbObjectUpsert(t *testing.T) {
 		{name: "src nested in a group child", js: t03WbUpsert(`{"type":"group","objects":[{"type":"image","src":"https://10.0.0.1/x.png"}]}`), code: CodeProtocolInvalidPayload, field: "/payload/object/objects/0/src"},
 		{name: "src in a nested property", js: t03WbUpsert(`{"type":"rect","fill":{"type":"pattern","src":"javascript:x"}}`), code: CodeProtocolInvalidPayload, field: "/payload/object/fill/src"},
 		{name: "text", js: t03WbUpsert(`{"type":"i-text","text":"hello\nworld"}`)},
-		{name: "text at the limit", js: t03WbUpsert(`{"type":"text","text":"` + t03Repeat("a", WbMaxTextCodePoints) + `"}`)},
+		{name: "text at the limit", js: t03WbUpsert(`{"type":"text","text":"` + repeatStr("a", WbTextMaxLen) + `"}`)},
 		{name: "text over the limit", js: t03WbUpsert(`{"type":"text","text":"` + longText + `"}`), code: CodeProtocolInvalidPayload, field: "/payload/object/text"},
 		{name: "text not a string", js: t03WbUpsert(`{"type":"text","text":7}`), code: CodeProtocolInvalidPayload, field: "/payload/object/text"},
 		{name: "other string over the limit", js: t03WbUpsert(`{"type":"rect","fontFamily":"` + longText + `"}`), code: CodeProtocolInvalidPayload, field: "/payload/object/fontFamily"},
 		{name: "other string inside an array", js: t03WbUpsert(`{"type":"rect","tags":["a","` + longText + `"]}`), code: CodeProtocolInvalidPayload, field: "/payload/object/tags/1"},
 		{name: "depth 16", js: t03WbUpsert(t03Deep(15))},
 		{name: "depth 17", js: t03WbUpsert(t03Deep(16)), code: CodeProtocolInvalidPayload, field: "/payload/object"},
-		{name: "path commands at the limit", js: t03WbUpsert(`{"type":"path","path":[` + t03Repeat(`["L",1,2],`, WbMaxObjectItems-1) + `["L",1,2]]}`)},
-		{name: "path commands over the limit", js: t03WbUpsert(`{"type":"path","path":[` + t03Repeat(`["L",1,2],`, WbMaxObjectItems) + `["L",1,2]]}`), code: CodeProtocolInvalidPayload, field: "/payload/object/path"},
-		{name: "points over the limit", js: t03WbUpsert(`{"type":"polyline","points":[` + t03Repeat(`{"x":1,"y":2},`, WbMaxObjectItems) + `{"x":1,"y":2}]}`), code: CodeProtocolInvalidPayload, field: "/payload/object/points"},
-		{name: "items are summed over the object", js: t03WbUpsert(`{"type":"group","objects":[{"type":"path","path":[` + t03Repeat(`["L",1,2],`, 5000) + `["L",1,2]]},{"type":"polyline","points":[` + t03Repeat(`{"x":1,"y":2},`, 5000) + `{"x":1,"y":2}]}]}`), code: CodeProtocolInvalidPayload, field: "/payload/object/objects/1/points"},
+		{name: "path commands at the limit", js: t03WbUpsert(`{"type":"path","path":[` + repeatStr(`["L",1,2],`, WbObjectItemsMax-1) + `["L",1,2]]}`)},
+		{name: "path commands over the limit", js: t03WbUpsert(`{"type":"path","path":[` + repeatStr(`["L",1,2],`, WbObjectItemsMax) + `["L",1,2]]}`), code: CodeProtocolInvalidPayload, field: "/payload/object/path"},
+		{name: "points over the limit", js: t03WbUpsert(`{"type":"polyline","points":[` + repeatStr(`{"x":1,"y":2},`, WbObjectItemsMax) + `{"x":1,"y":2}]}`), code: CodeProtocolInvalidPayload, field: "/payload/object/points"},
+		{name: "items are summed over the object", js: t03WbUpsert(`{"type":"group","objects":[{"type":"path","path":[` + repeatStr(`["L",1,2],`, 5000) + `["L",1,2]]},{"type":"polyline","points":[` + repeatStr(`{"x":1,"y":2},`, 5000) + `{"x":1,"y":2}]}]}`), code: CodeProtocolInvalidPayload, field: "/payload/object/objects/1/points"},
 		{name: "sealed", js: t03WbUpsert(t03Sealed)},
 		{name: "sealed with a foreign cipher", js: t03WbUpsert(`{"enc":"A128GCM","iv":"AAAAAAAAAAAAAAAA","ct":"AAAAAAAAAAAAAAAAAAAAAA"}`), code: CodeProtocolInvalidPayload, field: "/payload/object"},
 		{name: "sealed with a short iv", js: t03WbUpsert(`{"enc":"A256GCM","iv":"AAAA","ct":"AAAAAAAAAAAAAAAAAAAAAA"}`), code: CodeProtocolInvalidPayload, field: "/payload/object"},
 		{name: "sealed with extra members", js: t03WbUpsert(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"AAAAAAAAAAAAAAAAAAAAAA","type":"rect"}`), code: CodeProtocolInvalidPayload, field: "/payload/object"},
-		{name: "sealed skips the plaintext rules", js: t03WbUpsert(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + t03Repeat("A", 4096) + `"}`)},
-		{name: "sealed at the size limit", js: t03WbUpsert(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + t03Repeat("A", WbMaxObjectBytes-len(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":""}`)) + `"}`)},
-		{name: "sealed over the size limit", js: t03WbUpsert(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + t03Repeat("A", WbMaxObjectBytes) + `"}`), code: CodeWBTooLarge, field: "/payload/object"},
-		{name: "plaintext over the size limit", js: t03WbUpsert(`{"type":"rect","pad":"` + t03Repeat("a", WbMaxObjectBytes) + `"}`), code: CodeWBTooLarge, field: "/payload/object"},
+		{name: "sealed skips the plaintext rules", js: t03WbUpsert(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + repeatStr("A", 4096) + `"}`)},
+		{name: "sealed at the size limit", js: t03WbUpsert(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + repeatStr("A", WbObjectMaxBytes-len(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":""}`)) + `"}`)},
+		{name: "sealed over the size limit", js: t03WbUpsert(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + repeatStr("A", WbObjectMaxBytes) + `"}`), code: CodeWBTooLarge, field: "/payload/object"},
+		{name: "plaintext over the size limit", js: t03WbUpsert(`{"type":"rect","pad":"` + repeatStr("a", WbObjectMaxBytes) + `"}`), code: CodeWBTooLarge, field: "/payload/object"},
 	}
 	t03Run(t, cases, (*WbObjectUpsert).Validate)
 }
@@ -148,20 +148,20 @@ func TestPayloadsWbObjectDuplicateKeys(t *testing.T) {
 }
 
 func TestPayloadsWbObjectPathological(t *testing.T) {
-	huge := t03Repeat("[", 400_000)
+	huge := repeatStr("[", 400_000)
 	cases := map[string]string{
 		"deeply nested arrays":    `{"type":"rect","d":` + huge + `}`,
 		"nesting just over limit": t03Deep(16),
-		"token flood":             `{"type":"rect","d":[` + t03Repeat("1,", WbMaxObjectBytes/2-100) + `1]}`,
-		"key flood":               `{"type":"rect",` + t03Repeat(`"k":1,`, 70_000) + `"z":1}`,
-		"unterminated string":     `{"type":"rect","d":"` + t03Repeat("a", 400_000),
-		"object of empty objects": `{"type":"group","objects":[` + t03Repeat(`{},`, 120_000) + `{}]}`,
+		"token flood":             `{"type":"rect","d":[` + repeatStr("1,", WbObjectMaxBytes/2-100) + `1]}`,
+		"key flood":               `{"type":"rect",` + repeatStr(`"k":1,`, 70_000) + `"z":1}`,
+		"unterminated string":     `{"type":"rect","d":"` + repeatStr("a", 400_000),
+		"object of empty objects": `{"type":"group","objects":[` + repeatStr(`{},`, 120_000) + `{}]}`,
 	}
 	for name, obj := range cases {
 		t.Run(name, func(t *testing.T) {
 			raw := json.RawMessage(obj)
-			if len(raw) > WbMaxObjectBytes {
-				raw = raw[:WbMaxObjectBytes]
+			if len(raw) > WbObjectMaxBytes {
+				raw = raw[:WbObjectMaxBytes]
 			}
 			p := WbObjectUpsert{ObjectID: "o", Object: raw}
 			var before, after runtime.MemStats
@@ -192,7 +192,7 @@ func TestPayloadsWbObjectRemove(t *testing.T) {
 		{name: "valid", js: `{"objectId":"abc:1.2_3-4"}`},
 		{name: "empty", js: `{"objectId":""}`, code: CodeProtocolInvalidPayload, field: "/payload/objectId"},
 		{name: "slash", js: `{"objectId":"a/b"}`, code: CodeProtocolInvalidPayload, field: "/payload/objectId"},
-		{name: "201 chars", js: `{"objectId":"` + t03Repeat("a", 201) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/objectId"},
+		{name: "201 chars", js: `{"objectId":"` + repeatStr("a", 201) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/objectId"},
 	}, (*WbObjectRemove).Validate)
 }
 
@@ -248,7 +248,7 @@ func TestPayloadsWbSnapshot(t *testing.T) {
 	}
 	meta := `"meta":{"version":3,"objectCount":2,"bgColor":"#ffffff","locked":false,"participantNames":true,"open":true}`
 	big := func(n, size int) string {
-		return `{"objectId":"o` + string(rune('a'+n)) + `","object":"` + t03Repeat("a", size) + `","version":3,"authorId":"` + t03ID(1) + `","authorName":"Ada"}`
+		return `{"objectId":"o` + string(rune('a'+n)) + `","object":"` + repeatStr("a", size) + `","version":3,"authorId":"` + t03ID(1) + `","authorName":"Ada"}`
 	}
 	cases := []t03Case{
 		{name: "part 1 of 1", js: `{"snapshotId":"s1","version":3,"part":1,"parts":1,` + meta + `,"objects":[` + obj(0) + `,` + obj(1) + `]}`},
@@ -263,8 +263,8 @@ func TestPayloadsWbSnapshot(t *testing.T) {
 		{name: "bad bgColor", js: `{"snapshotId":"s1","version":3,"part":1,"parts":1,"meta":{"version":1,"objectCount":0,"bgColor":"blue","locked":false,"participantNames":false,"open":false},"objects":[]}`, code: CodeProtocolInvalidPayload, field: "/payload/meta/bgColor"},
 		{name: "objectCount over the quota", js: `{"snapshotId":"s1","version":3,"part":1,"parts":1,"meta":{"version":1,"objectCount":5001,"locked":false,"participantNames":false,"open":false},"objects":[]}`, code: CodeProtocolInvalidPayload, field: "/payload/meta/objectCount"},
 		{name: "bad authorId", js: `{"snapshotId":"s1","version":3,"part":2,"parts":2,"objects":[{"objectId":"o","object":{"type":"rect"},"version":1,"authorId":"x","authorName":"Ada"}]}`, code: CodeProtocolInvalidPayload, field: "/payload/objects/0/authorId"},
-		{name: "authorName over 40", js: `{"snapshotId":"s1","version":3,"part":2,"parts":2,"objects":[{"objectId":"o","object":{"type":"rect"},"version":1,"authorId":"` + t03ID(1) + `","authorName":"` + t03Repeat("n", 41) + `"}]}`, code: CodeProtocolInvalidPayload, field: "/payload/objects/0/authorName"},
-		{name: "object over 512 KiB", js: `{"snapshotId":"s1","version":3,"part":2,"parts":2,"objects":[` + big(0, WbMaxObjectBytes) + `]}`, code: CodeWBTooLarge, field: "/payload/objects/0/object"},
+		{name: "authorName over 40", js: `{"snapshotId":"s1","version":3,"part":2,"parts":2,"objects":[{"objectId":"o","object":{"type":"rect"},"version":1,"authorId":"` + t03ID(1) + `","authorName":"` + repeatStr("n", 41) + `"}]}`, code: CodeProtocolInvalidPayload, field: "/payload/objects/0/authorName"},
+		{name: "object over 512 KiB", js: `{"snapshotId":"s1","version":3,"part":2,"parts":2,"objects":[` + big(0, WbObjectMaxBytes) + `]}`, code: CodeWBTooLarge, field: "/payload/objects/0/object"},
 		{name: "part just under 1 MiB", js: `{"snapshotId":"s1","version":3,"part":2,"parts":2,"objects":[` + big(0, 500_000) + `,` + big(1, 500_000) + `,` + big(2, 40_000) + `]}`},
 		{name: "part over 1 MiB", js: `{"snapshotId":"s1","version":3,"part":2,"parts":2,"objects":[` + big(0, 500_000) + `,` + big(1, 500_000) + `,` + big(2, 60_000) + `]}`, code: CodeWBTooLarge, field: "/payload/objects/2/object"},
 	}
@@ -284,7 +284,7 @@ func TestPayloadsWbBenchmarkInputsAreValid(t *testing.T) {
 func t03BenchObjects() map[string]string {
 	return map[string]string{
 		"small":      `{"type":"rect","left":10,"top":20,"width":100,"height":50,"fill":"#ff0000","stroke":"#000000"}`,
-		"path 10k":   `{"type":"path","path":[` + t03Repeat(`["L",123.456,789.012],`, WbMaxObjectItems-1) + `["L",1,2]]}`,
+		"path 10k":   `{"type":"path","path":[` + repeatStr(`["L",123.456,789.012],`, WbObjectItemsMax-1) + `["L",1,2]]}`,
 		"image 256K": `{"type":"image","src":"` + t03DataURL("png", []byte("\x89PNG\r\n\x1a\n"), 190_000) + `"}`,
 		"dirty text": `{"type":"i-text","text":"e\u0301 hello","wbId":"x","version":"5"}`,
 	}
@@ -309,8 +309,8 @@ func BenchmarkPayloadsWbObjectUpsert(b *testing.B) {
 func BenchmarkPayloadsWbObjectUpsertRejected(b *testing.B) {
 	for name, js := range map[string]string{
 		"too deep":    t03Deep(16),
-		"token flood": `{"type":"rect","d":[` + t03Repeat("1,", 200_000) + `1]}`,
-		"huge sealed": `{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + t03Repeat("A", WbMaxObjectBytes) + `"}`,
+		"token flood": `{"type":"rect","d":[` + repeatStr("1,", 200_000) + `1]}`,
+		"huge sealed": `{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + repeatStr("A", WbObjectMaxBytes) + `"}`,
 	} {
 		raw := json.RawMessage(js)
 		b.Run(name, func(b *testing.B) {
@@ -384,7 +384,7 @@ func TestPayloadsWbObjectURLs(t *testing.T) {
 		bad("overflow inside a path", `"path":[["L",1,1e999]]`, "/path/0/2"),
 		bad("overflow in a nested object", `"shadow":{"offsetX":1e309}`, "/shadow/offsetX"),
 		{name: "tiny number", js: obj(`"scaleX":1e-400`)},
-		{name: "ten thousand C commands", js: t03WbUpsert(`{"type":"path","path":[` + t03Repeat(`["C",1,2,3,4,5,6],`, WbMaxObjectItems-1) + `["C",1,2,3,4,5,6]]}`)},
+		{name: "ten thousand C commands", js: t03WbUpsert(`{"type":"path","path":[` + repeatStr(`["C",1,2,3,4,5,6],`, WbObjectItemsMax-1) + `["C",1,2,3,4,5,6]]}`)},
 	}
 	t03Run(t, cases, (*WbObjectUpsert).Validate)
 }
@@ -434,7 +434,7 @@ func TestPayloadsWbHasLoadableScheme(t *testing.T) {
 		"mailto:a@b.c":                   false,
 		"Arial, sans-serif":              false,
 		"#ff0000":                        false,
-		t03Repeat(" ", 100) + "http://x": true,
+		repeatStr(" ", 100) + "http://x": true,
 	} {
 		if got := hasLoadableScheme(s); got != want {
 			t.Errorf("hasLoadableScheme(%q) = %v, want %v", s, got, want)

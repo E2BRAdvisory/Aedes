@@ -11,25 +11,25 @@ import (
 // that the Go side can run the same golden and fuzz cases.
 //
 // Every frame is one JSON object {"t": "<type>", ...fields} of at most
-// DCMaxFrameBytes. The sender identity is the channel owner and never a field
+// DCFrameMaxBytes. The sender identity is the channel owner and never a field
 // (fix #15): payloads must not carry sender ids, names or avatars, and any
 // such member is ignored by decoders. DataChannel text is not sealed (DTLS
 // already protects it), so there is no Sealable field here.
 
 // DataChannel limits.
 const (
-	DCMaxFrameBytes       = 64 << 10 // one text frame
-	DCFragMaxCount        = 1024     // frag n
-	DCFragMaxReassembled  = 4 << 20  // reassembled JSON
-	DCChatTextMaxLen      = 4000     // code points
-	DCReactionMaxLen      = 16       // code points
-	DCSpeechTextMaxLen    = 1000     // code points
-	DCMicVolumeMax        = 100
-	DCFileCancelReasonMax = 64 // code points; not fixed by the spec, see the note on DCFileCancel
-	// DCMinChunkBytes and DCMaxChunkBytes bound file.offer chunkBytes: the frame
+	// DCFrameMaxBytes is one DataChannel text frame (02 section 7.2.1). It is 64 KiB like
+	// DefaultMessageMaxBytes, the default envelope limit of the WebSocket (02 section 2.8),
+	// but it is a different limit of a different transport, so it has its own constant.
+	DCFrameMaxBytes           = 64 << 10
+	DCFragCountMax            = 1024    // frag n
+	DCFragReassembledMaxBytes = 4 << 20 // reassembled JSON
+	DCMicVolumeMax            = 100
+	DCFileCancelReasonMaxLen  = 64 // code points; not fixed by the spec, see the note on DCFileCancel
+	// DCChunkMinBytes and DCChunkMaxBytes bound file.offer chunkBytes: the frame
 	// is min(65536, maxMessageSize) with a 16384 floor, minus the 24-byte header (7.4.1-7.4.2).
-	DCMinChunkBytes = DCFileLegacyFrameBytes - DCFileFrameHeaderBytes
-	DCMaxChunkBytes = DCFileDefaultFrameBytes - DCFileFrameHeaderBytes
+	DCChunkMinBytes = DCFileLegacyFrameBytes - DCFileFrameHeaderBytes
+	DCChunkMaxBytes = DCFileDefaultFrameBytes - DCFileFrameHeaderBytes
 	// DCSHA256HexLen is the length of a hex SHA-256 digest.
 	DCSHA256HexLen = 64
 )
@@ -59,15 +59,15 @@ const (
 	DCFileBufferedLowThreshold = 1 << 20 // bufferedAmountLowThreshold
 	DCFileHighWaterBytes       = 8 << 20 // the sender stops enqueuing above it
 	DCFileStallTimeoutSec      = 30
-	DCFileMaxOutgoingPerPeer   = 4
-	DCFileMaxIncomingPerPeer   = 8
+	DCFileOutgoingPerPeerMax   = 4
+	DCFileIncomingPerPeerMax   = 8
 	DCFileOfferTimeoutSec      = 120 // unanswered offers expire
 	DCFileProgressEveryBytes   = 4 << 20
 	DCFilePartialDiscardSec    = 10 * 60
 	DCFileBlobCompactBytes     = 16 << 20
 
-	// Fragmentation (7.2.1): a logical message above DCMaxFrameBytes is split
-	// into at most DCFragMaxCount fragments; reassembly is dropped after
+	// Fragmentation (7.2.1): a logical message above DCFrameMaxBytes is split
+	// into at most DCFragCountMax fragments; reassembly is dropped after
 	// DCFragTimeoutSec.
 	DCFragTimeoutSec = 30
 
@@ -78,7 +78,7 @@ const (
 	DCYjsKindAwareness  = 0x02
 	DCYjsDocIDMinLen    = 1
 	DCYjsDocIDMaxLen    = 32
-	DCYjsMaxUpdateBytes = 4 << 20
+	DCYjsUpdateMaxBytes = 4 << 20
 )
 
 // DCType is the "t" discriminator of a DataChannel JSON message.
@@ -103,17 +103,6 @@ const (
 	DCTFileCancel   DCType = "file.cancel"
 	DCTFrag         DCType = "frag"
 	DCTWbDelta      DCType = "wb.delta" // reserved, unused in v1: receivers ignore it
-)
-
-// DCChatKind is the kind of a chat.msg.
-type DCChatKind string
-
-// Chat kinds.
-const (
-	DCChatText    DCChatKind = "text"
-	DCChatGif     DCChatKind = "gif"
-	DCChatFileRef DCChatKind = "file_ref"
-	DCChatAI      DCChatKind = "ai"
 )
 
 // DCReactionOp is the operation of a chat.reaction.
@@ -154,47 +143,31 @@ func dcCheckT(v *Validator, got, want DCType) error {
 
 // DCChatMsg is a chat message.
 type DCChatMsg struct {
-	T       DCType     `json:"t"`
-	MsgID   string     `json:"msgId"` // UUIDv7
-	Text    string     `json:"text"`  // 1..4000 code points, multi-line
-	Kind    DCChatKind `json:"kind"`
-	Private bool       `json:"private"`
-	ReplyTo string     `json:"replyTo,omitempty"` // msgId
-	GifURL  string     `json:"gifUrl,omitempty"`  // only kind=gif
-	SentAt  int64      `json:"sentAt"`            // unix ms
+	T       DCType   `json:"t"`
+	MsgID   string   `json:"msgId"` // UUIDv7
+	Text    string   `json:"text"`  // 1..4000 code points, multi-line
+	Kind    ChatKind `json:"kind"`
+	Private bool     `json:"private"`
+	ReplyTo string   `json:"replyTo,omitempty"` // msgId
+	GifURL  string   `json:"gifUrl,omitempty"`  // only kind=gif
+	SentAt  int64    `json:"sentAt"`            // unix ms
 }
 
-// Validate checks the message. msgId and replyTo are UUIDv7; text is
-// normalised (multi-line, 1..4000 code points); kind is known; gifUrl is only
-// allowed for kind gif and must be a safe https URL (the proxied-CDN allow-list
-// is applied by the receiving UI).
+// Validate checks the message with the rules of ChatBody.Validate (02 section
+// 7.2.1 gives the same rules as the relay body of section 5.8): msgId and
+// replyTo are UUIDv7; text is normalised (multi-line, 1..ChatTextMaxLen code
+// points); kind is known; gifUrl is required for kind gif, forbidden otherwise
+// and must be a safe https URL (the proxied-CDN allow-list is applied by the
+// receiving UI). sentAt is a non-negative integer.
 func (m *DCChatMsg) Validate(v *Validator) error {
 	if err := dcCheckT(v, m.T, DCTChatMsg); err != nil {
 		return err
 	}
-	if err := v.UUIDv7("msgId", m.MsgID); err != nil {
+	body := ChatBody{MsgID: m.MsgID, Text: m.Text, Kind: m.Kind, Private: m.Private, ReplyTo: m.ReplyTo, GifURL: m.GifURL}
+	if err := body.Validate(v); err != nil {
 		return err
 	}
-	var err error
-	if m.Text, err = v.Text("text", m.Text, TextOpts{Min: 1, Max: DCChatTextMaxLen, Multiline: true}); err != nil {
-		return err
-	}
-	switch m.Kind {
-	case DCChatText, DCChatGif, DCChatFileRef, DCChatAI:
-	default:
-		return v.Fail("kind", "value not allowed")
-	}
-	if m.ReplyTo != "" {
-		if err := v.UUIDv7("replyTo", m.ReplyTo); err != nil {
-			return err
-		}
-	}
-	if m.GifURL != "" {
-		u, ok := parseWebURL(m.GifURL, "https")
-		if m.Kind != DCChatGif || !ok || !safeWebHost(u) {
-			return v.Fail("gifUrl", "gifUrl is only allowed for gifs and must be a safe https URL")
-		}
-	}
+	m.Text = body.Text
 	return v.Int("sentAt", m.SentAt, 0, maxSafeInteger)
 }
 
@@ -206,7 +179,10 @@ type DCChatReaction struct {
 	Op    DCReactionOp `json:"op"`
 }
 
-// Validate checks msgId, the emoji length (1..16 code points, single-line) and op.
+// Validate checks msgId, the emoji length (1..ChatEmojiMaxLen code points, single-line) and op.
+// Unlike chat.room_emoji (ChatRoomEmoji, 02 section 5.8, which requires an emoji
+// code point), 02 section 7.2.1 states only the length of a reaction, so only the
+// length is checked here: the difference is the specification's.
 func (m *DCChatReaction) Validate(v *Validator) error {
 	if err := dcCheckT(v, m.T, DCTChatReaction); err != nil {
 		return err
@@ -215,7 +191,7 @@ func (m *DCChatReaction) Validate(v *Validator) error {
 		return err
 	}
 	var err error
-	if m.Emoji, err = v.Text("emoji", m.Emoji, TextOpts{Min: 1, Max: DCReactionMaxLen}); err != nil {
+	if m.Emoji, err = v.Text("emoji", m.Emoji, TextOpts{Min: 1, Max: ChatEmojiMaxLen}); err != nil {
 		return err
 	}
 	return v.OneOf("op", string(m.Op), string(DCReactionAdd), string(DCReactionRemove))
@@ -237,7 +213,7 @@ func (m *DCChatEdit) Validate(v *Validator) error {
 		return err
 	}
 	var err error
-	m.Text, err = v.Text("text", m.Text, TextOpts{Min: 1, Max: DCChatTextMaxLen, Multiline: true})
+	m.Text, err = v.Text("text", m.Text, TextOpts{Min: 1, Max: ChatTextMaxLen, Multiline: true})
 	return err
 }
 
@@ -258,26 +234,27 @@ func (m *DCChatDelete) Validate(v *Validator) error {
 // DCSpeech is a speech-to-text fragment (at most 10 per second).
 type DCSpeech struct {
 	T     DCType `json:"t"`
-	Text  string `json:"text"` // 1..1000 code points
+	Text  string `json:"text"` // 1..1000 code points, multi-line
 	Final bool   `json:"final"`
-	Lang  string `json:"lang,omitempty"`
+	Lang  string `json:"lang,omitempty"` // BCP-47
 	At    int64  `json:"at"`
 }
 
-// Validate checks the text (single-line, 1..1000 code points), an optional
-// language code, and the timestamp.
+// Validate checks the utterance with the rules of SpeechBody.Validate (02
+// section 7.2.1 gives the same rules as the relay body of section 5.9): text of
+// 1..SpeechTextMaxLen code points (multi-line, captions are a multi-line field
+// in section 2.7), an optional language tag (BCP-47, as everywhere a speech
+// language is named) and a non-negative time.
 func (m *DCSpeech) Validate(v *Validator) error {
 	if err := dcCheckT(v, m.T, DCTSpeech); err != nil {
 		return err
 	}
-	var err error
-	if m.Text, err = v.Text("text", m.Text, TextOpts{Min: 1, Max: DCSpeechTextMaxLen}); err != nil {
+	body := SpeechBody{Text: m.Text, Final: m.Final, Lang: m.Lang, At: m.At}
+	if err := body.Validate(v); err != nil {
 		return err
 	}
-	if m.Lang != "" && !IsTranslateLangCode(m.Lang) {
-		return v.Fail("lang", "invalid language code")
-	}
-	return v.Int("at", m.At, 0, maxSafeInteger)
+	m.Text = body.Text
+	return nil
 }
 
 // DCMicVolume is the speaker-detection level (at most 10 per second).
@@ -323,12 +300,12 @@ type DCFileOffer struct {
 	Private    bool   `json:"private"`
 }
 
-// Validate checks the offer against FileMaxBytesDefault; see ValidateMax.
-func (m *DCFileOffer) Validate(v *Validator) error { return m.ValidateMax(v, FileMaxBytesDefault) }
+// Validate checks the offer against FileBytesMaxDefault; see ValidateMax.
+func (m *DCFileOffer) Validate(v *Validator) error { return m.ValidateMax(v, FileBytesMaxDefault) }
 
 // ValidateMax checks the offer: transferId, the file name, size and mime rules
 // of FileMeta (size against maxBytes), and chunkBytes within the frame bounds of
-// section 7.4.2 (DCMinChunkBytes..DCMaxChunkBytes).
+// section 7.4.2 (DCChunkMinBytes..DCChunkMaxBytes).
 func (m *DCFileOffer) ValidateMax(v *Validator, maxBytes int64) error {
 	if err := dcCheckT(v, m.T, DCTFileOffer); err != nil {
 		return err
@@ -341,7 +318,7 @@ func (m *DCFileOffer) ValidateMax(v *Validator, maxBytes int64) error {
 		return err
 	}
 	m.Name = meta.Name
-	return v.Int("chunkBytes", int64(m.ChunkBytes), DCMinChunkBytes, DCMaxChunkBytes)
+	return v.Int("chunkBytes", int64(m.ChunkBytes), DCChunkMinBytes, DCChunkMaxBytes)
 }
 
 // DCFileAccept accepts an offer, optionally resuming from a byte offset.
@@ -447,7 +424,7 @@ func (m *DCFileAck) Validate(v *Validator) error {
 // DCFileCancel cancels a transfer from either side at any time.
 //
 // Reason is free text in the spec ("stalled", "corrupt", "source_lost" are the
-// values the flow uses) with no stated limit; DCFileCancelReasonMax is a bound
+// values the flow uses) with no stated limit; DCFileCancelReasonMaxLen is a bound
 // chosen here.
 type DCFileCancel struct {
 	T          DCType         `json:"t"`
@@ -468,11 +445,11 @@ func (m *DCFileCancel) Validate(v *Validator) error {
 		return err
 	}
 	var err error
-	m.Reason, err = v.Text("reason", m.Reason, TextOpts{Max: DCFileCancelReasonMax})
+	m.Reason, err = v.Text("reason", m.Reason, TextOpts{Max: DCFileCancelReasonMaxLen})
 	return err
 }
 
-// DCFrag is one fragment of a logical message larger than DCMaxFrameBytes.
+// DCFrag is one fragment of a logical message larger than DCFrameMaxBytes.
 type DCFrag struct {
 	T   DCType `json:"t"`
 	FID string `json:"fid"` // UUIDv7
@@ -482,7 +459,7 @@ type DCFrag struct {
 }
 
 // Validate checks fid, 1 <= n <= 1024, 0 <= i < n, and that d fits a frame
-// (the reassembled size, DCFragMaxReassembled, is the receiver's bound).
+// (the reassembled size, DCFragReassembledMaxBytes, is the receiver's bound).
 func (m *DCFrag) Validate(v *Validator) error {
 	if err := dcCheckT(v, m.T, DCTFrag); err != nil {
 		return err
@@ -490,13 +467,13 @@ func (m *DCFrag) Validate(v *Validator) error {
 	if err := v.UUIDv7("fid", m.FID); err != nil {
 		return err
 	}
-	if err := v.Int("n", int64(m.N), 1, DCFragMaxCount); err != nil {
+	if err := v.Int("n", int64(m.N), 1, DCFragCountMax); err != nil {
 		return err
 	}
 	if err := v.Int("i", int64(m.I), 0, int64(m.N)-1); err != nil {
 		return err
 	}
-	if len(m.D) > DCMaxFrameBytes || !utf8.ValidString(m.D) {
+	if len(m.D) > DCFrameMaxBytes || !utf8.ValidString(m.D) {
 		return v.Fail("d", "fragment too large or not valid UTF-8")
 	}
 	return nil

@@ -13,33 +13,40 @@ import (
 
 // AI limits.
 const (
-	AIPromptMaxLen          = 8000     // code points
-	AIExcerptLineMaxLen     = 2000     // code points per excerpt line
-	AIExcerptDefaultMaxLine = 20       // ai.capabilities.chat.max_excerpt_messages default
-	AIExcerptMaxBytes       = 16 << 10 // total UTF-8 bytes of the excerpt text
-	AIProviderIDMaxLen      = 64
-	AIModelMaxLen           = 128
-	AIMaxTokensCeiling      = 8192
-	AIMaxTemperature        = 2
+	AIPromptMaxLen           = 8000     // code points
+	AIExcerptLineMaxLen      = 2000     // code points per excerpt line
+	AIExcerptLinesMaxDefault = 20       // ai.capabilities.chat.max_excerpt_messages default
+	AIExcerptMaxBytes        = 16 << 10 // total UTF-8 bytes of the excerpt text
+	AIProviderIDMaxLen       = 64
+	AIModelMaxLen            = 128
+	AITokensMax              = 8192
+	AITemperatureMax         = 2
 
-	TranslateDefaultMaxChars = 1000 // features.translation.maxChars default
-	// TranslateLangCodeMaxLen is the maximum length of a language code.
-	TranslateLangCodeMaxLen = 35
-	// TranscribeMaxAudioChars bounds the base64 audio field: 1 MiB of base64 is
+	TranslateCharsMaxDefault = 1000 // features.translation.maxChars default
+	// TranscribeAudioMaxChars bounds the base64 audio field: 1 MiB of base64 is
 	// 768 KiB of audio, the per-type envelope limit of transcribe.request.
-	TranscribeMaxAudioChars = 1 << 20
-	TranscribeMaxDurationMs = 30000
+	TranscribeAudioMaxChars = 1 << 20
+	TranscribeDurationMaxMs = 30000
 )
 
-// TranslateLangCodePattern is the shape of a language code (translate.request
-// targetLanguage, transcribe.request language): a 2-3 letter primary subtag and
-// up to three further alphanumeric subtags of 2-8 characters ("en", "pt-BR",
-// "zh-Hant-TW"). Membership in the configured catalogue is checked by the hub.
+// TranslateLangCodePattern is the shape of a catalogue language code
+// (translate.request targetLanguage, transcribe.request language): a 2-3 letter
+// primary subtag and up to three further alphanumeric subtags of 2-8 characters
+// ("en", "pt-BR", "zh-Hant-TW"), at most BCP47TagMaxLen bytes. 02 section 4.2
+// names the codes of features.translation.languages "BCP 47-ish catalogue
+// code[s]", a closed configured set whose membership the hub checks, so the shape
+// is a pre-filter and is deliberately narrower than BCP47TagPattern.
+//
+// Two grammars exist because the specification names two concepts: a BCP-47 tag
+// of the speaker's language (caption.request_start language, SpeechBody.lang,
+// DCSpeech.lang, session.hello locale: IsBCP47Tag, on the relay and on the
+// DataChannel alike) and a catalogue code (this one). Every catalogue code is a
+// BCP-47 tag; the reverse does not hold.
 const TranslateLangCodePattern = `^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$`
 
 // IsTranslateLangCode reports whether s matches TranslateLangCodePattern.
 func IsTranslateLangCode(s string) bool {
-	if len(s) < 2 || len(s) > TranslateLangCodeMaxLen {
+	if len(s) < 2 || len(s) > BCP47TagMaxLen {
 		return false
 	}
 	for i, part := range strings.Split(s, "-") {
@@ -109,7 +116,7 @@ type AIRequest struct {
 
 // Validate checks the request with the default excerpt line limit.
 func (r *AIRequest) Validate(v *Validator) error {
-	return r.ValidateMax(v, AIExcerptDefaultMaxLine)
+	return r.ValidateMax(v, AIExcerptLinesMaxDefault)
 }
 
 // ValidateMax checks the request; maxExcerptLines is
@@ -162,12 +169,12 @@ func (r *AIRequest) ValidateMax(v *Validator, maxExcerptLines int) error {
 	if p := r.Params; p != nil {
 		pv := v.At("params")
 		if p.Temperature != nil {
-			if err := pv.Float("temperature", *p.Temperature, 0, AIMaxTemperature); err != nil {
+			if err := pv.Float("temperature", *p.Temperature, 0, AITemperatureMax); err != nil {
 				return err
 			}
 		}
 		if p.MaxTokens != nil {
-			if err := pv.Int("maxTokens", int64(*p.MaxTokens), 1, AIMaxTokensCeiling); err != nil {
+			if err := pv.Int("maxTokens", int64(*p.MaxTokens), 1, AITokensMax); err != nil {
 				return err
 			}
 		}
@@ -258,9 +265,9 @@ type TranslateRequest struct {
 	TargetLanguage string `json:"targetLanguage"` // a code of features.translation.languages
 }
 
-// Validate checks the request with TranslateDefaultMaxChars.
+// Validate checks the request with TranslateCharsMaxDefault.
 func (r *TranslateRequest) Validate(v *Validator) error {
-	return r.ValidateMax(v, TranslateDefaultMaxChars)
+	return r.ValidateMax(v, TranslateCharsMaxDefault)
 }
 
 // ValidateMax checks the request; maxChars is features.translation.maxChars.
@@ -304,7 +311,7 @@ type TranscribeRequest struct {
 // transcribe.bad_audio), language, when
 // present, matches TranslateLangCodePattern, and durationMs is 0..30000.
 func (r *TranscribeRequest) Validate(v *Validator) error {
-	if len(r.Audio) > TranscribeMaxAudioChars {
+	if len(r.Audio) > TranscribeAudioMaxChars {
 		return NewError(CodeProtocolTooLarge, v.pointer("audio"), "audio too large")
 	}
 	if !validBase64Std(r.Audio) {
@@ -321,11 +328,62 @@ func (r *TranscribeRequest) Validate(v *Validator) error {
 	if r.Language != "" && !IsTranslateLangCode(r.Language) {
 		return v.Fail("language", "invalid language code")
 	}
-	return v.Int("durationMs", int64(r.DurationMs), 0, TranscribeMaxDurationMs)
+	return v.Int("durationMs", int64(r.DurationMs), 0, TranscribeDurationMaxMs)
 }
 
 // TranscribeResult is the ack result of transcribe.request (S to C).
 type TranscribeResult struct {
 	Text     string `json:"text"`
 	Language string `json:"language"`
+}
+
+// Validate checks what 02 section 5.17 writes down: the provider list and the
+// model list of every provider are arrays (a nil slice would encode as null).
+// The provider names are operator configuration (a LiteLLM alias may hold a
+// space, a model name comes from the upstream /models), so Validate does not
+// restrict them; see CheckInvariants.
+func (p *AIPolicy) Validate(v *Validator) error {
+	if err := validateRequiredList(v, "broadcastProviders", p.BroadcastProviders == nil); err != nil {
+		return err
+	}
+	for i := range p.BroadcastProviders {
+		if err := validateRequiredList(v.At("broadcastProviders").AtIndex(i), "models", p.BroadcastProviders[i].Models == nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckInvariants adds the derived rules: a provider has an id of at most
+// AIProviderIDMaxLen bytes of printable ASCII (the limit that ai.request applies to
+// providerId, which must be able to name it), and a default model and models of
+// at most AIModelMaxLen bytes. Model names may contain spaces, so only the length
+// and the absence of control characters are checked for them.
+func (p *AIPolicy) CheckInvariants(v *Validator) error {
+	for i := range p.BroadcastProviders {
+		pr, pv := &p.BroadcastProviders[i], v.At("broadcastProviders").AtIndex(i)
+		if pr.ID == "" {
+			return pv.Fail("id", "id required")
+		}
+		if err := validToken(pv, "id", pr.ID, AIProviderIDMaxLen); err != nil {
+			return err
+		}
+		if err := validateModelName(pv, "defaultModel", pr.DefaultModel); err != nil {
+			return err
+		}
+		for j, m := range pr.Models {
+			if err := validateModelName(pv.At("models").AtIndex(j), "", m); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// validateModelName bounds a model name by AIModelMaxLen bytes and refuses control characters.
+func validateModelName(v *Validator, name, s string) error {
+	if len(s) > AIModelMaxLen || hasControl(s) {
+		return v.Fail(name, "invalid model name")
+	}
+	return nil
 }

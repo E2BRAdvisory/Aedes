@@ -103,6 +103,26 @@ func init() {
 	)
 }
 
+func init() {
+	// Every payload of the wb, annotate, file, player, geo, poll, breakout and AI
+	// namespaces that the server builds or relays. C to S only structs are listed
+	// too: the walk finds nothing in them and a field added later is caught.
+	t02RegisterOutbound(
+		WbSnapshotGetResult{}, WbStoredObject{}, WbMeta{}, WbSnapshot{}, WbObjectUpsert{}, WbObjectUpserted{}, WbObjectRemove{},
+		WbObjectRemoved{}, WbPointer{}, WbAction{}, WbVersionResult{},
+		AnnotatePermissions{}, AnnotateStroke{}, AnnotateLaser{}, AnnotateShapeCreate{}, AnnotateShapeMove{}, AnnotateRef{},
+		AnnotateClear{}, AnnotateText{}, AnnotateTextMove{}, StrokeBody{}, ShapeBody{}, TextBody{},
+		StoredShape{}, StoredText{}, AnnotationsState{},
+		FileMeta{}, FileMetaMsg{}, FileAbort{}, FileReceiveAbort{},
+		PlayerOpen{}, PlayerClose{}, PlayerState{},
+		GeoRequest{}, GeoPosition{}, GeoGrant{}, GeoDeny{},
+		PollCreateResult{}, PollOptionView{}, PollView{}, PollList{}, PollUpdate{}, PollDeleted{},
+		BreakoutMember{}, BreakoutHelp{}, BreakoutRoomView{}, BreakoutRoomRef{}, BreakoutState{}, BreakoutStatePush{},
+		BreakoutOpenResult{}, BreakoutMoveOrder{}, BreakoutHelpNotice{}, BreakoutTicket{}, BreakoutMessage{}, BreakoutWarning{},
+		AIRequestResult{}, AIChunk{}, AIUsage{}, AIDone{}, AIError{}, AIPolicyProvider{}, AIPolicy{}, TranslateResult{}, TranscribeResult{},
+	)
+}
+
 // t02JSONKey returns the JSON object key of a struct field, and false when the field is not encoded.
 func t02JSONKey(f reflect.StructField) (string, bool) {
 	tag := f.Tag.Get("json")
@@ -328,6 +348,44 @@ func t02ScanStructs(t *testing.T) []t02Struct {
 	return out
 }
 
+// TestOutboundTicketsAreAllowed pins that the "ticket" members of the breakout
+// messages are not forbidden names and need no exemption: BreakoutMoveOrder.Ticket
+// and BreakoutTicket.Ticket are signed room-join tickets (02 section 5.16) that the
+// hub addresses to the one peer they are issued for. They are credentials for that
+// peer and for nobody else, expire (ExpiresAt), are revocable by jti, and carry no
+// server secret: the signing key never appears in a message. A rename of the field
+// to something the scan flags, or an exemption entry for it, fails here.
+func TestOutboundTicketsAreAllowed(t *testing.T) {
+	for _, rt := range []reflect.Type{reflect.TypeOf(BreakoutMoveOrder{}), reflect.TypeOf(BreakoutTicket{})} {
+		f, ok := rt.FieldByName("Ticket")
+		if !ok {
+			t.Fatalf("%s has no Ticket field", rt.Name())
+		}
+		if key, _ := t02JSONKey(f); key != "ticket" {
+			t.Errorf("%s.Ticket is encoded as %q, want ticket", rt.Name(), key)
+		}
+		if why := t02ForbiddenKey(f.Name); why != "" {
+			t.Errorf("%s.Ticket is a forbidden name (%s)", rt.Name(), why)
+		}
+		if _, ok := rt.FieldByName("ExpiresAt"); !ok {
+			t.Errorf("%s carries a ticket without its expiry", rt.Name())
+		}
+		t02WalkOutbound(rt, rt.Name(), map[reflect.Type]bool{}, nil, func(path, why string) {
+			t.Errorf("%s: forbidden field (%s) without any exemption", path, why)
+		})
+		for _, key := range []string{rt.Name() + ".Ticket", "Ticket"} {
+			if _, exempt := t02FieldExemptions[key]; exempt {
+				t.Errorf("exemption %q for a ticket: tickets are not forbidden names", key)
+			}
+		}
+	}
+	for _, name := range []string{"ticket", "breakoutTicket", "Ticket"} {
+		if why := t02ForbiddenKey(name); why != "" {
+			t.Errorf("t02ForbiddenKey(%q) = %q, want allowed", name, why)
+		}
+	}
+}
+
 func TestNoSecretsInOutbound(t *testing.T) {
 	t.Run("detector", func(t *testing.T) {
 		// The walker and the key rules must catch each form of leak, nested anywhere.
@@ -464,7 +522,7 @@ type Tickets struct { Ticket string ` + "`json:\"ticket\"`" + `; Token string ` 
 	})
 
 	t.Run("reflection over the registered S to C types", func(t *testing.T) {
-		if len(t02OutboundRoots) < 40 {
+		if len(t02OutboundRoots) < 100 {
 			t.Fatalf("only %d outbound roots registered", len(t02OutboundRoots))
 		}
 		seen := map[reflect.Type]bool{}

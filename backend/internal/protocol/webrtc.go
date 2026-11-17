@@ -10,12 +10,11 @@ import "strings"
 
 // Limits of the webrtc payloads.
 const (
-	SDPMaxBytes        = 60000 // SDP, in bytes
-	TransceiversMax    = 16    // entries of the mid to role map
-	MidMaxLen          = 32    // length of a mid, in bytes
-	ICECandidateMaxLen = 1024  // candidate string, in bytes
-	ICESdpMidMaxLen    = 32    // sdpMid, in bytes
-	ICEUsernameFragMax = 256   // usernameFragment, in bytes
+	SDPMaxBytes           = 60000 // SDP, in bytes
+	TransceiversMax       = 16    // entries of the mid to role map
+	MidMaxLen             = 32    // length of a mid, in bytes: a key of the transceivers map and ICE sdpMid
+	ICECandidateMaxLen    = 1024  // candidate string, in bytes
+	ICEUsernameFragMaxLen = 256   // usernameFragment, in bytes
 )
 
 const (
@@ -148,7 +147,7 @@ func (c *WebRTCIce) Validate(v *Validator) error {
 		name string
 		s    string
 		max  int
-	}{{"candidate", c.Candidate, ICECandidateMaxLen}, {"usernameFragment", c.UsernameFragment, ICEUsernameFragMax}} {
+	}{{"candidate", c.Candidate, ICECandidateMaxLen}, {"usernameFragment", c.UsernameFragment, ICEUsernameFragMaxLen}} {
 		if err := validateMaxBytes(v, f.name, f.s, f.max); err != nil {
 			return err
 		}
@@ -157,7 +156,7 @@ func (c *WebRTCIce) Validate(v *Validator) error {
 		}
 	}
 	if c.SDPMid != nil {
-		if err := validateMaxBytes(v, "sdpMid", *c.SDPMid, ICESdpMidMaxLen); err != nil {
+		if err := validateMaxBytes(v, "sdpMid", *c.SDPMid, MidMaxLen); err != nil {
 			return err
 		}
 		if hasControl(*c.SDPMid) {

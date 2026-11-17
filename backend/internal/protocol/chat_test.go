@@ -16,7 +16,7 @@ func t02Chat() ChatBody {
 // t02SealedRaw returns the JSON of a Sealed wrapper with a ciphertext of ctChars base64url characters.
 func t02SealedRaw(t *testing.T, ctChars int) json.RawMessage {
 	t.Helper()
-	b, err := json.Marshal(map[string]string{"enc": "A256GCM", "iv": sealedFixture(12, 1).IV, "ct": t02Repeat("A", ctChars), "kid": "a1b2c3d4"})
+	b, err := json.Marshal(map[string]string{"enc": "A256GCM", "iv": sealedFixture(12, 1).IV, "ct": repeatStr("A", ctChars), "kid": "a1b2c3d4"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,10 +37,10 @@ func TestPayloadsChatBody(t *testing.T) {
 		{"msgId missing", t02Mut(t, c, "msgId", t02Del{}), "/payload/msgId", ""},
 		{"text empty", t02Mut(t, c, "text", ""), "/payload/text", ""},
 		{"text whitespace only", t02Mut(t, c, "text", " \n\t "), "/payload/text", ""},
-		{"text 4000", t02Mut(t, c, "text", t02Repeat("t", 4000)), "", ""},
-		{"text 4001", t02Mut(t, c, "text", t02Repeat("t", 4001)), "/payload/text", ""},
-		{"text 4000 astral code points", t02Mut(t, c, "text", t02Repeat("\U0001F600", 4000)), "", ""},
-		{"text 4001 astral code points", t02Mut(t, c, "text", t02Repeat("\U0001F600", 4001)), "/payload/text", ""},
+		{"text 4000", t02Mut(t, c, "text", repeatStr("t", 4000)), "", ""},
+		{"text 4001", t02Mut(t, c, "text", repeatStr("t", 4001)), "/payload/text", ""},
+		{"text 4000 astral code points", t02Mut(t, c, "text", repeatStr("\U0001F600", 4000)), "", ""},
+		{"text 4001 astral code points", t02Mut(t, c, "text", repeatStr("\U0001F600", 4001)), "/payload/text", ""},
 		{"text multi-line", t02Mut(t, c, "text", "a\n\nb\tc"), "", ""},
 		{"kind unknown", t02Mut(t, c, "kind", "sticker"), "/payload/kind", ""},
 		{"kind missing", t02Mut(t, c, "kind", t02Del{}), "/payload/kind", ""},
@@ -78,18 +78,18 @@ func TestPayloadsChatRelay(t *testing.T) {
 		{"body missing", t02Mut(t, r, "body", t02Del{}), "/payload/body", ""},
 		{"body is a string", t02Mut(t, r, "body", "hello"), "/payload/body", ""},
 		{"body is an array", t02Mut(t, r, "body", []any{}), "/payload/body", ""},
-		{"body null has no msgId", t02Mut(t, r, "body", nil), "/payload/body/msgId", ""},
+		{"body null is refused as missing", t02Mut(t, r, "body", nil), "/payload/body", ""},
 		{"plaintext text empty", t02Mut(t, r, "body.text", ""), "/payload/body/text", ""},
-		{"plaintext text 4001", t02Mut(t, r, "body.text", t02Repeat("t", 4001)), "/payload/body/text", ""},
+		{"plaintext text 4001", t02Mut(t, r, "body.text", repeatStr("t", 4001)), "/payload/body/text", ""},
 		{"plaintext kind unknown", t02Mut(t, r, "body.kind", "x"), "/payload/body/kind", ""},
 		{"plaintext msgId invalid", t02Mut(t, r, "body.msgId", "x"), "/payload/body/msgId", ""},
 		{"plaintext field of the wrong type", t02Mut(t, r, "body.private", "yes"), "/payload/body", ""},
 
 		{"sealed with a foreign cipher", t02Mut(t, r, "body.enc", "A128GCM"), "/payload/body", ""},
-		{"sealed with a short iv", t02Mut(t, r, "body", map[string]string{"enc": "A256GCM", "iv": "AAAA", "ct": t02Repeat("A", 40)}), "/payload/body", ""},
+		{"sealed with a short iv", t02Mut(t, r, "body", map[string]string{"enc": "A256GCM", "iv": "AAAA", "ct": repeatStr("A", 40)}), "/payload/body", ""},
 		{"sealed without ct", t02Mut(t, r, "body", map[string]string{"enc": "A256GCM", "iv": sealedFixture(12, 1).IV}), "/payload/body", ""},
-		{"sealed with an extra field", t02Mut(t, r, "body", map[string]string{"enc": "A256GCM", "iv": sealedFixture(12, 1).IV, "ct": t02Repeat("A", 40), "text": "leak"}), "/payload/body", ""},
-		{"sealed with a bad kid", t02Mut(t, r, "body", map[string]string{"enc": "A256GCM", "iv": sealedFixture(12, 1).IV, "ct": t02Repeat("A", 40), "kid": "xyz"}), "/payload/body", ""},
+		{"sealed with an extra field", t02Mut(t, r, "body", map[string]string{"enc": "A256GCM", "iv": sealedFixture(12, 1).IV, "ct": repeatStr("A", 40), "text": "leak"}), "/payload/body", ""},
+		{"sealed with a bad kid", t02Mut(t, r, "body", map[string]string{"enc": "A256GCM", "iv": sealedFixture(12, 1).IV, "ct": repeatStr("A", 40), "kid": "xyz"}), "/payload/body", ""},
 
 		{"recipients 64", t02Mut(t, r, "recipients", t02ids(64)), "", ""},
 		{"recipients 65", t02Mut(t, r, "recipients", t02ids(65)), "/payload/recipients", ""},
@@ -147,7 +147,7 @@ func TestPayloadsChatRelaySize(t *testing.T) {
 		t.Errorf("sealed body of %d bytes: %v, want protocol.too_large at /payload/body", len(over), err)
 	}
 	// A plaintext body over the limit is rejected before it is parsed.
-	big := `{"msgId":"` + t02Msg1 + `","text":"` + t02Repeat("t", ChatRelayBodyMaxBytes) + `","kind":"text","private":false}`
+	big := `{"msgId":"` + t02Msg1 + `","text":"` + repeatStr("t", ChatRelayBodyMaxBytes) + `","kind":"text","private":false}`
 	err = (&ChatRelay{Body: json.RawMessage(big)}).Validate(NewValidator())
 	if !errors.As(err, &ce) || ce.Code != CodeProtocolTooLarge {
 		t.Errorf("plaintext body over 16 KiB: %v", err)
@@ -165,9 +165,9 @@ func TestPayloadsChatRoomEmoji(t *testing.T) {
 		{"heart with variation selector", mk("❤️"), "", ""},
 		{"zwj family (the joiners are stripped by 2.7)", mk("\U0001F468\u200d\U0001F469\u200d\U0001F467"), "", ""},
 		{"emoji next to text", mk("ok \U0001F600"), "", ""},
-		{"16 code points", mk(t02Repeat("\U0001F600", 16)), "", ""},
+		{"16 code points", mk(repeatStr("\U0001F600", 16)), "", ""},
 
-		{"17 code points", mk(t02Repeat("\U0001F600", 17)), "/payload/emoji", ""},
+		{"17 code points", mk(repeatStr("\U0001F600", 17)), "/payload/emoji", ""},
 		{"empty", mk(""), "/payload/emoji", ""},
 		{"missing", `{}`, "/payload/emoji", ""},
 		{"letters only", mk("a"), "/payload/emoji", ""},
@@ -186,8 +186,8 @@ func TestPayloadsChatRoomEmoji(t *testing.T) {
 		{"only a bidi override", mk("\u202e"), "/payload/emoji", ""},
 		{"only whitespace", mk("   "), "/payload/emoji", ""},
 		{"markup", mk("<b>"), "/payload/emoji", ""},
-		{"shortcodes 64", `{"emoji":"🎉","shortcodes":"` + t02Repeat("s", 64) + `"}`, "", ""},
-		{"shortcodes 65", `{"emoji":"🎉","shortcodes":"` + t02Repeat("s", 65) + `"}`, "/payload/shortcodes", ""},
+		{"shortcodes 64", `{"emoji":"🎉","shortcodes":"` + repeatStr("s", 64) + `"}`, "", ""},
+		{"shortcodes 65", `{"emoji":"🎉","shortcodes":"` + repeatStr("s", 65) + `"}`, "/payload/shortcodes", ""},
 	})
 	e := ChatRoomEmoji{Emoji: "\U0001F468\u200d\U0001F469"}
 	if err := e.Validate(NewValidator()); err != nil || e.Emoji != "\U0001F468\U0001F469" {
@@ -205,12 +205,12 @@ func TestPayloadsChatRelayCanonicalIdempotent(t *testing.T) {
 		name, text string
 		wantText   string
 	}{
-		{"4000 less-than signs", t02Repeat("<", 4000), t02Repeat("<", 4000)},
-		{"4000 greater-than signs", t02Repeat(">", 4000), t02Repeat(">", 4000)},
-		{"4000 ampersands", t02Repeat("&", 4000), t02Repeat("&", 4000)},
-		{"mixed markup", t02Repeat("<a href=\\\"x\\\">&</a>", 200), t02Repeat("<a href=\"x\">&</a>", 200)},
-		{"U+2028 is stripped by the text pipeline", "a" + t02Repeat(" ", 3000) + "b", "ab"},
-		{"escaped input shrinks", t02Repeat(t02UEsc+"003c", 2000), t02Repeat("<", 2000)},
+		{"4000 less-than signs", repeatStr("<", 4000), repeatStr("<", 4000)},
+		{"4000 greater-than signs", repeatStr(">", 4000), repeatStr(">", 4000)},
+		{"4000 ampersands", repeatStr("&", 4000), repeatStr("&", 4000)},
+		{"mixed markup", repeatStr("<a href=\\\"x\\\">&</a>", 200), repeatStr("<a href=\"x\">&</a>", 200)},
+		{"U+2028 is stripped by the text pipeline", "a" + repeatStr(" ", 3000) + "b", "ab"},
+		{"escaped input shrinks", repeatStr(t02UEsc+"003c", 2000), repeatStr("<", 2000)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := ChatRelay{Body: json.RawMessage(head + tc.text + tail)}
@@ -236,7 +236,7 @@ func TestPayloadsChatRelayCanonicalIdempotent(t *testing.T) {
 			}
 		})
 	}
-	c := CaptionRelay{Body: json.RawMessage(`{"text":"` + t02Repeat("<", 1000) + `","final":true,"at":1}`)}
+	c := CaptionRelay{Body: json.RawMessage(`{"text":"` + repeatStr("<", 1000) + `","final":true,"at":1}`)}
 	if err := c.Validate(NewValidator()); err != nil || len(c.Body) > CaptionRelayBodyMaxBytes || strings.Contains(string(c.Body), t02UEsc+"003c") {
 		t.Errorf("caption canonical body: len=%d err=%v", len(c.Body), err)
 	}

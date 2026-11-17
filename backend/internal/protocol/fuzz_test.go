@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -27,9 +28,11 @@ import (
 // t03FuzzRow is one payload type of the fuzz table.
 type t03FuzzRow struct {
 	typ      string
+	goType   string // name of the payload struct the row decodes into
 	maxBytes int
-	seeds    []string // valid payloads; they are checked to validate
+	seeds    []string // valid payloads; they are checked to decode and to validate
 	run      func(raw []byte) error
+	decode   func(raw []byte) error // the decoding step alone: a seed must pass it, the fuzz run tolerates its failure
 }
 
 // t03RowFn builds a row that decodes into a T and validates with validate.
@@ -39,7 +42,10 @@ func t03RowFn[T any](typ string, maxBytes int, validate func(*T, *Validator) err
 
 // t03RowPost is t03RowFn with a post-condition checked on every payload that validated.
 func t03RowPost[T any](typ string, maxBytes int, validate func(*T, *Validator) error, post func(*T) error, seeds ...string) t03FuzzRow {
-	return t03FuzzRow{typ: typ, maxBytes: maxBytes, seeds: seeds, run: func(raw []byte) error {
+	return t03FuzzRow{typ: typ, goType: reflect.TypeFor[T]().Name(), maxBytes: maxBytes, seeds: seeds, decode: func(raw []byte) error {
+		var p T
+		return json.Unmarshal(raw, &p)
+	}, run: func(raw []byte) error {
 		var p T
 		if json.Unmarshal(raw, &p) != nil {
 			return nil // shape errors belong to the decoder, not to the validators
@@ -74,8 +80,11 @@ func t03Row[T any, P interface {
 }
 
 const (
-	t03Default = DefaultMaxMessageBytes
-	t03Wb      = WbMaxUpsertEnvelopeBytes
+	t03Default = DefaultMessageMaxBytes
+	t03Wb      = WbUpsertEnvelopeMaxBytes
+	// t03EnvelopeSlack is the room that a row gives the envelope around a body
+	// whose own limit is smaller than the default envelope limit.
+	t03EnvelopeSlack = 1 << 10
 )
 
 var t03FuzzRows = func() []t03FuzzRow {
@@ -86,7 +95,52 @@ var t03FuzzRows = func() []t03FuzzRow {
 	ref := `{` + target + `,"annotationId":"a:1"}`
 	pos := `{"lat":45.4,"lon":9.1,"accuracy":10,"altitude":120.5,"timestamp":1700000000000}`
 	dc := func(t, rest string) string { return `{"t":"` + t + `"` + rest + `}` }
+	sdp := `"sdp":"v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\n"`
+	hello := `"protocol":{"major":1,"minor":0},"client":{"app":"aedes-web","version":"1.0.0","device":"desktop"}`
 	return []t03FuzzRow{
+		// session, room, lobby, peer, moderation, webrtc, chat, caption (P2-T02)
+		t03Row[SessionHello]("session.hello", t03Default, `{`+hello+`,"capabilities":["e2ee-relay"],"locale":"it-IT"}`, `{`+hello+`}`),
+		t03Row[SessionResume]("session.resume", t03Default, `{"resumeToken":"`+t02Token+`",`+hello+`,"lastRecvId":"`+rid+`"}`),
+		t03Row[SessionPing]("session.ping", t03Default, `{}`),
+		t03Row[SessionICERefresh]("session.ice_refresh", t03Default, `{}`),
+		t03Row[SessionTokenRefresh]("session.token.refresh", t03Default, `{}`),
+		t03Row[RoomJoin]("room.join", t03Default,
+			`{"displayName":"Ada","clientUuid":"`+rid+`","media":{"hasAudio":true,"hasVideo":true,"audio":true,"video":false,"screen":false,"hand":false,"rec":false,"privacy":false},"client":{"os":"macOS","browser":"Chrome","device":"desktop"},"durationSec":600,"notify":true}`,
+			`{"displayName":"Zoë","avatar":"https://example.com/a.png","clientUuid":"`+rid+`","password":"pw","breakoutTicket":"`+t02JWT+`","media":{},"client":{}}`),
+		t03Row[RoomLeave]("room.leave", t03Default, `{"reason":"user"}`, `{}`),
+		t03Row[RoomLock]("room.lock", t03Default, `{"password":"secret"}`),
+		t03Row[RoomUnlock]("room.unlock", t03Default, `{}`),
+		t03Row[RoomJoinLockSet]("room.joinlock.set", t03Default, `{"enabled":true}`),
+		t03Row[RoomPasswordCheck]("room.password.check", t03Default, `{"password":"pw"}`),
+		t03Row[LobbyAccept]("lobby.accept", t03Default, `{}`),
+		t03Row[LobbyReject]("lobby.reject", t03Default, `{}`),
+		t03Row[LobbyAcceptAll]("lobby.accept_all", t03Default, `{}`),
+		t03Row[LobbyRejectAll]("lobby.reject_all", t03Default, `{}`),
+		t03Row[LobbySet]("lobby.set", t03Default, `{"enabled":true}`),
+		t03Row[PeerStatus]("peer.status", t03Default, `{"media":{"audio":false,"hand":true}}`),
+		t03Row[PeerRename]("peer.rename", t03Default, `{"displayName":"Ada","avatar":""}`, `{"displayName":"Zoë"}`),
+		t03Row[ModerationMute]("moderation.mute", t03Default, `{}`),
+		t03Row[ModerationHide]("moderation.hide", t03Default, `{}`),
+		t03Row[ModerationStopScreen]("moderation.stop_screen", t03Default, `{}`),
+		t03Row[ModerationNoiseSuppression]("moderation.noise_suppression", t03Default, `{"enabled":true}`),
+		t03Row[ModerationKick]("moderation.kick", t03Default, `{"reason":"spam"}`, `{}`),
+		t03Row[ModerationBan]("moderation.ban", t03Default, `{"reason":"abuse"}`),
+		t03Row[ModerationEjectAll]("moderation.eject_all", t03Default, `{"reason":"end"}`),
+		t03Row[ModerationRoleSet]("moderation.role.set", t03Default, `{"role":"presenter"}`),
+		t03Row[WebRTCOffer]("webrtc.offer", t03Default, `{"gen":1,`+sdp+`,"transceivers":{"0":"mic","1":"cam"},"iceRestart":false,"fpAuth":"`+t02Token+`"}`),
+		t03Row[WebRTCAnswer]("webrtc.answer", t03Default, `{"gen":1,`+sdp+`,"transceivers":{"0":"mic"}}`),
+		t03Row[WebRTCIce]("webrtc.ice", t03Default, `{"gen":1,"candidate":"candidate:1 1 udp 2122260223 192.0.2.1 54400 typ host","sdpMid":"0","sdpMLineIndex":0,"usernameFragment":"abcd"}`, `{"gen":1,"candidate":""}`),
+		t03Row[WebRTCRestart]("webrtc.restart", t03Default, `{"gen":2,"reason":"ice_failed"}`),
+		t03Row[ChatRelay]("chat.relay", ChatRelayBodyMaxBytes+t03EnvelopeSlack,
+			`{"body":{"msgId":"`+rid+`","text":"ciao","kind":"text","private":false},"recipients":["`+peer+`"]}`,
+			`{"body":{"msgId":"`+rid+`","text":"gif","kind":"gif","private":false,"gifUrl":"https://media.example.com/a.gif"}}`,
+			`{"body":`+t03Sealed+`}`),
+		t03Row[ChatRoomEmoji]("chat.room_emoji", t03Default, `{"emoji":"🎉","shortcodes":":tada:"}`),
+		t03Row[CaptionRequestStart]("caption.request_start", t03Default, `{"language":"it-IT","engine":"webspeech"}`),
+		t03Row[CaptionStop]("caption.stop", t03Default, `{}`),
+		t03Row[CaptionConsent]("caption.consent", t03Default, `{"accepted":true}`),
+		t03Row[CaptionRelay]("caption.relay", CaptionRelayBodyMaxBytes+t03EnvelopeSlack,
+			`{"body":{"text":"hello","final":true,"lang":"en-US","at":1700000000000}}`, `{"body":`+t03Sealed+`}`),
 		// whiteboard
 		t03Row[WbSnapshotGet]("wb.snapshot.get", t03Default, `{}`),
 		t03RowPost("wb.object.upsert", t03Wb, (*WbObjectUpsert).Validate, t03WbPost,
@@ -146,22 +200,22 @@ var t03FuzzRows = func() []t03FuzzRow {
 		t03Row[TranslateRequest]("translate.request", t03Default, `{"text":"ciao","targetLanguage":"en"}`),
 		t03Row[TranscribeRequest]("transcribe.request", 1<<20+16<<10, `{"audio":"QUJD","mimeType":"audio/webm","language":"it","durationMs":100}`),
 		// DataChannel
-		t03Row[DCChatMsg]("dc.chat.msg", DCMaxFrameBytes, dc("chat.msg", `,"msgId":"`+rid+`","text":"hi","kind":"text","private":false,"sentAt":1`)),
-		t03Row[DCChatReaction]("dc.chat.reaction", DCMaxFrameBytes, dc("chat.reaction", `,"msgId":"`+rid+`","emoji":"🎉","op":"add"`)),
-		t03Row[DCChatEdit]("dc.chat.edit", DCMaxFrameBytes, dc("chat.edit", `,"msgId":"`+rid+`","text":"x"`)),
-		t03Row[DCChatDelete]("dc.chat.delete", DCMaxFrameBytes, dc("chat.delete", `,"msgId":"`+rid+`"`)),
-		t03Row[DCSpeech]("dc.speech", DCMaxFrameBytes, dc("speech", `,"text":"x","final":true,"at":1`)),
-		t03Row[DCMicVolume]("dc.mic.volume", DCMaxFrameBytes, dc("mic.volume", `,"v":50`)),
-		t03Row[DCEditorOpen]("dc.editor.open", DCMaxFrameBytes, dc("editor.open", ``)),
-		t03Row[DCEditorLock]("dc.editor.lock", DCMaxFrameBytes, dc("editor.lock", `,"locked":true`)),
-		t03Row[DCFileOffer]("dc.file.offer", DCMaxFrameBytes, dc("file.offer", `,"transferId":"`+tid+`","name":"a.txt","size":10,"mime":"","chunkBytes":65512,"sha256":true,"private":false`)),
-		t03Row[DCFileAccept]("dc.file.accept", DCMaxFrameBytes, dc("file.accept", `,"transferId":"`+tid+`","resumeFrom":0`)),
-		t03Row[DCFileReject]("dc.file.reject", DCMaxFrameBytes, dc("file.reject", `,"transferId":"`+tid+`","reason":"busy"`)),
-		t03Row[DCFileProgress]("dc.file.progress", DCMaxFrameBytes, dc("file.progress", `,"transferId":"`+tid+`","receivedBytes":5`)),
-		t03Row[DCFileDone]("dc.file.done", DCMaxFrameBytes, dc("file.done", `,"transferId":"`+tid+`","totalBytes":5,"chunks":1`)),
-		t03Row[DCFileAck]("dc.file.ack", DCMaxFrameBytes, dc("file.ack", `,"transferId":"`+tid+`","ok":true,"sha256Match":false`)),
-		t03Row[DCFileCancel]("dc.file.cancel", DCMaxFrameBytes, dc("file.cancel", `,"transferId":"`+tid+`","by":"sender","reason":"stalled"`)),
-		t03Row[DCFrag]("dc.frag", DCMaxFrameBytes, dc("frag", `,"fid":"`+rid+`","i":0,"n":2,"d":"{"`)),
+		t03Row[DCChatMsg]("dc.chat.msg", DCFrameMaxBytes, dc("chat.msg", `,"msgId":"`+rid+`","text":"hi","kind":"text","private":false,"sentAt":1`)),
+		t03Row[DCChatReaction]("dc.chat.reaction", DCFrameMaxBytes, dc("chat.reaction", `,"msgId":"`+rid+`","emoji":"🎉","op":"add"`)),
+		t03Row[DCChatEdit]("dc.chat.edit", DCFrameMaxBytes, dc("chat.edit", `,"msgId":"`+rid+`","text":"x"`)),
+		t03Row[DCChatDelete]("dc.chat.delete", DCFrameMaxBytes, dc("chat.delete", `,"msgId":"`+rid+`"`)),
+		t03Row[DCSpeech]("dc.speech", DCFrameMaxBytes, dc("speech", `,"text":"x","final":true,"at":1`)),
+		t03Row[DCMicVolume]("dc.mic.volume", DCFrameMaxBytes, dc("mic.volume", `,"v":50`)),
+		t03Row[DCEditorOpen]("dc.editor.open", DCFrameMaxBytes, dc("editor.open", ``)),
+		t03Row[DCEditorLock]("dc.editor.lock", DCFrameMaxBytes, dc("editor.lock", `,"locked":true`)),
+		t03Row[DCFileOffer]("dc.file.offer", DCFrameMaxBytes, dc("file.offer", `,"transferId":"`+tid+`","name":"a.txt","size":10,"mime":"","chunkBytes":65512,"sha256":true,"private":false`)),
+		t03Row[DCFileAccept]("dc.file.accept", DCFrameMaxBytes, dc("file.accept", `,"transferId":"`+tid+`","resumeFrom":0`)),
+		t03Row[DCFileReject]("dc.file.reject", DCFrameMaxBytes, dc("file.reject", `,"transferId":"`+tid+`","reason":"busy"`)),
+		t03Row[DCFileProgress]("dc.file.progress", DCFrameMaxBytes, dc("file.progress", `,"transferId":"`+tid+`","receivedBytes":5`)),
+		t03Row[DCFileDone]("dc.file.done", DCFrameMaxBytes, dc("file.done", `,"transferId":"`+tid+`","totalBytes":5,"chunks":1`)),
+		t03Row[DCFileAck]("dc.file.ack", DCFrameMaxBytes, dc("file.ack", `,"transferId":"`+tid+`","ok":true,"sha256Match":false`)),
+		t03Row[DCFileCancel]("dc.file.cancel", DCFrameMaxBytes, dc("file.cancel", `,"transferId":"`+tid+`","by":"sender","reason":"stalled"`)),
+		t03Row[DCFrag]("dc.frag", DCFrameMaxBytes, dc("frag", `,"fid":"`+rid+`","i":0,"n":2,"d":"{"`)),
 	}
 }()
 
@@ -251,7 +305,7 @@ func t03WbCheckObject(m map[string]any, fabric bool) error {
 func t03WbCheckValue(v any, fabricChildren, clip bool) error {
 	switch x := v.(type) {
 	case json.Number:
-		if f, err := x.Float64(); err != nil || math.IsInf(f, 0) || math.IsNaN(f) || math.Abs(f) > WbMaxNumber {
+		if f, err := x.Float64(); err != nil || math.IsInf(f, 0) || math.IsNaN(f) || math.Abs(f) > WbNumberMax {
 			return errors.New("out-of-range number survived")
 		}
 	case string:
@@ -320,6 +374,35 @@ func t03RunRow(t testing.TB, row t03FuzzRow, raw []byte) {
 	t03CheckValidationError(t, row.typ, err)
 }
 
+// t03FuzzClientToServer lists the payload structs of P2-T02 that a client sends
+// to the server (or relays to other members): each must have a row, so that
+// FuzzValidatePayload covers every payload of the package that arrives from the
+// network. The structs of P2-T03 are covered by their own rows above.
+var t03FuzzClientToServer = []string{
+	"SessionHello", "SessionResume", "SessionPing", "SessionICERefresh", "SessionTokenRefresh",
+	"RoomJoin", "RoomLeave", "RoomLock", "RoomUnlock", "RoomJoinLockSet", "RoomPasswordCheck",
+	"LobbyAccept", "LobbyReject", "LobbyAcceptAll", "LobbyRejectAll", "LobbySet",
+	"PeerStatus", "PeerRename",
+	"ModerationMute", "ModerationHide", "ModerationStopScreen", "ModerationNoiseSuppression",
+	"ModerationKick", "ModerationBan", "ModerationEjectAll", "ModerationRoleSet",
+	"WebRTCOffer", "WebRTCAnswer", "WebRTCIce", "WebRTCRestart",
+	"ChatRelay", "ChatRoomEmoji",
+	"CaptionRequestStart", "CaptionStop", "CaptionConsent", "CaptionRelay",
+}
+
+// TestPayloadsFuzzTableCoversEveryClientPayload checks the table against the list above.
+func TestPayloadsFuzzTableCoversEveryClientPayload(t *testing.T) {
+	have := map[string]bool{}
+	for _, r := range t03FuzzRows {
+		have[r.goType] = true
+	}
+	for _, name := range t03FuzzClientToServer {
+		if !have[name] {
+			t.Errorf("no fuzz row decodes into %s", name)
+		}
+	}
+}
+
 // TestPayloadsFuzzTable runs the fuzz table without the fuzzer: every seed must
 // validate, no prefix of a seed may panic, and the table must be coherent.
 func TestPayloadsFuzzTable(t *testing.T) {
@@ -334,6 +417,10 @@ func TestPayloadsFuzzTable(t *testing.T) {
 			t.Errorf("%s: row without seeds or limit", r.typ)
 		}
 		for i, s := range r.seeds {
+			if err := r.decode([]byte(s)); err != nil {
+				t.Errorf("%s seed %d does not decode: %v", r.typ, i, err)
+				continue
+			}
 			if err := r.run([]byte(s)); err != nil {
 				t.Errorf("%s seed %d: %v", r.typ, i, err)
 			}

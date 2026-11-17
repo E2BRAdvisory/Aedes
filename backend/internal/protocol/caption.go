@@ -6,7 +6,9 @@ package protocol
 
 // Limits of the caption payloads.
 const (
-	// SpeechTextMaxLen is the length of SpeechBody.Text, in code points.
+	// SpeechTextMaxLen is the length of a recognised utterance, in code points:
+	// SpeechBody.Text (relay, 02 section 5.9) and DCSpeech.Text (DataChannel,
+	// 02 section 7.2.1), both 1..1000.
 	SpeechTextMaxLen = 1000
 	// CaptionRelayBodyMaxBytes bounds CaptionRelay.Body as transmitted.
 	CaptionRelayBodyMaxBytes = 8 << 10
@@ -58,6 +60,10 @@ type CaptionConsent struct {
 // Validate accepts any value.
 func (*CaptionConsent) Validate(*Validator) error { return nil }
 
+// speechBodyKeys are the members a plaintext SpeechBody must carry: every member
+// of 02 section 5.9 that is not marked optional there.
+var speechBodyKeys = []string{"text", "final", "at"}
+
 // SpeechBody is one recognised utterance. It travels sealed when #clavis is active.
 type SpeechBody struct {
 	Text  string `json:"text"` // 1..1000 code points
@@ -78,7 +84,7 @@ func (b *SpeechBody) Validate(v *Validator) error {
 	if err := validateTag(v, "lang", b.Lang, true); err != nil {
 		return err
 	}
-	return v.Int("at", b.At, 0, 1<<62)
+	return v.Int("at", b.At, 0, maxSafeInteger)
 }
 
 // CaptionRelay is the speech fallback when DataChannels are down (C to C, evt, auth member; broadcast).
@@ -97,14 +103,7 @@ type CaptionRelay struct {
 // canonical re-encoding. Sealed (#clavis): only the wrapper shape is checked and the
 // raw value is relayed verbatim.
 func (c *CaptionRelay) Validate(v *Validator) error {
-	_, canonical, err := openSealableField(v, "body", c.Body, CaptionRelayBodyMaxBytes, new(SpeechBody))
-	if err != nil {
-		return err
-	}
-	if canonical != nil {
-		c.Body = canonical
-	}
-	return nil
+	return sealableBody(v, "body", &c.Body, CaptionRelayBodyMaxBytes, speechBodyKeys, (*SpeechBody).Validate)
 }
 
 // CaptionState is the room caption state (S to C, in room.joined.captions).

@@ -8,7 +8,7 @@ import (
 const t02SDP = "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
 
 // t02SDPOfSize returns a "v=0" SDP of exactly n bytes.
-func t02SDPOfSize(n int) string { return "v=0" + t02Repeat("a", n-3) }
+func t02SDPOfSize(n int) string { return "v=0" + repeatStr("a", n-3) }
 
 func t02Roles(n int) map[string]TransceiverRole {
 	m := make(map[string]TransceiverRole, n)
@@ -47,8 +47,8 @@ func TestPayloadsWebRTCOffer(t *testing.T) {
 		{"transceivers empty", t02Mut(t, o, "transceivers", map[string]string{}), "", ""},
 		{"transceivers 16 entries", t02Mut(t, o, "transceivers", t02Roles(16)), "", ""},
 		{"transceivers 17 entries", t02Mut(t, o, "transceivers", t02Roles(17)), "/payload/transceivers", ""},
-		{"mid 32 bytes", t02Mut(t, o, "transceivers", map[string]string{t02Repeat("m", 32): "mic"}), "", ""},
-		{"mid 33 bytes", t02Mut(t, o, "transceivers", map[string]string{t02Repeat("m", 33): "mic"}), "/payload/transceivers", ""},
+		{"mid 32 bytes", t02Mut(t, o, "transceivers", map[string]string{repeatStr("m", 32): "mic"}), "", ""},
+		{"mid 33 bytes", t02Mut(t, o, "transceivers", map[string]string{repeatStr("m", 33): "mic"}), "/payload/transceivers", ""},
 		{"mid empty", t02Mut(t, o, "transceivers", map[string]string{"": "mic"}), "/payload/transceivers", ""},
 		{"mid with a space", t02Mut(t, o, "transceivers", map[string]string{"a b": "mic"}), "/payload/transceivers", ""},
 		{"role unknown", t02Mut(t, o, "transceivers", map[string]string{"0": "speaker"}), "/payload/transceivers/0", ""},
@@ -86,17 +86,17 @@ func TestPayloadsWebRTCIce(t *testing.T) {
 		{"end of candidates", t02Mut(t, c, "candidate", ""), "", ""},
 		{"minimal", `{"gen":1,"candidate":"candidate:1 1 udp 1 1.2.3.4 5 typ host"}`, "", ""},
 		{"gen zero", t02Mut(t, c, "gen", 0), "/payload/gen", ""},
-		{"candidate 1024 bytes", t02Mut(t, c, "candidate", t02Repeat("c", 1024)), "", ""},
-		{"candidate 1025 bytes", t02Mut(t, c, "candidate", t02Repeat("c", 1025)), "/payload/candidate", ""},
+		{"candidate 1024 bytes", t02Mut(t, c, "candidate", repeatStr("c", 1024)), "", ""},
+		{"candidate 1025 bytes", t02Mut(t, c, "candidate", repeatStr("c", 1025)), "/payload/candidate", ""},
 		{"candidate with newline", t02Mut(t, c, "candidate", "candidate:1\r\na=evil"), "/payload/candidate", ""},
-		{"sdpMid 32 bytes", t02Mut(t, c, "sdpMid", t02Repeat("m", 32)), "", ""},
-		{"sdpMid 33 bytes", t02Mut(t, c, "sdpMid", t02Repeat("m", 33)), "/payload/sdpMid", ""},
+		{"sdpMid 32 bytes", t02Mut(t, c, "sdpMid", repeatStr("m", 32)), "", ""},
+		{"sdpMid 33 bytes", t02Mut(t, c, "sdpMid", repeatStr("m", 33)), "/payload/sdpMid", ""},
 		{"sdpMid with control", t02Mut(t, c, "sdpMid", "a\x00"), "/payload/sdpMid", ""},
 		{"sdpMLineIndex 65535", t02Mut(t, c, "sdpMLineIndex", 65535), "", ""},
 		{"sdpMLineIndex 65536", t02Mut(t, c, "sdpMLineIndex", 65536), "-", ""},
 		{"sdpMLineIndex negative", t02Mut(t, c, "sdpMLineIndex", -1), "-", ""},
-		{"usernameFragment 256 bytes", t02Mut(t, c, "usernameFragment", t02Repeat("u", 256)), "", ""},
-		{"usernameFragment 257 bytes", t02Mut(t, c, "usernameFragment", t02Repeat("u", 257)), "/payload/usernameFragment", ""},
+		{"usernameFragment 256 bytes", t02Mut(t, c, "usernameFragment", repeatStr("u", 256)), "", ""},
+		{"usernameFragment 257 bytes", t02Mut(t, c, "usernameFragment", repeatStr("u", 257)), "/payload/usernameFragment", ""},
 		{"usernameFragment with control", t02Mut(t, c, "usernameFragment", "a\nb"), "/payload/usernameFragment", ""},
 	})
 }

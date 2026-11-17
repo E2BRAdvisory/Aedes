@@ -7,7 +7,7 @@ import "math"
 
 // Geolocation limits.
 const (
-	GeoMaxAccuracyMeters = 100000
+	GeoAccuracyMaxMeters = 100000
 )
 
 // GeoDenyReason is why a geolocation request was not granted.
@@ -45,7 +45,7 @@ func (p *GeoPosition) Validate(v *Validator) error {
 	if err := v.Float("lon", p.Lon, -180, 180); err != nil {
 		return err
 	}
-	if err := v.Float("accuracy", p.Accuracy, 0, GeoMaxAccuracyMeters); err != nil {
+	if err := v.Float("accuracy", p.Accuracy, 0, GeoAccuracyMaxMeters); err != nil {
 		return err
 	}
 	if p.Altitude != nil {
@@ -71,7 +71,7 @@ func (g *GeoGrant) Validate(v *Validator) error {
 	if err := v.UUIDv7("requestId", g.RequestID); err != nil {
 		return err
 	}
-	return sealableBody(v, "position", &g.Position, DefaultMaxMessageBytes, []string{"lat", "lon", "accuracy", "timestamp"}, (*GeoPosition).Validate)
+	return sealableBody(v, "position", &g.Position, DefaultMessageMaxBytes, []string{"lat", "lon", "accuracy", "timestamp"}, (*GeoPosition).Validate)
 }
 
 // GeoDeny declines a geolocation request (C to C; targetPeerId = requester).

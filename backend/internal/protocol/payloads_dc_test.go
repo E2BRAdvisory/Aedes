@@ -14,8 +14,8 @@ func TestPayloadsDCChat(t *testing.T) {
 		{name: "gif", js: msg(`"text":"gif","kind":"gif","private":false,"gifUrl":"https://media.example.com/a.gif","sentAt":1`)},
 		{name: "file_ref", js: msg(`"text":"a.pdf","kind":"file_ref","private":false,"sentAt":1`)},
 		{name: "ai", js: msg(`"text":"answer","kind":"ai","private":false,"sentAt":1`)},
-		{name: "4000 code points", js: msg(`"text":"` + t03Repeat("a", 4000) + `","kind":"text","private":false,"sentAt":1`)},
-		{name: "4001 code points", js: msg(`"text":"` + t03Repeat("a", 4001) + `","kind":"text","private":false,"sentAt":1`), code: CodeProtocolInvalidPayload, field: "/payload/text"},
+		{name: "4000 code points", js: msg(`"text":"` + repeatStr("a", 4000) + `","kind":"text","private":false,"sentAt":1`)},
+		{name: "4001 code points", js: msg(`"text":"` + repeatStr("a", 4001) + `","kind":"text","private":false,"sentAt":1`), code: CodeProtocolInvalidPayload, field: "/payload/text"},
 		{name: "empty text", js: msg(`"text":"","kind":"text","private":false,"sentAt":1`), code: CodeProtocolInvalidPayload, field: "/payload/text"},
 		{name: "multi-line", js: msg(`"text":"a\nb","kind":"text","private":false,"sentAt":1`)},
 		{name: "unknown kind", js: msg(`"text":"a","kind":"video","private":false,"sentAt":1`), code: CodeProtocolInvalidPayload, field: "/payload/kind"},
@@ -35,8 +35,8 @@ func TestPayloadsDCChat(t *testing.T) {
 		t03Run(t, []t03Case{
 			{name: "add", js: r(`"emoji":"🎉","op":"add"`)},
 			{name: "remove", js: r(`"emoji":"👍🏽","op":"remove"`)},
-			{name: "16 code points", js: r(`"emoji":"` + t03Repeat("😀", 16) + `","op":"add"`)},
-			{name: "17 code points", js: r(`"emoji":"` + t03Repeat("😀", 17) + `","op":"add"`), code: CodeProtocolInvalidPayload, field: "/payload/emoji"},
+			{name: "16 code points", js: r(`"emoji":"` + repeatStr("😀", 16) + `","op":"add"`)},
+			{name: "17 code points", js: r(`"emoji":"` + repeatStr("😀", 17) + `","op":"add"`), code: CodeProtocolInvalidPayload, field: "/payload/emoji"},
 			{name: "empty", js: r(`"emoji":"","op":"add"`), code: CodeProtocolInvalidPayload, field: "/payload/emoji"},
 			{name: "bad op", js: r(`"emoji":"🎉","op":"toggle"`), code: CodeProtocolInvalidPayload, field: "/payload/op"},
 			{name: "bad msgId", js: `{"t":"chat.reaction","msgId":"x","emoji":"🎉","op":"add"}`, code: CodeProtocolInvalidPayload, field: "/payload/msgId"},
@@ -45,7 +45,7 @@ func TestPayloadsDCChat(t *testing.T) {
 	t.Run("chat.edit", func(t *testing.T) {
 		t03Run(t, []t03Case{
 			{name: "valid", js: `{"t":"chat.edit","msgId":"` + m + `","text":"fixed"}`},
-			{name: "4001", js: `{"t":"chat.edit","msgId":"` + m + `","text":"` + t03Repeat("a", 4001) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/text"},
+			{name: "4001", js: `{"t":"chat.edit","msgId":"` + m + `","text":"` + repeatStr("a", 4001) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/text"},
 			{name: "empty", js: `{"t":"chat.edit","msgId":"` + m + `","text":""}`, code: CodeProtocolInvalidPayload, field: "/payload/text"},
 			{name: "bad msgId", js: `{"t":"chat.edit","msgId":"","text":"a"}`, code: CodeProtocolInvalidPayload, field: "/payload/msgId"},
 		}, (*DCChatEdit).Validate)
@@ -62,8 +62,8 @@ func TestPayloadsDCSpeechMicEditor(t *testing.T) {
 	t.Run("speech", func(t *testing.T) {
 		t03Run(t, []t03Case{
 			{name: "valid", js: `{"t":"speech","text":"hello","final":true,"lang":"it-IT","at":1700000000000}`},
-			{name: "1000", js: `{"t":"speech","text":"` + t03Repeat("a", 1000) + `","final":false,"at":1}`},
-			{name: "1001", js: `{"t":"speech","text":"` + t03Repeat("a", 1001) + `","final":false,"at":1}`, code: CodeProtocolInvalidPayload, field: "/payload/text"},
+			{name: "1000", js: `{"t":"speech","text":"` + repeatStr("a", 1000) + `","final":false,"at":1}`},
+			{name: "1001", js: `{"t":"speech","text":"` + repeatStr("a", 1001) + `","final":false,"at":1}`, code: CodeProtocolInvalidPayload, field: "/payload/text"},
 			{name: "empty", js: `{"t":"speech","text":"","final":false,"at":1}`, code: CodeProtocolInvalidPayload, field: "/payload/text"},
 			{name: "bad lang", js: `{"t":"speech","text":"a","final":false,"lang":"it_IT","at":1}`, code: CodeProtocolInvalidPayload, field: "/payload/lang"},
 			{name: "negative at", js: `{"t":"speech","text":"a","final":false,"at":-1}`, code: CodeProtocolInvalidPayload, field: "/payload/at"},
@@ -98,7 +98,7 @@ func TestPayloadsDCFile(t *testing.T) {
 		{name: "chunk under", js: offer(`"name":"a.txt","size":100,"mime":"","chunkBytes":16359,"sha256":false,"private":true`), code: CodeProtocolInvalidPayload, field: "/payload/chunkBytes"},
 		{name: "chunk over", js: offer(`"name":"a.txt","size":100,"mime":"","chunkBytes":65513,"sha256":false,"private":true`), code: CodeProtocolInvalidPayload, field: "/payload/chunkBytes"},
 		{name: "bad name", js: offer(`"name":"a/b","size":100,"mime":"","chunkBytes":65512,"sha256":false,"private":true`), code: CodeFileInvalidName, field: "/payload/name"},
-		{name: "size over", js: offer(fmt.Sprintf(`"name":"a","size":%d,"mime":"","chunkBytes":65512,"sha256":false,"private":true`, FileMaxBytesDefault+1)), code: CodeFileTooLarge, field: "/payload/size"},
+		{name: "size over", js: offer(fmt.Sprintf(`"name":"a","size":%d,"mime":"","chunkBytes":65512,"sha256":false,"private":true`, FileBytesMaxDefault+1)), code: CodeFileTooLarge, field: "/payload/size"},
 		{name: "bad transfer id", js: `{"t":"file.offer","transferId":"x","name":"a","size":1,"mime":"","chunkBytes":65512}`, code: CodeProtocolInvalidPayload, field: "/payload/transferId"},
 	}, (*DCFileOffer).Validate)
 
@@ -124,12 +124,12 @@ func TestPayloadsDCFile(t *testing.T) {
 		}, (*DCFileProgress).Validate)
 	})
 	t.Run("done", func(t *testing.T) {
-		digest := t03Repeat("ab", 32)
+		digest := repeatStr("ab", 32)
 		t03Run(t, []t03Case{
 			{name: "valid", js: `{"t":"file.done","transferId":"` + id + `","totalBytes":100,"chunks":2}`},
 			{name: "with digest", js: `{"t":"file.done","transferId":"` + id + `","totalBytes":100,"chunks":2,"sha256":"` + digest + `"}`},
 			{name: "short digest", js: `{"t":"file.done","transferId":"` + id + `","totalBytes":100,"chunks":2,"sha256":"abcd"}`, code: CodeProtocolInvalidPayload, field: "/payload/sha256"},
-			{name: "uppercase digest", js: `{"t":"file.done","transferId":"` + id + `","totalBytes":100,"chunks":2,"sha256":"` + t03Repeat("AB", 32) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/sha256"},
+			{name: "uppercase digest", js: `{"t":"file.done","transferId":"` + id + `","totalBytes":100,"chunks":2,"sha256":"` + repeatStr("AB", 32) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/sha256"},
 			{name: "zero bytes", js: `{"t":"file.done","transferId":"` + id + `","totalBytes":0,"chunks":1}`, code: CodeProtocolInvalidPayload, field: "/payload/totalBytes"},
 			{name: "zero chunks", js: `{"t":"file.done","transferId":"` + id + `","totalBytes":1,"chunks":0}`, code: CodeProtocolInvalidPayload, field: "/payload/chunks"},
 			{name: "chunks over u32", js: `{"t":"file.done","transferId":"` + id + `","totalBytes":1,"chunks":4294967297}`, code: CodeProtocolInvalidPayload, field: "/payload/chunks"},
@@ -147,7 +147,7 @@ func TestPayloadsDCFile(t *testing.T) {
 			{name: "sender", js: `{"t":"file.cancel","transferId":"` + id + `","by":"sender"}`},
 			{name: "receiver with reason", js: `{"t":"file.cancel","transferId":"` + id + `","by":"receiver","reason":"stalled"}`},
 			{name: "bad side", js: `{"t":"file.cancel","transferId":"` + id + `","by":"server"}`, code: CodeProtocolInvalidPayload, field: "/payload/by"},
-			{name: "long reason", js: `{"t":"file.cancel","transferId":"` + id + `","by":"sender","reason":"` + t03Repeat("r", 65) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/reason"},
+			{name: "long reason", js: `{"t":"file.cancel","transferId":"` + id + `","by":"sender","reason":"` + repeatStr("r", 65) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/reason"},
 		}, (*DCFileCancel).Validate)
 	})
 }
@@ -162,8 +162,8 @@ func TestPayloadsDCFrag(t *testing.T) {
 		{name: "i equals n", js: `{"t":"frag","fid":"` + f + `","i":2,"n":2,"d":"x"}`, code: CodeProtocolInvalidPayload, field: "/payload/i"},
 		{name: "i negative", js: `{"t":"frag","fid":"` + f + `","i":-1,"n":2,"d":"x"}`, code: CodeProtocolInvalidPayload, field: "/payload/i"},
 		{name: "bad fid", js: `{"t":"frag","fid":"1","i":0,"n":2,"d":"x"}`, code: CodeProtocolInvalidPayload, field: "/payload/fid"},
-		{name: "d at the frame limit", js: `{"t":"frag","fid":"` + f + `","i":0,"n":2,"d":"` + t03Repeat("a", DCMaxFrameBytes) + `"}`},
-		{name: "d over the frame limit", js: `{"t":"frag","fid":"` + f + `","i":0,"n":2,"d":"` + t03Repeat("a", DCMaxFrameBytes+1) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/d"},
+		{name: "d at the frame limit", js: `{"t":"frag","fid":"` + f + `","i":0,"n":2,"d":"` + repeatStr("a", DCFrameMaxBytes) + `"}`},
+		{name: "d over the frame limit", js: `{"t":"frag","fid":"` + f + `","i":0,"n":2,"d":"` + repeatStr("a", DCFrameMaxBytes+1) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/d"},
 	}, (*DCFrag).Validate)
 }
 
@@ -183,8 +183,8 @@ func TestPayloadsDCConstantsMatchSpec(t *testing.T) {
 		"DCFileBufferedLowThreshold": {DCFileBufferedLowThreshold, 1048576},
 		"DCFileHighWaterBytes":       {DCFileHighWaterBytes, 8 * 1048576},
 		"DCFileStallTimeoutSec":      {DCFileStallTimeoutSec, 30},
-		"DCFileMaxOutgoingPerPeer":   {DCFileMaxOutgoingPerPeer, 4},
-		"DCFileMaxIncomingPerPeer":   {DCFileMaxIncomingPerPeer, 8},
+		"DCFileOutgoingPerPeerMax":   {DCFileOutgoingPerPeerMax, 4},
+		"DCFileIncomingPerPeerMax":   {DCFileIncomingPerPeerMax, 8},
 		"DCFileOfferTimeoutSec":      {DCFileOfferTimeoutSec, 120},
 		"DCFileProgressEveryBytes":   {DCFileProgressEveryBytes, 4 * 1048576},
 		"DCFilePartialDiscardSec":    {DCFilePartialDiscardSec, 600},
@@ -196,7 +196,7 @@ func TestPayloadsDCConstantsMatchSpec(t *testing.T) {
 		"DCYjsKindAwareness":         {DCYjsKindAwareness, 2},
 		"DCYjsDocIDMinLen":           {DCYjsDocIDMinLen, 1},
 		"DCYjsDocIDMaxLen":           {DCYjsDocIDMaxLen, 32},
-		"DCYjsMaxUpdateBytes":        {DCYjsMaxUpdateBytes, 4 * 1048576},
+		"DCYjsUpdateMaxBytes":        {DCYjsUpdateMaxBytes, 4 * 1048576},
 	} {
 		if c[0] != c[1] {
 			t.Errorf("%s = %d, spec says %d", name, c[0], c[1])
@@ -207,7 +207,7 @@ func TestPayloadsDCConstantsMatchSpec(t *testing.T) {
 		t.Error("channel labels or protocols drifted from 02 section 7.1")
 	}
 	// The default chunk payload is 65 512 bytes (7.4.2).
-	if DCMaxChunkBytes != 65512 || DCMinChunkBytes != 16360 {
-		t.Errorf("chunk bounds %d..%d", DCMinChunkBytes, DCMaxChunkBytes)
+	if DCChunkMaxBytes != 65512 || DCChunkMinBytes != 16360 {
+		t.Errorf("chunk bounds %d..%d", DCChunkMinBytes, DCChunkMaxBytes)
 	}
 }

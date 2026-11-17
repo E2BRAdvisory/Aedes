@@ -10,10 +10,15 @@ const (
 	ChatRelayBodyMaxBytes = 16 << 10
 	// ChatRecipientsMax bounds ChatRelay.Recipients.
 	ChatRecipientsMax = 64
-	// EmojiMaxLen is the length of ChatRoomEmoji.Emoji, in code points.
-	EmojiMaxLen = 16
-	// ShortcodesMaxLen is the length of ChatRoomEmoji.Shortcodes, in code points.
-	ShortcodesMaxLen = 64
+	// ChatTextMaxLen is the length of a chat text, in code points: ChatBody.Text
+	// (relay), DCChatMsg.Text and DCChatEdit.Text (DataChannel), Limits.ChatMaxChars.
+	// 02 section 5.8 and section 7.2.1 state the same 4000.
+	ChatTextMaxLen = 4000
+	// ChatEmojiMaxLen is the length of an emoji, in code points: ChatRoomEmoji.Emoji
+	// (02 section 5.8) and DCChatReaction.Emoji (02 section 7.2.1), both 1..16.
+	ChatEmojiMaxLen = 16
+	// ChatShortcodesMaxLen is the length of ChatRoomEmoji.Shortcodes, in code points.
+	ChatShortcodesMaxLen = 64
 )
 
 // ChatKind is the kind of a chat message.
@@ -31,6 +36,10 @@ const (
 func (k ChatKind) Valid() bool {
 	return k == ChatKindText || k == ChatKindGif || k == ChatKindFileRef || k == ChatKindAI
 }
+
+// chatBodyKeys are the members a plaintext ChatBody must carry: every member of
+// 02 section 5.8 that is not marked optional there.
+var chatBodyKeys = []string{"msgId", "text", "kind", "private"}
 
 // ChatBody is one chat message. It travels sealed (Sealed) when #clavis is
 // active, so the server can validate it only as ChatRelay.Body when it is plaintext.
@@ -100,12 +109,8 @@ type ChatRelay struct {
 // ciphertext, kid), the content cannot be read, and the raw value is relayed
 // verbatim. Recipients: up to 64 UUIDv7 peer ids; membership is the hub's job.
 func (c *ChatRelay) Validate(v *Validator) error {
-	_, canonical, err := openSealableField(v, "body", c.Body, ChatRelayBodyMaxBytes, new(ChatBody))
-	if err != nil {
+	if err := sealableBody(v, "body", &c.Body, ChatRelayBodyMaxBytes, chatBodyKeys, (*ChatBody).Validate); err != nil {
 		return err
-	}
-	if canonical != nil {
-		c.Body = canonical
 	}
 	if err := v.Count("recipients", len(c.Recipients), 0, ChatRecipientsMax); err != nil {
 		return err
@@ -175,12 +180,12 @@ type ChatRoomEmoji struct {
 // EmojiRanges and EmojiPresentationSelector) in Emoji, and at most 64 code points in Shortcodes.
 func (e *ChatRoomEmoji) Validate(v *Validator) error {
 	var err error
-	if e.Emoji, err = v.Text("emoji", e.Emoji, TextOpts{Min: 1, Max: EmojiMaxLen}); err != nil {
+	if e.Emoji, err = v.Text("emoji", e.Emoji, TextOpts{Min: 1, Max: ChatEmojiMaxLen}); err != nil {
 		return err
 	}
 	if !containsEmoji(e.Emoji) {
 		return v.Fail("emoji", "must contain an emoji")
 	}
-	e.Shortcodes, err = v.Text("shortcodes", e.Shortcodes, TextOpts{Max: ShortcodesMaxLen})
+	e.Shortcodes, err = v.Text("shortcodes", e.Shortcodes, TextOpts{Max: ChatShortcodesMaxLen})
 	return err
 }

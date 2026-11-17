@@ -11,7 +11,7 @@ import (
 // normalised to 0..1 over the letterboxed video.
 //
 // Sealable fields (stroke, point, shape, points, text, pos): when sealed the
-// server checks the Sealed wrapper shape and the size (DefaultMaxMessageBytes;
+// server checks the Sealed wrapper shape and the size (DefaultMessageMaxBytes;
 // AnnotateShapeMaxBytes for shape and points) only; every rule below applies
 // in plaintext only, and receivers apply it again after decryption. A plaintext
 // body must also carry all its required members and may not be null. Structural fields (screenOwnerId, annotationId,
@@ -26,15 +26,15 @@ import (
 
 // Annotation limits.
 const (
-	AnnotateMaxShapes      = 500  // shapes stored per room
-	AnnotateMaxTexts       = 200  // texts stored per room
-	AnnotateMaxShapePoints = 2048 // points of a shape
-	AnnotateMaxStrokePts   = 128  // points of a stroke
-	AnnotateMinWidth       = 0.001
-	AnnotateMaxWidth       = 0.05
-	AnnotateMinBoxWidth    = 0.15
-	AnnotateMaxBoxWidth    = 0.8
-	AnnotateTextMaxLen     = 1000 // code points
+	AnnotateShapesMax       = 500  // shapes stored per room
+	AnnotateTextsMax        = 200  // texts stored per room
+	AnnotateShapePointsMax  = 2048 // points of a shape
+	AnnotateStrokePointsMax = 128  // points of a stroke
+	AnnotateWidthMin        = 0.001
+	AnnotateWidthMax        = 0.05
+	AnnotateBoxWidthMin     = 0.15
+	AnnotateBoxWidthMax     = 0.8
+	AnnotateTextMaxLen      = 1000 // code points
 )
 
 // Members a plaintext body must carry (a missing member would read as its zero
@@ -124,11 +124,11 @@ func (b *StrokeBody) Validate(v *Validator) error {
 		}
 	}
 	if b.Width != 0 {
-		if err := v.Float("width", b.Width, AnnotateMinWidth, AnnotateMaxWidth); err != nil {
+		if err := v.Float("width", b.Width, AnnotateWidthMin, AnnotateWidthMax); err != nil {
 			return err
 		}
 	}
-	return validateUnitPoints(v, "points", b.Points, 1, AnnotateMaxStrokePts)
+	return validateUnitPoints(v, "points", b.Points, 1, AnnotateStrokePointsMax)
 }
 
 // AnnotateStroke is a live stroke segment (C to S, S to all).
@@ -145,7 +145,7 @@ func (a *AnnotateStroke) Validate(v *Validator) error {
 	if err := a.validateTarget(v); err != nil {
 		return err
 	}
-	return sealableBody(v, "stroke", &a.Stroke, DefaultMaxMessageBytes, strokeKeys, (*StrokeBody).Validate)
+	return sealableBody(v, "stroke", &a.Stroke, DefaultMessageMaxBytes, strokeKeys, (*StrokeBody).Validate)
 }
 
 // AnnotateLaser is the laser pointer position (C to S, S to all).
@@ -162,7 +162,7 @@ func (a *AnnotateLaser) Validate(v *Validator) error {
 	if err := a.validateTarget(v); err != nil {
 		return err
 	}
-	return sealableBody(v, "point", &a.Point, DefaultMaxMessageBytes, pointKeys, validateUnitPoint)
+	return sealableBody(v, "point", &a.Point, DefaultMessageMaxBytes, pointKeys, validateUnitPoint)
 }
 
 // ShapeBody is a stored shape.
@@ -183,10 +183,10 @@ func (b *ShapeBody) Validate(v *Validator) error {
 	if err := v.HexColor("color", b.Color); err != nil {
 		return err
 	}
-	if err := v.Float("width", b.Width, AnnotateMinWidth, AnnotateMaxWidth); err != nil {
+	if err := v.Float("width", b.Width, AnnotateWidthMin, AnnotateWidthMax); err != nil {
 		return err
 	}
-	return validateUnitPoints(v, "points", b.Points, 2, AnnotateMaxShapePoints)
+	return validateUnitPoints(v, "points", b.Points, 2, AnnotateShapePointsMax)
 }
 
 // AnnotateShapeCreate creates a stored shape (C to S, S to all). The same
@@ -241,7 +241,7 @@ func (a *AnnotateShapeMove) Validate(v *Validator) error {
 		return err
 	}
 	return sealableBody(v, "points", &a.Points, AnnotateShapeMaxBytes, nil, func(pts *[]Point, v *Validator) error {
-		return validateUnitPoints(v, "", *pts, 2, AnnotateMaxShapePoints)
+		return validateUnitPoints(v, "", *pts, 2, AnnotateShapePointsMax)
 	})
 }
 
@@ -310,7 +310,7 @@ func (b *TextBody) validate(v *Validator, minLen int) error {
 	if !slices.Contains(AnnotateFontSizes, b.FontSize) {
 		return v.Fail("fontSize", "value not allowed")
 	}
-	if err := v.Float("boxWidth", b.BoxWidth, AnnotateMinBoxWidth, AnnotateMaxBoxWidth); err != nil {
+	if err := v.Float("boxWidth", b.BoxWidth, AnnotateBoxWidthMin, AnnotateBoxWidthMax); err != nil {
 		return err
 	}
 	switch b.TextAlign {
@@ -366,7 +366,7 @@ func (a *AnnotateText) validateBody(v *Validator, minLen int) error {
 	if err := v.AnnotationID("annotationId", a.AnnotationID); err != nil {
 		return err
 	}
-	return sealableBody(v, "text", &a.Text, DefaultMaxMessageBytes, textKeys, func(b *TextBody, v *Validator) error { return b.validate(v, minLen) })
+	return sealableBody(v, "text", &a.Text, DefaultMessageMaxBytes, textKeys, func(b *TextBody, v *Validator) error { return b.validate(v, minLen) })
 }
 
 // AnnotateTextMove moves a text annotation (C to S, S to all).
@@ -384,7 +384,7 @@ func (a *AnnotateTextMove) Validate(v *Validator) error {
 	if err := v.AnnotationID("annotationId", a.AnnotationID); err != nil {
 		return err
 	}
-	return sealableBody(v, "pos", &a.Pos, DefaultMaxMessageBytes, pointKeys, validateUnitPoint)
+	return sealableBody(v, "pos", &a.Pos, DefaultMessageMaxBytes, pointKeys, validateUnitPoint)
 }
 
 // StoredShape is a stored shape as replayed to late joiners (S to C).
@@ -502,8 +502,83 @@ func (p *Point) UnmarshalJSON(b []byte) error {
 }
 
 func skipJSONSpace(b []byte, i int) int {
-	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r') {
+	for i < len(b) && isJSONSpace(b[i]) {
 		i++
 	}
 	return i
+}
+
+// Validate checks what 02 section 5.11 writes down for the replay: the three
+// members are arrays, within the quotas AnnotateShapesMax and AnnotateTextsMax,
+// every screen owner and drawer is a peerId, every annotation id matches
+// AnnotationIDPattern, and every stored body is present.
+func (a *AnnotationsState) Validate(v *Validator) error {
+	if err := validateRequiredList(v, "disabled", a.Disabled == nil); err != nil {
+		return err
+	}
+	for i, id := range a.Disabled {
+		if err := v.At("disabled").AtIndex(i).UUIDv7("", id); err != nil {
+			return err
+		}
+	}
+	if err := validateRequiredList(v, "shapes", a.Shapes == nil); err != nil {
+		return err
+	}
+	if err := v.Count("shapes", len(a.Shapes), 0, AnnotateShapesMax); err != nil {
+		return err
+	}
+	for i := range a.Shapes {
+		s := &a.Shapes[i]
+		if err := validateStored(v.At("shapes").AtIndex(i), s.ScreenOwnerID, s.AnnotationID, s.DrawerID, "shape", s.Shape); err != nil {
+			return err
+		}
+	}
+	if err := validateRequiredList(v, "texts", a.Texts == nil); err != nil {
+		return err
+	}
+	if err := v.Count("texts", len(a.Texts), 0, AnnotateTextsMax); err != nil {
+		return err
+	}
+	for i := range a.Texts {
+		t := &a.Texts[i]
+		if err := validateStored(v.At("texts").AtIndex(i), t.ScreenOwnerID, t.AnnotationID, t.DrawerID, "text", t.Text); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckInvariants adds the derived rule that every stored body is a well-formed
+// Sealable within the limits of this package for its type (AnnotateShapeMaxBytes for
+// a shape, DefaultMessageMaxBytes for a text, the structural limits of sealableBody).
+// The content of a plaintext body is not looked at: it was validated when it was stored.
+func (a *AnnotationsState) CheckInvariants(v *Validator) error {
+	for i := range a.Shapes {
+		if _, err := v.At("shapes").AtIndex(i).plainOrSealed("shape", a.Shapes[i].Shape, AnnotateShapeMaxBytes, CodeProtocolTooLarge, sealableBodyLimits); err != nil {
+			return err
+		}
+	}
+	for i := range a.Texts {
+		if _, err := v.At("texts").AtIndex(i).plainOrSealed("text", a.Texts[i].Text, DefaultMessageMaxBytes, CodeProtocolTooLarge, sealableBodyLimits); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateStored checks the ids of a stored annotation and that its body is present.
+func validateStored(v *Validator, screenOwnerID, annotationID, drawerID, bodyName string, body Sealable) error {
+	if err := v.UUIDv7("screenOwnerId", screenOwnerID); err != nil {
+		return err
+	}
+	if err := v.AnnotationID("annotationId", annotationID); err != nil {
+		return err
+	}
+	if err := v.UUIDv7("drawerId", drawerID); err != nil {
+		return err
+	}
+	if t := trimJSONSpace(body); len(t) == 0 || string(t) == "null" {
+		return v.Fail(bodyName, "field is required")
+	}
+	return nil
 }

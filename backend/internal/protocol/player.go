@@ -27,3 +27,17 @@ type PlayerState struct {
 	OpenedBy string `json:"openedBy"`
 	OpenedAt int64  `json:"openedAt"`
 }
+
+// Validate checks what 02 section 5.13 writes down for the stored state: the URL
+// obeys the rules of PlayerOpen (IsSafeMediaURL) and the opener is a peerId.
+func (p *PlayerState) Validate(v *Validator) error {
+	if err := v.MediaURL("url", p.URL); err != nil {
+		return err
+	}
+	return v.UUIDv7("openedBy", p.OpenedBy)
+}
+
+// CheckInvariants adds the derived rule that the open time is a non-negative integer.
+func (p *PlayerState) CheckInvariants(v *Validator) error {
+	return v.Int("openedAt", p.OpenedAt, 0, maxSafeInteger)
+}

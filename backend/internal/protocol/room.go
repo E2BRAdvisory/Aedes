@@ -13,8 +13,8 @@ const (
 	PasswordMaxBytes = 128
 	// BreakoutTicketMaxLen bounds RoomJoin.BreakoutTicket (a JWT), in bytes.
 	BreakoutTicketMaxLen = 2048
-	// DurationSecMax is the longest room time limit: 99:59:59 (MiroTalk HH:MM:SS).
-	DurationSecMax = 359999
+	// RoomDurationMaxSec is the longest room time limit: 99:59:59 (MiroTalk HH:MM:SS).
+	RoomDurationMaxSec = 359999
 	// DenyDetailMaxLen bounds RoomDenied.Detail.
 	DenyDetailMaxLen = 64
 )
@@ -62,7 +62,7 @@ func (j *RoomJoin) Validate(v *Validator) error {
 		return err
 	}
 	if j.DurationSec != 0 {
-		return v.Int("durationSec", int64(j.DurationSec), 1, DurationSecMax)
+		return v.Int("durationSec", int64(j.DurationSec), 1, RoomDurationMaxSec)
 	}
 	return nil
 }
@@ -84,7 +84,7 @@ func (s *TimeLimitState) Validate(v *Validator) error {
 		name string
 		n    int64
 	}{{"durationMs", s.DurationMs}, {"endsAt", s.EndsAt}, {"remainingMs", s.RemainingMs}} {
-		if err := v.Int(f.name, f.n, 0, 1<<62); err != nil {
+		if err := v.Int(f.name, f.n, 0, maxSafeInteger); err != nil {
 			return err
 		}
 	}
@@ -94,10 +94,10 @@ func (s *TimeLimitState) Validate(v *Validator) error {
 // CheckInvariants requires a positive duration of at most 99:59:59, a positive end
 // time, and a remaining time within the duration (zero once the limit is reached).
 func (s *TimeLimitState) CheckInvariants(v *Validator) error {
-	if err := v.Int("durationMs", s.DurationMs, 1, DurationSecMax*1000); err != nil {
+	if err := v.Int("durationMs", s.DurationMs, 1, RoomDurationMaxSec*1000); err != nil {
 		return err
 	}
-	if err := v.Int("endsAt", s.EndsAt, 1, 1<<62); err != nil {
+	if err := v.Int("endsAt", s.EndsAt, 1, maxSafeInteger); err != nil {
 		return err
 	}
 	if err := v.Int("remainingMs", s.RemainingMs, 0, s.DurationMs); err != nil {
@@ -123,7 +123,7 @@ type RoomState struct {
 // Validate requires a non-negative participant limit and creation time, an
 // optional UUIDv7 host id, and a valid time limit when present.
 func (s *RoomState) Validate(v *Validator) error {
-	if err := v.Int("maxParticipants", int64(s.MaxParticipants), 0, 1<<62); err != nil {
+	if err := v.Int("maxParticipants", int64(s.MaxParticipants), 0, maxSafeInteger); err != nil {
 		return err
 	}
 	if err := validateOptUUIDv7(v, "hostId", s.HostID); err != nil {
@@ -134,7 +134,7 @@ func (s *RoomState) Validate(v *Validator) error {
 			return err
 		}
 	}
-	return v.Int("createdAt", s.CreatedAt, 0, 1<<62)
+	return v.Int("createdAt", s.CreatedAt, 0, maxSafeInteger)
 }
 
 // CheckInvariants requires a participant limit of 1..2^20, a positive creation time
@@ -148,7 +148,7 @@ func (s *RoomState) CheckInvariants(v *Validator) error {
 			return err
 		}
 	}
-	return v.Int("createdAt", s.CreatedAt, 1, 1<<62)
+	return v.Int("createdAt", s.CreatedAt, 1, maxSafeInteger)
 }
 
 // RoomJoined is the complete authoritative snapshot (S to C: typed response to
@@ -175,11 +175,10 @@ type RoomJoined struct {
 
 // Validate checks the structure of the snapshot: the room id (main or breakout)
 // and the main room id grammar, the own PeerInfo, the other peers (an array), the
-// room state, the ICE configuration, the polls array, the lobby entries, the
-// captions, the recording notice and the API token. The polls array must be present
-// (not null) but its elements, and the breakout, wb, annotations, player and
-// aiPolicy values, belong to the payload files of those namespaces: they are not
-// validated here, so that this method does not change when their definitions do.
+// room state, the ICE configuration, the polls (an array of PollView), the
+// breakout state, the whiteboard metadata, the annotations, the player, the lobby
+// entries, the captions, the recording notice, the AI policy and the API token,
+// each with the Validate method of its own type.
 func (r *RoomJoined) Validate(v *Validator) error {
 	if err := v.AnyRoomID("roomId", r.RoomID); err != nil {
 		return err
@@ -207,6 +206,27 @@ func (r *RoomJoined) Validate(v *Validator) error {
 	if err := validateRequiredList(v, "polls", r.Polls == nil); err != nil {
 		return err
 	}
+	for i := range r.Polls {
+		if err := r.Polls[i].Validate(v.At("polls").AtIndex(i)); err != nil {
+			return err
+		}
+	}
+	if r.Breakout != nil {
+		if err := r.Breakout.Validate(v.At("breakout")); err != nil {
+			return err
+		}
+	}
+	if err := r.Wb.Validate(v.At("wb")); err != nil {
+		return err
+	}
+	if err := r.Annotations.Validate(v.At("annotations")); err != nil {
+		return err
+	}
+	if r.Player != nil {
+		if err := r.Player.Validate(v.At("player")); err != nil {
+			return err
+		}
+	}
 	for i := range r.Lobby {
 		if err := r.Lobby[i].Validate(v.At("lobby").AtIndex(i)); err != nil {
 			return err
@@ -222,6 +242,9 @@ func (r *RoomJoined) Validate(v *Validator) error {
 			return err
 		}
 	}
+	if err := r.AIPolicy.Validate(v.At("aiPolicy")); err != nil {
+		return err
+	}
 	return r.APIToken.Validate(v.At("apiToken"))
 }
 
@@ -229,7 +252,8 @@ func (r *RoomJoined) Validate(v *Validator) error {
 // main room of roomId; the peers are ordered by joinedAt, without duplicates and
 // without self; the lobby is only sent to a presenter-level recipient; every join and
 // creation time is positive; and the invariants of the room state, the ICE
-// configuration, the captions and the API token hold.
+// configuration, the polls, the breakout state, the annotations, the player, the
+// AI policy, the captions and the API token hold.
 func (r *RoomJoined) CheckInvariants(v *Validator) error {
 	if main, _ := MainRoomOf(r.RoomID); main != r.MainRoomID {
 		return v.Fail("mainRoomId", "mainRoomId must be the main room of roomId")
@@ -254,6 +278,27 @@ func (r *RoomJoined) CheckInvariants(v *Validator) error {
 		return v.Fail("lobby", "the lobby is for presenter-level members only")
 	}
 	if err := r.Room.CheckInvariants(v.At("room")); err != nil {
+		return err
+	}
+	for i := range r.Polls {
+		if err := r.Polls[i].CheckInvariants(v.At("polls").AtIndex(i)); err != nil {
+			return err
+		}
+	}
+	if r.Breakout != nil {
+		if err := r.Breakout.CheckInvariants(v.At("breakout")); err != nil {
+			return err
+		}
+	}
+	if err := r.Annotations.CheckInvariants(v.At("annotations")); err != nil {
+		return err
+	}
+	if r.Player != nil {
+		if err := r.Player.CheckInvariants(v.At("player")); err != nil {
+			return err
+		}
+	}
+	if err := r.AIPolicy.CheckInvariants(v.At("aiPolicy")); err != nil {
 		return err
 	}
 	if err := r.ICE.CheckInvariants(v.At("ice")); err != nil {
@@ -282,7 +327,7 @@ func (d *RoomDenied) Validate(v *Validator) error {
 	if !d.Reason.Valid() {
 		return v.Fail("reason", "value not allowed")
 	}
-	if err := v.Int("retryAfterMs", d.RetryAfterMs, 0, 1<<62); err != nil {
+	if err := v.Int("retryAfterMs", d.RetryAfterMs, 0, maxSafeInteger); err != nil {
 		return err
 	}
 	if d.LoginURL != "" && !isRelativeURL(d.LoginURL) {
@@ -492,10 +537,10 @@ type TimeLimitEnded struct {
 
 // Validate requires a non-negative grace and disconnect time.
 func (e *TimeLimitEnded) Validate(v *Validator) error {
-	if err := v.Int("graceMs", e.GraceMs, 0, 1<<62); err != nil {
+	if err := v.Int("graceMs", e.GraceMs, 0, maxSafeInteger); err != nil {
 		return err
 	}
-	return v.Int("disconnectAt", e.DisconnectAt, 0, 1<<62)
+	return v.Int("disconnectAt", e.DisconnectAt, 0, maxSafeInteger)
 }
 
 // CheckInvariants requires a grace of at most one hour and a positive disconnect time.
@@ -503,5 +548,5 @@ func (e *TimeLimitEnded) CheckInvariants(v *Validator) error {
 	if err := v.Int("graceMs", e.GraceMs, 0, 3_600_000); err != nil {
 		return err
 	}
-	return v.Int("disconnectAt", e.DisconnectAt, 1, 1<<62)
+	return v.Int("disconnectAt", e.DisconnectAt, 1, maxSafeInteger)
 }

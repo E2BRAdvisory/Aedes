@@ -188,7 +188,7 @@ func TestEnvelopeDecodeLimits(t *testing.T) {
 		t.Errorf("token bomb accepted: %v", err)
 	}
 	// Types with a larger byte budget decode without the token limit.
-	if _, err := DecodeEnvelope([]byte(arr(11000)), DecodeLimits{MaxDepth: MaxJSONDepth}); err != nil {
+	if _, err := DecodeEnvelope([]byte(arr(11000)), DecodeLimits{MaxDepth: JSONDepthMax}); err != nil {
 		t.Errorf("token limit not disabled: %v", err)
 	}
 	if _, err := DecodeEnvelope([]byte(nest(100)), DecodeLimits{}); err != nil {
@@ -446,7 +446,7 @@ func TestEnvelopeDecodeFor(t *testing.T) {
 		}
 	})
 	t.Run("type after the payload still selects the limits", func(t *testing.T) {
-		big := `{"payload":{"s":"` + strings.Repeat("x", DefaultMaxMessageBytes) + `"},"id":"` + envID1 + `","timestamp":1,"type":"chat.send"}`
+		big := `{"payload":{"s":"` + strings.Repeat("x", DefaultMessageMaxBytes) + `"},"id":"` + envID1 + `","timestamp":1,"type":"chat.send"}`
 		e, err := DecodeEnvelopeFor([]byte(big), limits)
 		if CodeOf(err) != CodeProtocolTooLarge || e.ID != envID1 || e.Type != "chat.send" || e.Payload != nil {
 			t.Errorf("%+v %v", e, err)
@@ -461,9 +461,9 @@ func TestEnvelopeDecodeFor(t *testing.T) {
 			t.Errorf("tiny.thing: %v", err)
 		}
 		// Exactly at the limit passes, one byte more does not.
-		fill := DefaultMaxMessageBytes - len(frame("chat.send", `{"s":""}`))
+		fill := DefaultMessageMaxBytes - len(frame("chat.send", `{"s":""}`))
 		atLimit := frame("chat.send", `{"s":"`+strings.Repeat("x", fill)+`"}`)
-		if len(atLimit) != DefaultMaxMessageBytes {
+		if len(atLimit) != DefaultMessageMaxBytes {
 			t.Fatalf("fixture has %d bytes", len(atLimit))
 		}
 		if _, err := DecodeEnvelopeFor(atLimit, limits); err != nil {
@@ -481,7 +481,7 @@ func TestEnvelopeDecodeFor(t *testing.T) {
 		}
 	})
 	t.Run("token and depth budgets by type", func(t *testing.T) {
-		manyTokens := frame("chat.send", `{"a":[`+strings.Repeat("1,", MaxDefaultJSONTokens)+`1]}`)
+		manyTokens := frame("chat.send", `{"a":[`+strings.Repeat("1,", DefaultJSONTokensMax)+`1]}`)
 		if _, err := DecodeEnvelopeFor(manyTokens, limits); CodeOf(err) != CodeProtocolBadJSON {
 			t.Errorf("default type token bomb: %v", err)
 		}
@@ -526,7 +526,7 @@ func TestEnvelopeDecodeUnknownKeyFloodRejectedEarly(t *testing.T) {
 	if len(frame) < 1<<20 {
 		t.Fatalf("frame too small: %d", len(frame))
 	}
-	small := DecodeLimits{MaxDepth: MaxJSONDepth}
+	small := DecodeLimits{MaxDepth: JSONDepthMax}
 	_, err := DecodeEnvelope(frame, small)
 	if b := BodyOf(err); b.Code != CodeProtocolInvalidEnvelope || b.Field != "/zzz" {
 		t.Fatalf("flood: %+v", b)

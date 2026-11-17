@@ -44,14 +44,8 @@ const (
 	DeprecationsMax = 64
 
 	// Hard protocol limits that Limits may announce but never exceed.
-	// MaxEnvelopeBytesCeiling is the connection read limit (1 MiB + 16 KiB, 02 section 1.5).
-	MaxEnvelopeBytesCeiling = 1<<20 + 16<<10
-	// WbObjectMaxBytes is the stored whiteboard object limit (R3, 512 KiB).
-	WbObjectMaxBytes = 524288
-	// ChatTextMaxLen is the chat body limit, in code points (ChatBody.Text, Limits.ChatMaxChars).
-	ChatTextMaxLen = 4000
-	// BreakoutRoomsMax is the highest number of breakout rooms (BreakoutMaxIndex).
-	BreakoutRoomsMax = BreakoutMaxIndex
+	// EnvelopeMaxBytes is the connection read limit (1 MiB + 16 KiB, 02 section 1.5).
+	EnvelopeMaxBytes = 1<<20 + 16<<10
 )
 
 // ProtocolVersion is the protocol version negotiated in the handshake.
@@ -332,13 +326,13 @@ func (f *Features) Validate(v *Validator) error {
 // (language tag shape plus a native name of 1..64 code points) and the two operator
 // links (http or https only, so a link can never be a javascript: or data: URL).
 func (f *Features) CheckInvariants(v *Validator) error {
-	if err := v.At("fileTransfer").Int("maxBytes", f.FileTransfer.MaxBytes, 0, 1<<62); err != nil {
+	if err := v.At("fileTransfer").Int("maxBytes", f.FileTransfer.MaxBytes, 0, maxSafeInteger); err != nil {
 		return err
 	}
 	if err := v.At("captions").At("whisper").Int("segmentSeconds", int64(f.Captions.Whisper.SegmentSeconds), 0, 3600); err != nil {
 		return err
 	}
-	if err := v.At("translation").Int("maxChars", int64(f.Translation.MaxChars), 0, MaxTextCodePoints); err != nil {
+	if err := v.At("translation").Int("maxChars", int64(f.Translation.MaxChars), 0, TextMaxLen); err != nil {
 		return err
 	}
 	langs := v.At("translation").At("languages")
@@ -353,10 +347,11 @@ func (f *Features) CheckInvariants(v *Validator) error {
 	return f.Redirect.Validate(v.At("redirect"))
 }
 
-// Validate checks the catalogue code (language tag shape) and the native name (1..64 code points).
+// Validate checks the catalogue code (IsTranslateLangCode, the grammar that
+// translate.request applies to targetLanguage) and the native name (1..64 code points).
 func (l *TranslationLang) Validate(v *Validator) error {
-	if !IsBCP47Tag(l.Code) {
-		return v.Fail("code", "invalid language tag")
+	if !IsTranslateLangCode(l.Code) {
+		return v.Fail("code", "invalid language code")
 	}
 	var err error
 	l.Name, err = v.Text("name", l.Name, TextOpts{Min: 1, Max: DisplayNameMaxLen})
@@ -391,13 +386,13 @@ type Limits struct {
 // DefaultLimits returns the limits of 02 section 4.2 with the default configuration.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxEnvelopeBytes: DefaultMaxMessageBytes,
+		MaxEnvelopeBytes: DefaultMessageMaxBytes,
 		MaxWbObjectBytes: WbObjectMaxBytes,
 		ChatMaxChars:     ChatTextMaxLen,
 		DisplayNameMax:   DisplayNameMaxLen,
 		MaxParticipants:  8,
-		PollMaxPerRoom:   20,
-		PollMaxOptions:   10,
+		PollMaxPerRoom:   PollsPerRoomMax,
+		PollMaxOptions:   PollOptionsMax,
 		BreakoutMaxRooms: BreakoutRoomsMax,
 		AckTimeoutMs:     10000,
 	}
@@ -414,7 +409,7 @@ func (l *Limits) limitFields() []struct {
 		n    int
 		hi   int64
 	}{
-		{"maxEnvelopeBytes", l.MaxEnvelopeBytes, MaxEnvelopeBytesCeiling},
+		{"maxEnvelopeBytes", l.MaxEnvelopeBytes, EnvelopeMaxBytes},
 		{"maxWbObjectBytes", l.MaxWbObjectBytes, WbObjectMaxBytes},
 		{"chatMaxChars", l.ChatMaxChars, ChatTextMaxLen},
 		{"displayNameMax", l.DisplayNameMax, DisplayNameMaxLen},
@@ -429,7 +424,7 @@ func (l *Limits) limitFields() []struct {
 // Validate requires every limit to be non-negative.
 func (l *Limits) Validate(v *Validator) error {
 	for _, f := range l.limitFields() {
-		if err := v.Int(f.name, int64(f.n), 0, 1<<62); err != nil {
+		if err := v.Int(f.name, int64(f.n), 0, maxSafeInteger); err != nil {
 			return err
 		}
 	}
@@ -537,7 +532,7 @@ func (c *ICEConfig) Validate(v *Validator) error {
 	if !c.TransportPolicy.Valid() {
 		return v.Fail("transportPolicy", "value not allowed")
 	}
-	return v.Int("expiresAt", c.ExpiresAt, 0, 1<<62)
+	return v.Int("expiresAt", c.ExpiresAt, 0, maxSafeInteger)
 }
 
 // CheckInvariants bounds the list at 16 servers and checks each one (ICEServer.CheckInvariants).
@@ -573,7 +568,7 @@ func (h *HeartbeatConfig) timings() []struct {
 // Validate requires non-negative timings.
 func (h *HeartbeatConfig) Validate(v *Validator) error {
 	for _, f := range h.timings() {
-		if err := v.Int(f.name, int64(f.n), 0, 1<<62); err != nil {
+		if err := v.Int(f.name, int64(f.n), 0, maxSafeInteger); err != nil {
 			return err
 		}
 	}
@@ -661,10 +656,10 @@ func (w *SessionWelcome) Validate(v *Validator) error {
 	if !IsBase64URL32(w.ResumeToken) {
 		return v.Fail("resumeToken", "must be 32 bytes, base64url")
 	}
-	if err := v.Int("resumeGraceMs", w.ResumeGraceMs, 0, 1<<62); err != nil {
+	if err := v.Int("resumeGraceMs", w.ResumeGraceMs, 0, maxSafeInteger); err != nil {
 		return err
 	}
-	if err := v.Int("serverTime", w.ServerTime, 0, 1<<62); err != nil {
+	if err := v.Int("serverTime", w.ServerTime, 0, maxSafeInteger); err != nil {
 		return err
 	}
 	for _, step := range []func() error{
@@ -732,7 +727,7 @@ func (g *APITokenGrant) Validate(v *Validator) error {
 	if g.APIToken == "" {
 		return v.Fail("apiToken", "apiToken required")
 	}
-	return v.Int("expiresAt", g.ExpiresAt, 0, 1<<62)
+	return v.Int("expiresAt", g.ExpiresAt, 0, maxSafeInteger)
 }
 
 // CheckInvariants requires the compact JWT shape (at most 4096 bytes) and a positive expiry.
@@ -740,7 +735,7 @@ func (g *APITokenGrant) CheckInvariants(v *Validator) error {
 	if !isJWTShape(g.APIToken, APITokenMaxLen) {
 		return v.Fail("apiToken", "must be a JWT")
 	}
-	return v.Int("expiresAt", g.ExpiresAt, 1, 1<<62)
+	return v.Int("expiresAt", g.ExpiresAt, 1, maxSafeInteger)
 }
 
 // isJWTShape reports whether s has the compact JWT form: three non-empty base64url
@@ -768,7 +763,7 @@ type SessionPong struct {
 
 // Validate requires a non-negative server time.
 func (p *SessionPong) Validate(v *Validator) error {
-	return v.Int("serverTime", p.ServerTime, 0, 1<<62)
+	return v.Int("serverTime", p.ServerTime, 0, maxSafeInteger)
 }
 
 // ShutdownReason is the reason of session.shutdown.
@@ -844,7 +839,7 @@ func (k *SessionKicked) Validate(v *Validator) error {
 			return err
 		}
 	}
-	if k.Reason, err = v.Text("reason", k.Reason, TextOpts{Max: ModerationReasonMaxLen}); err != nil {
+	if err = validateModerationReason(v, &k.Reason); err != nil {
 		return err
 	}
 	if k.Banned && k.Kind != KickKindBan {

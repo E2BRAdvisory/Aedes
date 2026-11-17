@@ -13,8 +13,8 @@ func TestPayloadsFileMeta(t *testing.T) {
 	t03Run(t, []t03Case{
 		{name: "valid", js: `{"name":"report final.pdf","size":1024,"mime":"application/pdf","sha256":true}`},
 		{name: "unicode name", js: `{"name":"résumé 日本語.txt","size":1,"mime":""}`},
-		{name: "255 code points", js: `{"name":"` + t03Repeat("é", 255) + `","size":1,"mime":"text/plain"}`},
-		{name: "256 code points", js: `{"name":"` + t03Repeat("é", 256) + `","size":1,"mime":"text/plain"}`, code: CodeFileInvalidName, field: "/payload/name"},
+		{name: "255 code points", js: `{"name":"` + repeatStr("é", 255) + `","size":1,"mime":"text/plain"}`},
+		{name: "256 code points", js: `{"name":"` + repeatStr("é", 256) + `","size":1,"mime":"text/plain"}`, code: CodeFileInvalidName, field: "/payload/name"},
 		{name: "empty name", js: `{"name":"","size":1,"mime":"text/plain"}`, code: CodeFileInvalidName, field: "/payload/name"},
 		{name: "blank name", js: `{"name":"   ","size":1,"mime":"text/plain"}`, code: CodeFileInvalidName, field: "/payload/name"},
 		{name: "backslash", js: `{"name":"a\\b","size":1,"mime":"x"}`, code: CodeFileInvalidName, field: "/payload/name"},
@@ -32,10 +32,10 @@ func TestPayloadsFileMeta(t *testing.T) {
 		{name: "C1 control", js: `{"name":"a\u0085b","size":1,"mime":"x"}`, code: CodeFileInvalidName, field: "/payload/name"},
 		{name: "size 0", js: `{"name":"a","size":0,"mime":"x"}`, code: CodeProtocolInvalidPayload, field: "/payload/size"},
 		{name: "negative size", js: `{"name":"a","size":-5,"mime":"x"}`, code: CodeProtocolInvalidPayload, field: "/payload/size"},
-		{name: "size at the limit", js: fmt.Sprintf(`{"name":"a","size":%d,"mime":"x"}`, FileMaxBytesDefault)},
-		{name: "size over the limit", js: fmt.Sprintf(`{"name":"a","size":%d,"mime":"x"}`, FileMaxBytesDefault+1), code: CodeFileTooLarge, field: "/payload/size"},
-		{name: "mime 127", js: `{"name":"a","size":1,"mime":"` + t03Repeat("m", 127) + `"}`},
-		{name: "mime 128", js: `{"name":"a","size":1,"mime":"` + t03Repeat("m", 128) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/mime"},
+		{name: "size at the limit", js: fmt.Sprintf(`{"name":"a","size":%d,"mime":"x"}`, FileBytesMaxDefault)},
+		{name: "size over the limit", js: fmt.Sprintf(`{"name":"a","size":%d,"mime":"x"}`, FileBytesMaxDefault+1), code: CodeFileTooLarge, field: "/payload/size"},
+		{name: "mime 127", js: `{"name":"a","size":1,"mime":"` + repeatStr("m", 127) + `"}`},
+		{name: "mime 128", js: `{"name":"a","size":1,"mime":"` + repeatStr("m", 128) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/mime"},
 		{name: "mime with parameters", js: `{"name":"a","size":1,"mime":"text/plain; charset=utf-8"}`},
 		{name: "mime with a control", js: `{"name":"a","size":1,"mime":"text/plain\r\nX: y"}`, code: CodeProtocolInvalidPayload, field: "/payload/mime"},
 	}, (*FileMeta).Validate)
@@ -62,7 +62,7 @@ func TestPayloadsFileMetaMsg(t *testing.T) {
 		{name: "bad transfer id", js: `{"transferId":"XYZ","meta":` + t03Sealed + `}`, code: CodeProtocolInvalidPayload, field: "/payload/transferId"},
 		{name: "uppercase transfer id", js: `{"transferId":"` + strings.ToUpper(t03TransferID(255)) + `","meta":` + t03Sealed + `}`, code: CodeProtocolInvalidPayload, field: "/payload/transferId"},
 		{name: "plaintext bad name", js: `{"transferId":"` + id + `","meta":{"name":"a/b","size":10,"mime":"x"}}`, code: CodeFileInvalidName, field: "/payload/meta/name"},
-		{name: "plaintext too large", js: fmt.Sprintf(`{"transferId":"%s","meta":{"name":"a","size":%d,"mime":"x"}}`, id, FileMaxBytesDefault+1), code: CodeFileTooLarge, field: "/payload/meta/size"},
+		{name: "plaintext too large", js: fmt.Sprintf(`{"transferId":"%s","meta":{"name":"a","size":%d,"mime":"x"}}`, id, FileBytesMaxDefault+1), code: CodeFileTooLarge, field: "/payload/meta/size"},
 		{name: "meta missing", js: `{"transferId":"` + id + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/meta"},
 		{name: "meta null", js: `{"transferId":"` + id + `","meta":null}`, code: CodeProtocolInvalidPayload, field: "/payload/meta"},
 		{name: "meta empty", js: `{"transferId":"` + id + `","meta":{}}`, code: CodeProtocolInvalidPayload, field: "/payload/meta/name"},
@@ -76,8 +76,8 @@ func TestPayloadsFileMetaMsg(t *testing.T) {
 func TestPayloadsFileAborts(t *testing.T) {
 	cases := []t03Case{
 		{name: "valid", js: `{"transferId":"` + t03TransferID(1) + `"}`},
-		{name: "31 chars", js: `{"transferId":"` + t03Repeat("a", 31) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/transferId"},
-		{name: "33 chars", js: `{"transferId":"` + t03Repeat("a", 33) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/transferId"},
+		{name: "31 chars", js: `{"transferId":"` + repeatStr("a", 31) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/transferId"},
+		{name: "33 chars", js: `{"transferId":"` + repeatStr("a", 33) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/transferId"},
 	}
 	t.Run("file.abort", func(t *testing.T) { t03Run(t, cases, (*FileAbort).Validate) })
 	t.Run("file.receive_abort", func(t *testing.T) { t03Run(t, cases, (*FileReceiveAbort).Validate) })
@@ -93,8 +93,8 @@ func TestPayloadsPlayerOpen(t *testing.T) {
 		{name: "youtube", js: `{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}`},
 		{name: "http mp4", js: `{"url":"http://example.com/a.mp4"}`},
 		{name: "public ipv4", js: `{"url":"https://8.8.8.8/a.webm"}`},
-		{name: "2048 bytes", js: `{"url":"https://example.com/` + t03Repeat("a", 2048-len("https://example.com/")) + `"}`},
-		bad("2049 bytes", "https://example.com/"+t03Repeat("a", 2049-len("https://example.com/"))),
+		{name: "2048 bytes", js: `{"url":"https://example.com/` + repeatStr("a", 2048-len("https://example.com/")) + `"}`},
+		bad("2049 bytes", "https://example.com/"+repeatStr("a", 2049-len("https://example.com/"))),
 		bad("empty", ""),
 		bad("ftp", "ftp://example.com/a.mp4"),
 		bad("javascript", "javascript:alert(1)"),
@@ -182,16 +182,16 @@ func TestPayloadsPollCreate(t *testing.T) {
 	t03Run(t, []t03Case{
 		{name: "valid", js: `{"question":"Lunch?","options":["Pizza","Sushi"],"anonymous":false}`},
 		{name: "anonymous", js: `{"question":"Lunch?","options":["Pizza","Sushi"],"anonymous":true}`},
-		{name: "300 code points", js: `{"question":"` + t03Repeat("q", 300) + `","options":["a","b"],"anonymous":false}`},
-		{name: "301 code points", js: `{"question":"` + t03Repeat("q", 301) + `","options":["a","b"],"anonymous":false}`, code: CodeProtocolInvalidPayload, field: "/payload/question"},
+		{name: "300 code points", js: `{"question":"` + repeatStr("q", 300) + `","options":["a","b"],"anonymous":false}`},
+		{name: "301 code points", js: `{"question":"` + repeatStr("q", 301) + `","options":["a","b"],"anonymous":false}`, code: CodeProtocolInvalidPayload, field: "/payload/question"},
 		{name: "empty question", js: `{"question":"","options":["a","b"],"anonymous":false}`, code: CodePollQuestionRequired, field: "/payload/question"},
 		{name: "blank question", js: `{"question":" \u200b ","options":["a","b"],"anonymous":false}`, code: CodePollQuestionRequired, field: "/payload/question"},
 		{name: "10 options", js: `{"question":"q","options":` + opts(10) + `,"anonymous":false}`},
 		{name: "11 options", js: `{"question":"q","options":` + opts(11) + `,"anonymous":false}`, code: CodePollInvalidOptions, field: "/payload/options"},
 		{name: "1 option", js: `{"question":"q","options":["a"],"anonymous":false}`, code: CodePollInvalidOptions, field: "/payload/options"},
 		{name: "no options", js: `{"question":"q","options":[],"anonymous":false}`, code: CodePollInvalidOptions, field: "/payload/options"},
-		{name: "option 120", js: `{"question":"q","options":["` + t03Repeat("o", 120) + `","b"],"anonymous":false}`},
-		{name: "option 121", js: `{"question":"q","options":["a","` + t03Repeat("o", 121) + `"],"anonymous":false}`, code: CodeProtocolInvalidPayload, field: "/payload/options/1"},
+		{name: "option 120", js: `{"question":"q","options":["` + repeatStr("o", 120) + `","b"],"anonymous":false}`},
+		{name: "option 121", js: `{"question":"q","options":["a","` + repeatStr("o", 121) + `"],"anonymous":false}`, code: CodeProtocolInvalidPayload, field: "/payload/options/1"},
 		{name: "empty options are dropped", js: `{"question":"q","options":["a","","  ","b"],"anonymous":false}`},
 		{name: "only empty options", js: `{"question":"q","options":["","  "],"anonymous":false}`, code: CodePollInvalidOptions, field: "/payload/options"},
 		{name: "duplicates collapse below the minimum", js: `{"question":"q","options":["Yes","yes","YES"],"anonymous":false}`, code: CodePollInvalidOptions, field: "/payload/options"},
@@ -241,7 +241,7 @@ func TestPayloadsPollCreate(t *testing.T) {
 		}
 	})
 	t.Run("oversized entries", func(t *testing.T) {
-		huge := t03Repeat("x", 5_000_000)
+		huge := repeatStr("x", 5_000_000)
 		inside := PollCreate{Question: "q", Options: []string{"a", "b", huge}}
 		t03Expect(t, inside.Validate(NewValidator()), CodeProtocolInvalidPayload, "/payload/options/2")
 		beyond := PollCreate{Question: "q", Options: append(append([]string{"a", "b"}, make([]string, 18)...), huge)}
@@ -287,8 +287,8 @@ func TestPayloadsBreakoutOpen(t *testing.T) {
 		{name: "21 rooms", js: `{"rooms":` + names(21) + `,"durationMin":1,"allowReturn":false,"assignments":{}}`, code: CodeProtocolInvalidPayload, field: "/payload/rooms"},
 		{name: "no rooms", js: `{"rooms":[],"durationMin":1,"allowReturn":false,"assignments":{}}`, code: CodeProtocolInvalidPayload, field: "/payload/rooms"},
 		{name: "empty name is allowed", js: `{"rooms":[""],"durationMin":1,"allowReturn":false,"assignments":{}}`},
-		{name: "name 40", js: `{"rooms":["` + t03Repeat("n", 40) + `"],"durationMin":1,"allowReturn":false,"assignments":{}}`},
-		{name: "name 41", js: `{"rooms":["a","` + t03Repeat("n", 41) + `"],"durationMin":1,"allowReturn":false,"assignments":{}}`, code: CodeProtocolInvalidPayload, field: "/payload/rooms/1"},
+		{name: "name 40", js: `{"rooms":["` + repeatStr("n", 40) + `"],"durationMin":1,"allowReturn":false,"assignments":{}}`},
+		{name: "name 41", js: `{"rooms":["a","` + repeatStr("n", 41) + `"],"durationMin":1,"allowReturn":false,"assignments":{}}`, code: CodeProtocolInvalidPayload, field: "/payload/rooms/1"},
 		{name: "name with a newline", js: `{"rooms":["a\nb"],"durationMin":1,"allowReturn":false,"assignments":{}}`},
 		{name: "duration 240", js: `{"rooms":["a"],"durationMin":240,"allowReturn":false,"assignments":{}}`},
 		{name: "duration 241", js: `{"rooms":["a"],"durationMin":241,"allowReturn":false,"assignments":{}}`, code: CodeProtocolInvalidPayload, field: "/payload/durationMin"},
@@ -306,11 +306,11 @@ func TestPayloadsBreakoutOpen(t *testing.T) {
 			}
 			return b
 		}
-		t03Expect(t, mk(BreakoutMaxAssignments).Validate(NewValidator()), "", "")
-		t03Expect(t, mk(BreakoutMaxAssignments+1).Validate(NewValidator()), CodeProtocolInvalidPayload, "/payload/assignments")
+		t03Expect(t, mk(BreakoutAssignmentsMax).Validate(NewValidator()), "", "")
+		t03Expect(t, mk(BreakoutAssignmentsMax+1).Validate(NewValidator()), CodeProtocolInvalidPayload, "/payload/assignments")
 	})
 	t.Run("error does not echo the hostile key", func(t *testing.T) {
-		key := t03Repeat("k", 4000)
+		key := repeatStr("k", 4000)
 		err := (&BreakoutOpen{Rooms: []string{"a"}, Assignments: map[string]int{key: 0}}).Validate(NewValidator())
 		if err == nil || strings.Contains(err.Error(), key) {
 			t.Fatalf("err=%v", err)
@@ -336,8 +336,8 @@ func TestPayloadsBreakoutBroadcast(t *testing.T) {
 		{name: "one room", js: `{"message":"hi","roomIndex":2}`},
 		{name: "main room", js: `{"message":"hi","roomIndex":-1}`},
 		{name: "multi-line", js: `{"message":"a\nb"}`},
-		{name: "300", js: `{"message":"` + t03Repeat("m", 300) + `"}`},
-		{name: "301", js: `{"message":"` + t03Repeat("m", 301) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/message"},
+		{name: "300", js: `{"message":"` + repeatStr("m", 300) + `"}`},
+		{name: "301", js: `{"message":"` + repeatStr("m", 301) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/message"},
 		{name: "empty", js: `{"message":""}`, code: CodeBreakoutMessageRequired, field: "/payload/message"},
 		{name: "blank", js: `{"message":"  \u202e  "}`, code: CodeBreakoutMessageRequired, field: "/payload/message"},
 		{name: "room index over", js: `{"message":"hi","roomIndex":20}`, code: CodeProtocolInvalidPayload, field: "/payload/roomIndex"},
@@ -373,24 +373,24 @@ func TestPayloadsAIRequest(t *testing.T) {
 		{name: "minimal", js: `{"prompt":"hello"}`},
 		{name: "full", js: `{"requestId":"` + t03ID(1) + `","prompt":"summarise","capability":"summarize","providerId":"ollama","model":"llama3.1:8b","excerpt":` + t03Excerpt(2) + `,"params":{"temperature":0.7,"maxTokens":512}}`},
 		{name: "chat capability", js: `{"prompt":"hello","capability":"chat"}`},
-		{name: "prompt 8000", js: `{"prompt":"` + t03Repeat("p", AIPromptMaxLen) + `"}`},
-		{name: "prompt 8001", js: `{"prompt":"` + t03Repeat("p", AIPromptMaxLen+1) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/prompt"},
+		{name: "prompt 8000", js: `{"prompt":"` + repeatStr("p", AIPromptMaxLen) + `"}`},
+		{name: "prompt 8001", js: `{"prompt":"` + repeatStr("p", AIPromptMaxLen+1) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/prompt"},
 		{name: "empty prompt", js: `{"prompt":""}`, code: CodeProtocolInvalidPayload, field: "/payload/prompt"},
 		{name: "blank prompt", js: `{"prompt":" \u200b\n "}`, code: CodeProtocolInvalidPayload, field: "/payload/prompt"},
 		{name: "multi-line prompt", js: `{"prompt":"a\nb"}`},
 		{name: "request id not a uuid", js: `{"requestId":"abc","prompt":"x"}`, code: CodeProtocolInvalidPayload, field: "/payload/requestId"},
 		{name: "unknown capability", js: `{"prompt":"x","capability":"image"}`, code: CodeProtocolInvalidPayload, field: "/payload/capability"},
-		{name: "provider 64", js: `{"prompt":"x","providerId":"` + t03Repeat("p", 64) + `"}`},
-		{name: "provider 65", js: `{"prompt":"x","providerId":"` + t03Repeat("p", 65) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/providerId"},
+		{name: "provider 64", js: `{"prompt":"x","providerId":"` + repeatStr("p", 64) + `"}`},
+		{name: "provider 65", js: `{"prompt":"x","providerId":"` + repeatStr("p", 65) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/providerId"},
 		{name: "provider with a space", js: `{"prompt":"x","providerId":"my provider"}`, code: CodeProtocolInvalidPayload, field: "/payload/providerId"},
-		{name: "model 128", js: `{"prompt":"x","model":"` + t03Repeat("m", 128) + `"}`},
-		{name: "model 129", js: `{"prompt":"x","model":"` + t03Repeat("m", 129) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/model"},
+		{name: "model 128", js: `{"prompt":"x","model":"` + repeatStr("m", 128) + `"}`},
+		{name: "model 129", js: `{"prompt":"x","model":"` + repeatStr("m", 129) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/model"},
 		{name: "model with a control", js: `{"prompt":"x","model":"a\u0000b"}`, code: CodeProtocolInvalidPayload, field: "/payload/model"},
 		{name: "20 excerpt lines", js: `{"prompt":"x","excerpt":` + t03Excerpt(20) + `}`},
 		{name: "21 excerpt lines", js: `{"prompt":"x","excerpt":` + t03Excerpt(21) + `}`, code: CodeProtocolInvalidPayload, field: "/payload/excerpt"},
 		{name: "excerpt peer id", js: `{"prompt":"x","excerpt":[{"peerId":"Alice","text":"hi","at":1}]}`, code: CodeProtocolInvalidPayload, field: "/payload/excerpt/0/peerId"},
-		{name: "excerpt line 2000", js: `{"prompt":"x","excerpt":[{"peerId":"` + t03ID(1) + `","text":"` + t03Repeat("l", 2000) + `","at":1}]}`},
-		{name: "excerpt line 2001", js: `{"prompt":"x","excerpt":[{"peerId":"` + t03ID(1) + `","text":"` + t03Repeat("l", 2001) + `","at":1}]}`, code: CodeProtocolInvalidPayload, field: "/payload/excerpt/0/text"},
+		{name: "excerpt line 2000", js: `{"prompt":"x","excerpt":[{"peerId":"` + t03ID(1) + `","text":"` + repeatStr("l", 2000) + `","at":1}]}`},
+		{name: "excerpt line 2001", js: `{"prompt":"x","excerpt":[{"peerId":"` + t03ID(1) + `","text":"` + repeatStr("l", 2001) + `","at":1}]}`, code: CodeProtocolInvalidPayload, field: "/payload/excerpt/0/text"},
 		{name: "excerpt at negative", js: `{"prompt":"x","excerpt":[{"peerId":"` + t03ID(1) + `","text":"a","at":-1}]}`, code: CodeProtocolInvalidPayload, field: "/payload/excerpt/0/at"},
 		{name: "excerpt 16 KiB", js: `{"prompt":"x","excerpt":[` + t03ExcerptBytes(8, 2000) + `]}`},
 		{name: "excerpt over 16 KiB", js: `{"prompt":"x","excerpt":[` + t03ExcerptBytes(9, 2000) + `]}`, code: CodeProtocolInvalidPayload, field: "/payload/excerpt"},
@@ -432,7 +432,7 @@ func TestPayloadsAIRequest(t *testing.T) {
 func t03ExcerptBytes(n, size int) string {
 	var l []string
 	for i := 0; i < n; i++ {
-		l = append(l, fmt.Sprintf(`{"peerId":"%s","text":"%s","at":1}`, t03ID(i+1), t03Repeat("a", size)))
+		l = append(l, fmt.Sprintf(`{"peerId":"%s","text":"%s","at":1}`, t03ID(i+1), repeatStr("a", size)))
 	}
 	return strings.Join(l, ",")
 }
@@ -449,18 +449,18 @@ func TestPayloadsTranslateRequest(t *testing.T) {
 		{name: "valid", js: `{"text":"Ciao a tutti","targetLanguage":"en"}`},
 		{name: "regional code", js: `{"text":"hi","targetLanguage":"pt-BR"}`},
 		{name: "script and region", js: `{"text":"hi","targetLanguage":"zh-Hant-TW"}`},
-		{name: "1000 code points", js: `{"text":"` + t03Repeat("t", 1000) + `","targetLanguage":"en"}`},
-		{name: "1001 code points", js: `{"text":"` + t03Repeat("t", 1001) + `","targetLanguage":"en"}`, code: CodeProtocolInvalidPayload, field: "/payload/text"},
+		{name: "1000 code points", js: `{"text":"` + repeatStr("t", 1000) + `","targetLanguage":"en"}`},
+		{name: "1001 code points", js: `{"text":"` + repeatStr("t", 1001) + `","targetLanguage":"en"}`, code: CodeProtocolInvalidPayload, field: "/payload/text"},
 		{name: "empty text", js: `{"text":"","targetLanguage":"en"}`, code: CodeTranslateEmpty, field: "/payload/text"},
 		{name: "blank text", js: `{"text":" \u200b ","targetLanguage":"en"}`, code: CodeTranslateEmpty, field: "/payload/text"},
 		{name: "empty language", js: `{"text":"hi","targetLanguage":""}`, code: CodeProtocolInvalidPayload, field: "/payload/targetLanguage"},
 		{name: "one-letter language", js: `{"text":"hi","targetLanguage":"e"}`, code: CodeProtocolInvalidPayload, field: "/payload/targetLanguage"},
 		{name: "language with a space", js: `{"text":"hi","targetLanguage":"en US"}`, code: CodeProtocolInvalidPayload, field: "/payload/targetLanguage"},
 		{name: "language with a slash", js: `{"text":"hi","targetLanguage":"en/../x"}`, code: CodeProtocolInvalidPayload, field: "/payload/targetLanguage"},
-		{name: "language too long", js: `{"text":"hi","targetLanguage":"en-` + t03Repeat("a", 40) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/targetLanguage"},
+		{name: "language too long", js: `{"text":"hi","targetLanguage":"en-` + repeatStr("a", 40) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/targetLanguage"},
 	}, (*TranslateRequest).Validate)
 	t.Run("configured maxChars", func(t *testing.T) {
-		r := TranslateRequest{Text: t03Repeat("a", 50), TargetLanguage: "en"}
+		r := TranslateRequest{Text: repeatStr("a", 50), TargetLanguage: "en"}
 		t03Expect(t, r.ValidateMax(NewValidator(), 50), "", "")
 		t03Expect(t, r.ValidateMax(NewValidator(), 49), CodeProtocolInvalidPayload, "/payload/text")
 	})
@@ -476,7 +476,7 @@ func TestPayloadsTranscribeMimeNormalised(t *testing.T) {
 func TestPayloadsLangCodeMatchesPattern(t *testing.T) {
 	re := mustCompilePattern(t, TranslateLangCodePattern)
 	for _, s := range []string{"", "e", "en", "eng", "engl", "en-US", "en-us", "zh-Hant-TW", "en-a", "en-abcdefghi", "en-US-x-a-b", "en-US-a1-b2-c3", "1n", "en_US", "en-", "-en", "en--US", "EN", strings.Repeat("a", 36), "fil", "haw-US"} {
-		if got, want := IsTranslateLangCode(s), re.MatchString(s) && len(s) <= TranslateLangCodeMaxLen; got != want {
+		if got, want := IsTranslateLangCode(s), re.MatchString(s) && len(s) <= BCP47TagMaxLen; got != want {
 			t.Errorf("%q: IsTranslateLangCode=%v pattern=%v", s, got, want)
 		}
 	}
@@ -491,8 +491,8 @@ func TestPayloadsTranscribeRequest(t *testing.T) {
 		{name: "mpeg", js: `{"audio":"QUJD","mimeType":"audio/mpeg","durationMs":1}`},
 		{name: "wav with language", js: `{"audio":"QUI=","mimeType":"audio/wav","language":"it","durationMs":30000}`},
 		{name: "padding with two equals", js: `{"audio":"QQ==","mimeType":"audio/wav","durationMs":10}`},
-		{name: "1 MiB of base64", js: `{"audio":"` + audio(TranscribeMaxAudioChars) + `","mimeType":"audio/webm","durationMs":30000}`},
-		{name: "over 1 MiB of base64", js: `{"audio":"` + audio(TranscribeMaxAudioChars+4) + `","mimeType":"audio/webm","durationMs":30000}`, code: CodeProtocolTooLarge, field: "/payload/audio"},
+		{name: "1 MiB of base64", js: `{"audio":"` + audio(TranscribeAudioMaxChars) + `","mimeType":"audio/webm","durationMs":30000}`},
+		{name: "over 1 MiB of base64", js: `{"audio":"` + audio(TranscribeAudioMaxChars+4) + `","mimeType":"audio/webm","durationMs":30000}`, code: CodeProtocolTooLarge, field: "/payload/audio"},
 		{name: "empty audio", js: `{"audio":"","mimeType":"audio/webm","durationMs":10}`, code: CodeTranscribeBadAudio, field: "/payload/audio"},
 		{name: "not base64", js: `{"audio":"QU#D","mimeType":"audio/webm","durationMs":10}`, code: CodeTranscribeBadAudio, field: "/payload/audio"},
 		{name: "url-safe alphabet", js: `{"audio":"QU-_","mimeType":"audio/webm","durationMs":10}`, code: CodeTranscribeBadAudio, field: "/payload/audio"},
@@ -507,7 +507,7 @@ func TestPayloadsTranscribeRequest(t *testing.T) {
 		{name: "unsupported type with parameters", js: `{"audio":"QUJD","mimeType":"audio/flac;codecs=flac","durationMs":10}`, code: CodeTranscribeBadAudio, field: "/payload/mimeType"},
 		{name: "malformed parameters", js: `{"audio":"QUJD","mimeType":"audio/webm;codecs","durationMs":10}`, code: CodeTranscribeBadAudio, field: "/payload/mimeType"},
 		{name: "empty type", js: `{"audio":"QUJD","mimeType":"","durationMs":10}`, code: CodeTranscribeBadAudio, field: "/payload/mimeType"},
-		{name: "type too long", js: `{"audio":"QUJD","mimeType":"audio/webm;codecs=` + t03Repeat("a", 200) + `","durationMs":10}`, code: CodeTranscribeBadAudio, field: "/payload/mimeType"},
+		{name: "type too long", js: `{"audio":"QUJD","mimeType":"audio/webm;codecs=` + repeatStr("a", 200) + `","durationMs":10}`, code: CodeTranscribeBadAudio, field: "/payload/mimeType"},
 		{name: "video type", js: `{"audio":"QUJD","mimeType":"video/webm","durationMs":10}`, code: CodeTranscribeBadAudio, field: "/payload/mimeType"},
 		{name: "bad language", js: `{"audio":"QUJD","mimeType":"audio/webm","language":"it_IT","durationMs":10}`, code: CodeProtocolInvalidPayload, field: "/payload/language"},
 		{name: "duration over", js: `{"audio":"QUJD","mimeType":"audio/webm","durationMs":30001}`, code: CodeProtocolInvalidPayload, field: "/payload/durationMs"},
@@ -520,54 +520,54 @@ func TestPayloadsTranscribeRequest(t *testing.T) {
 // with the tests that are written in terms of its constant.
 func TestPayloadsLimitsMatchSpec(t *testing.T) {
 	for name, c := range map[string][2]int64{
-		"WbMaxObjectBytes":         {WbMaxObjectBytes, 524288},
-		"WbMaxUpsertEnvelopeBytes": {WbMaxUpsertEnvelopeBytes, 640 * 1024},
-		"WbSnapshotPartMaxBytes":   {WbSnapshotPartMaxBytes, 1 << 20},
-		"WbMaxObjects":             {WbMaxObjects, 5000},
-		"WbMaxRoomBytes":           {WbMaxRoomBytes, 16 << 20},
-		"WbMaxObjectDepth":         {WbMaxObjectDepth, 16},
-		"WbMaxObjectItems":         {WbMaxObjectItems, 10000},
-		"WbMaxTextCodePoints":      {WbMaxTextCodePoints, 10000},
-		"WbAuthorNameMaxLen":       {WbAuthorNameMaxLen, 40},
-		"WbMaxCoordinate":          {WbMaxCoordinate, 100000},
-		"AnnotateMaxShapes":        {AnnotateMaxShapes, 500},
-		"AnnotateMaxTexts":         {AnnotateMaxTexts, 200},
-		"AnnotateMaxShapePoints":   {AnnotateMaxShapePoints, 2048},
-		"AnnotateMaxStrokePts":     {AnnotateMaxStrokePts, 128},
-		"AnnotateTextMaxLen":       {AnnotateTextMaxLen, 1000},
-		"FileNameMaxLen":           {FileNameMaxLen, 255},
-		"FileMimeMaxLen":           {FileMimeMaxLen, 127},
-		"FileMaxBytesDefault":      {FileMaxBytesDefault, 2 << 30},
-		"GeoMaxAccuracyMeters":     {GeoMaxAccuracyMeters, 100000},
-		"PollMaxPerRoom":           {PollMaxPerRoom, 20},
-		"PollQuestionMaxLen":       {PollQuestionMaxLen, 300},
-		"PollMinOptions":           {PollMinOptions, 2},
-		"PollMaxOptions":           {PollMaxOptions, 10},
-		"PollOptionMaxLen":         {PollOptionMaxLen, 120},
-		"PollMaxRawOptions":        {PollMaxRawOptions, 20},
-		"PollVoterNameMax":         {PollVoterNameMax, 60},
-		"BreakoutMaxRooms":         {BreakoutMaxRooms, 20},
-		"BreakoutRoomNameMaxLen":   {BreakoutRoomNameMaxLen, 40},
-		"BreakoutMaxDurationMin":   {BreakoutMaxDurationMin, 240},
-		"BreakoutMessageMaxLen":    {BreakoutMessageMaxLen, 300},
-		"AIPromptMaxLen":           {AIPromptMaxLen, 8000},
-		"AIExcerptLineMaxLen":      {AIExcerptLineMaxLen, 2000},
-		"AIExcerptDefaultMaxLine":  {AIExcerptDefaultMaxLine, 20},
-		"AIExcerptMaxBytes":        {AIExcerptMaxBytes, 16 * 1024},
-		"AIProviderIDMaxLen":       {AIProviderIDMaxLen, 64},
-		"AIModelMaxLen":            {AIModelMaxLen, 128},
-		"AIMaxTokensCeiling":       {AIMaxTokensCeiling, 8192},
-		"TranslateDefaultMaxChars": {TranslateDefaultMaxChars, 1000},
-		"TranscribeMaxAudioChars":  {TranscribeMaxAudioChars, 1 << 20},
-		"TranscribeMaxDurationMs":  {TranscribeMaxDurationMs, 30000},
-		"DCMaxFrameBytes":          {DCMaxFrameBytes, 64 * 1024},
-		"DCFragMaxCount":           {DCFragMaxCount, 1024},
-		"DCFragMaxReassembled":     {DCFragMaxReassembled, 4 << 20},
-		"DCChatTextMaxLen":         {DCChatTextMaxLen, 4000},
-		"DCReactionMaxLen":         {DCReactionMaxLen, 16},
-		"DCSpeechTextMaxLen":       {DCSpeechTextMaxLen, 1000},
-		"DCMinChunkBytes":          {DCMinChunkBytes, 16360},
-		"DCMaxChunkBytes":          {DCMaxChunkBytes, 65512},
+		"WbObjectMaxBytes":           {WbObjectMaxBytes, 524288},
+		"WbUpsertEnvelopeMaxBytes":   {WbUpsertEnvelopeMaxBytes, 640 * 1024},
+		"WbSnapshotPartMaxBytes":     {WbSnapshotPartMaxBytes, 1 << 20},
+		"WbObjectsMax":               {WbObjectsMax, 5000},
+		"WbRoomMaxBytes":             {WbRoomMaxBytes, 16 << 20},
+		"WbObjectDepthMax":           {WbObjectDepthMax, 16},
+		"WbObjectItemsMax":           {WbObjectItemsMax, 10000},
+		"WbTextMaxLen":               {WbTextMaxLen, 10000},
+		"WbAuthorNameMaxLen":         {WbAuthorNameMaxLen, 40},
+		"WbCoordinateMax":            {WbCoordinateMax, 100000},
+		"AnnotateShapesMax":          {AnnotateShapesMax, 500},
+		"AnnotateTextsMax":           {AnnotateTextsMax, 200},
+		"AnnotateShapePointsMax":     {AnnotateShapePointsMax, 2048},
+		"AnnotateStrokePointsMax":    {AnnotateStrokePointsMax, 128},
+		"AnnotateTextMaxLen":         {AnnotateTextMaxLen, 1000},
+		"FileNameMaxLen":             {FileNameMaxLen, 255},
+		"FileMimeMaxLen":             {FileMimeMaxLen, 127},
+		"FileBytesMaxDefault":        {FileBytesMaxDefault, 2 << 30},
+		"GeoAccuracyMaxMeters":       {GeoAccuracyMaxMeters, 100000},
+		"PollsPerRoomMax":            {PollsPerRoomMax, 20},
+		"PollQuestionMaxLen":         {PollQuestionMaxLen, 300},
+		"PollOptionsMin":             {PollOptionsMin, 2},
+		"PollOptionsMax":             {PollOptionsMax, 10},
+		"PollOptionMaxLen":           {PollOptionMaxLen, 120},
+		"PollRawOptionsMax":          {PollRawOptionsMax, 20},
+		"PollVoterNameMaxLen":        {PollVoterNameMaxLen, 60},
+		"BreakoutRoomsMax":           {BreakoutRoomsMax, 20},
+		"BreakoutRoomNameMaxLen":     {BreakoutRoomNameMaxLen, 40},
+		"BreakoutDurationMaxMinutes": {BreakoutDurationMaxMinutes, 240},
+		"BreakoutMessageMaxLen":      {BreakoutMessageMaxLen, 300},
+		"AIPromptMaxLen":             {AIPromptMaxLen, 8000},
+		"AIExcerptLineMaxLen":        {AIExcerptLineMaxLen, 2000},
+		"AIExcerptLinesMaxDefault":   {AIExcerptLinesMaxDefault, 20},
+		"AIExcerptMaxBytes":          {AIExcerptMaxBytes, 16 * 1024},
+		"AIProviderIDMaxLen":         {AIProviderIDMaxLen, 64},
+		"AIModelMaxLen":              {AIModelMaxLen, 128},
+		"AITokensMax":                {AITokensMax, 8192},
+		"TranslateCharsMaxDefault":   {TranslateCharsMaxDefault, 1000},
+		"TranscribeAudioMaxChars":    {TranscribeAudioMaxChars, 1 << 20},
+		"TranscribeDurationMaxMs":    {TranscribeDurationMaxMs, 30000},
+		"DCFrameMaxBytes":            {DCFrameMaxBytes, 64 * 1024},
+		"DCFragCountMax":             {DCFragCountMax, 1024},
+		"DCFragReassembledMaxBytes":  {DCFragReassembledMaxBytes, 4 << 20},
+		"ChatTextMaxLen":             {ChatTextMaxLen, 4000},
+		"ChatEmojiMaxLen":            {ChatEmojiMaxLen, 16},
+		"SpeechTextMaxLen":           {SpeechTextMaxLen, 1000},
+		"DCChunkMinBytes":            {DCChunkMinBytes, 16360},
+		"DCChunkMaxBytes":            {DCChunkMaxBytes, 65512},
 	} {
 		if c[0] != c[1] {
 			t.Errorf("%s = %d, spec says %d", name, c[0], c[1])

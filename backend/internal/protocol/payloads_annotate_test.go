@@ -67,11 +67,11 @@ func TestPayloadsAnnotateStroke(t *testing.T) {
 		{name: "width too thick", js: st(`{"points":[{"x":0,"y":0}],"tool":"pen","width":0.06}`), code: CodeProtocolInvalidPayload, field: "/payload/stroke/width"},
 		{name: "wrong shape", js: st(`{"points":"x","tool":"pen"}`), code: CodeProtocolInvalidPayload, field: "/payload/stroke"},
 		{name: "sealed", js: st(t03Sealed)},
-		{name: "sealed skips plaintext rules", js: st(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + t03Repeat("A", 8000) + `"}`)},
+		{name: "sealed skips plaintext rules", js: st(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + repeatStr("A", 8000) + `"}`)},
 		{name: "sealed bad iv", js: st(`{"enc":"A256GCM","iv":"AA","ct":"AAAAAAAAAAAAAAAAAAAAAA"}`), code: CodeProtocolInvalidPayload, field: "/payload/stroke"},
 		{name: "stroke missing", js: `{"screenOwnerId":"` + o + `","end":true}`, code: CodeProtocolInvalidPayload, field: "/payload/stroke"},
 		{name: "bad owner", js: `{"screenOwnerId":"x","stroke":` + t03Sealed + `,"end":true}`, code: CodeProtocolInvalidPayload, field: "/payload/screenOwnerId"},
-		{name: "too large for a default message", js: st(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + t03Repeat("A", DefaultMaxMessageBytes) + `"}`), code: CodeProtocolTooLarge, field: "/payload/stroke"},
+		{name: "too large for a default message", js: st(`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"` + repeatStr("A", DefaultMessageMaxBytes) + `"}`), code: CodeProtocolTooLarge, field: "/payload/stroke"},
 	}, (*AnnotateStroke).Validate)
 }
 
@@ -156,7 +156,7 @@ func TestPayloadsAnnotateRefAndClear(t *testing.T) {
 	t03Run(t, []t03Case{
 		{name: "valid", js: `{"screenOwnerId":"` + o + `","annotationId":"a-1_b:2"}`},
 		{name: "bad annotation id", js: `{"screenOwnerId":"` + o + `","annotationId":"a.b"}`, code: CodeProtocolInvalidPayload, field: "/payload/annotationId"},
-		{name: "101 chars", js: `{"screenOwnerId":"` + o + `","annotationId":"` + t03Repeat("a", 101) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/annotationId"},
+		{name: "101 chars", js: `{"screenOwnerId":"` + o + `","annotationId":"` + repeatStr("a", 101) + `"}`, code: CodeProtocolInvalidPayload, field: "/payload/annotationId"},
 		{name: "bad owner", js: `{"screenOwnerId":"1","annotationId":"a"}`, code: CodeProtocolInvalidPayload, field: "/payload/screenOwnerId"},
 	}, (*AnnotateRef).Validate)
 	t03Run(t, []t03Case{
@@ -178,8 +178,8 @@ func TestPayloadsAnnotateText(t *testing.T) {
 	cases := []t03Case{
 		{name: "valid", js: x(t03TextBody)},
 		{name: "multi-line text", js: x(t03TextWith("text", `"a\nb\tc"`))},
-		{name: "1000 code points", js: x(t03TextWith("text", `"`+t03Repeat("é", 1000)+`"`))},
-		{name: "1001 code points", js: x(t03TextWith("text", `"`+t03Repeat("é", 1001)+`"`)), code: CodeProtocolInvalidPayload, field: "/payload/text/text"},
+		{name: "1000 code points", js: x(t03TextWith("text", `"`+repeatStr("é", 1000)+`"`))},
+		{name: "1001 code points", js: x(t03TextWith("text", `"`+repeatStr("é", 1001)+`"`)), code: CodeProtocolInvalidPayload, field: "/payload/text/text"},
 		{name: "empty text", js: x(t03TextWith("text", `""`)), code: CodeProtocolInvalidPayload, field: "/payload/text/text"},
 		{name: "blank text", js: x(t03TextWith("text", `"  \u200b "`)), code: CodeProtocolInvalidPayload, field: "/payload/text/text"},
 		{name: "x over", js: x(t03TextWith("x", `1.2`)), code: CodeProtocolInvalidPayload, field: "/payload/text/x"},
@@ -213,8 +213,8 @@ func TestPayloadsAnnotateText(t *testing.T) {
 	t.Run("draft", func(t *testing.T) {
 		t03Run(t, []t03Case{
 			{name: "empty draft", js: x(t03TextWith("text", `""`))},
-			{name: "1000", js: x(t03TextWith("text", `"`+t03Repeat("a", 1000)+`"`))},
-			{name: "1001", js: x(t03TextWith("text", `"`+t03Repeat("a", 1001)+`"`)), code: CodeProtocolInvalidPayload, field: "/payload/text/text"},
+			{name: "1000", js: x(t03TextWith("text", `"`+repeatStr("a", 1000)+`"`))},
+			{name: "1001", js: x(t03TextWith("text", `"`+repeatStr("a", 1001)+`"`)), code: CodeProtocolInvalidPayload, field: "/payload/text/text"},
 			{name: "draft still checks the style", js: x(t03TextWith("fontSize", `14`)), code: CodeProtocolInvalidPayload, field: "/payload/text/fontSize"},
 		}, (*AnnotateText).ValidateDraft)
 	})
@@ -360,7 +360,7 @@ func TestPayloadsAnnotateFullPrecision(t *testing.T) {
 	}
 	// Sealed wrapper around the full-precision plaintext of 2048 points.
 	sealedFor := func(num string) string {
-		return t03SealedOfPlain(len(shape(num, AnnotateMaxShapePoints)))
+		return t03SealedOfPlain(len(shape(num, AnnotateShapePointsMax)))
 	}
 	t03Run(t, []t03Case{
 		{name: "2048 points, 19-character coordinates", js: create(shape(t03FullPrecision, 2048))},
@@ -391,7 +391,7 @@ func TestPayloadsAnnotateFullPrecision(t *testing.T) {
 		t03Expect(t, validateShapeField(create(pad(sealed, AnnotateShapeMaxBytes+1))), CodeProtocolTooLarge, "/payload/shape")
 	})
 	t.Run("the other bodies keep the default limit", func(t *testing.T) {
-		big := `{"screenOwnerId":"` + o + `","point":{"x":0.5,"y":0.5` + strings.Repeat(" ", DefaultMaxMessageBytes) + `},"end":false}`
+		big := `{"screenOwnerId":"` + o + `","point":{"x":0.5,"y":0.5` + strings.Repeat(" ", DefaultMessageMaxBytes) + `},"end":false}`
 		var p AnnotateLaser
 		if err := json.Unmarshal([]byte(big), &p); err != nil {
 			t.Fatal(err)
@@ -427,9 +427,9 @@ func TestPayloadsSealableBodyWorstCases(t *testing.T) {
 	}{
 		{"shape / shape move, 2048 points, 21-char coordinates", shape2048, sealedLen(shape2048), AnnotateShapeMaxBytes},
 		{"shape / shape move, 2048 points, 19-char coordinates", shape2048Typical, sealedLen(shape2048Typical), AnnotateShapeMaxBytes},
-		{"stroke, 128 points", stroke128, sealedLen(stroke128), DefaultMaxMessageBytes},
-		{"text body, 1000 escaped code points", text, sealedLen(text), DefaultMaxMessageBytes},
-		{"file meta, 255 escaped code points", fileMeta, sealedLen(fileMeta), DefaultMaxMessageBytes},
+		{"stroke, 128 points", stroke128, sealedLen(stroke128), DefaultMessageMaxBytes},
+		{"text body, 1000 escaped code points", text, sealedLen(text), DefaultMessageMaxBytes},
+		{"file meta, 255 escaped code points", fileMeta, sealedLen(fileMeta), DefaultMessageMaxBytes},
 	}
 	for _, r := range rows {
 		t.Logf("%-55s plaintext %7d B, sealed %7d B, limit %7d B", r.name, r.plain, r.sealed, r.limit)
@@ -438,21 +438,21 @@ func TestPayloadsSealableBodyWorstCases(t *testing.T) {
 		}
 	}
 	// The shape is the only body that does not fit the default limit at full precision.
-	if shape2048Typical <= DefaultMaxMessageBytes {
+	if shape2048Typical <= DefaultMessageMaxBytes {
 		t.Errorf("a 2048-point shape at full precision (%d B) fits the default limit: AnnotateShapeMaxBytes is not needed", shape2048Typical)
 	}
-	if AnnotateShapeEnvelopeBytes != AnnotateShapeMaxBytes+AnnotateEnvelopeOverhead || AnnotateShapeMaxBytes != 160<<10 || AnnotateShapeMaxTokens != 12_000 {
-		t.Errorf("shape limits drifted: %d %d %d", AnnotateShapeMaxBytes, AnnotateShapeEnvelopeBytes, AnnotateShapeMaxTokens)
+	if AnnotateShapeEnvelopeMaxBytes != AnnotateShapeMaxBytes+AnnotateEnvelopeOverhead || AnnotateShapeMaxBytes != 160<<10 || AnnotateShapeTokensMax != 12_000 {
+		t.Errorf("shape limits drifted: %d %d %d", AnnotateShapeMaxBytes, AnnotateShapeEnvelopeMaxBytes, AnnotateShapeTokensMax)
 	}
 	// Tokens: 5 per point plus the fixed members stay under the budget and above the default one.
-	tokens := 5*AnnotateMaxShapePoints + 30
-	if tokens > AnnotateShapeMaxTokens || tokens <= MaxDefaultJSONTokens {
-		t.Errorf("token budget %d does not fit a 2048-point shape (%d tokens, default %d)", AnnotateShapeMaxTokens, tokens, MaxDefaultJSONTokens)
+	tokens := 5*AnnotateShapePointsMax + 30
+	if tokens > AnnotateShapeTokensMax || tokens <= DefaultJSONTokensMax {
+		t.Errorf("token budget %d does not fit a 2048-point shape (%d tokens, default %d)", AnnotateShapeTokensMax, tokens, DefaultJSONTokensMax)
 	}
 	// And the envelope around the largest shape fits the envelope limit.
 	env := `{"screenOwnerId":"` + t03Owner() + `","annotationId":"` + strings.Repeat("a", 100) + `","shape":` + strings.Repeat("x", shape2048) + `,"drawerId":"` + t03ID(2) + `"}`
-	if len(env)+400 > AnnotateShapeEnvelopeBytes { // 400: envelope members (id, type, roomId, targetPeerId, timestamp)
-		t.Errorf("envelope of the largest shape (%d B + envelope) exceeds %d", len(env), AnnotateShapeEnvelopeBytes)
+	if len(env)+400 > AnnotateShapeEnvelopeMaxBytes { // 400: envelope members (id, type, roomId, targetPeerId, timestamp)
+		t.Errorf("envelope of the largest shape (%d B + envelope) exceeds %d", len(env), AnnotateShapeEnvelopeMaxBytes)
 	}
 }
 

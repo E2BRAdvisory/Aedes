@@ -14,10 +14,10 @@ func TestPayloadsModeration(t *testing.T) {
 		return []t02Case{
 			{"no reason", `{}`, "", ""},
 			{"reason", `{"reason":"spam"}`, "", ""},
-			{"reason at the limit", `{"reason":"` + t02Repeat("r", limit) + `"}`, "", ""},
-			{"reason over the limit", `{"reason":"` + t02Repeat("r", limit+1) + `"}`, "/payload/reason", ""},
-			{"reason at the limit in code points", `{"reason":"` + t02Repeat("\U0001F600", limit) + `"}`, "", ""},
-			{"reason over the limit in code points", `{"reason":"` + t02Repeat("\U0001F600", limit+1) + `"}`, "/payload/reason", ""},
+			{"reason at the limit", `{"reason":"` + repeatStr("r", limit) + `"}`, "", ""},
+			{"reason over the limit", `{"reason":"` + repeatStr("r", limit+1) + `"}`, "/payload/reason", ""},
+			{"reason at the limit in code points", `{"reason":"` + repeatStr("\U0001F600", limit) + `"}`, "", ""},
+			{"reason over the limit in code points", `{"reason":"` + repeatStr("\U0001F600", limit+1) + `"}`, "/payload/reason", ""},
 			{"reason is not a string", `{"reason":5}`, "-", ""},
 		}
 	}
@@ -28,8 +28,8 @@ func TestPayloadsModeration(t *testing.T) {
 	t02Check[ModerationRecordingNotice](t, []t02Case{
 		{"active with text", `{"active":true,"text":"This meeting is recorded"}`, "", ""},
 		{"inactive", `{"active":false}`, "", ""},
-		{"text 300", `{"active":true,"text":"` + t02Repeat("t", 300) + `"}`, "", ""},
-		{"text 301", `{"active":true,"text":"` + t02Repeat("t", 301) + `"}`, "/payload/text", ""},
+		{"text 300", `{"active":true,"text":"` + repeatStr("t", 300) + `"}`, "", ""},
+		{"text 301", `{"active":true,"text":"` + repeatStr("t", 301) + `"}`, "/payload/text", ""},
 		{"active not a bool", `{"active":"yes"}`, "-", ""},
 	})
 	t02Check[ModerationRoleSet](t, []t02Case{

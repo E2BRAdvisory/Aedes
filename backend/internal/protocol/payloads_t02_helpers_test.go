@@ -154,9 +154,6 @@ func t02Check[T any, PT interface {
 	}
 }
 
-// t02Repeat returns s repeated n times.
-func t02Repeat(s string, n int) string { return strings.Repeat(s, n) }
-
 // t02Ptr returns a pointer to v.
 func t02Ptr[T any](v T) *T { return &v }
 

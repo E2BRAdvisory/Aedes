@@ -19,39 +19,39 @@ import (
 
 // Whiteboard limits.
 const (
-	// WbMaxObjectBytes is the maximum size of one stored object, measured on the
+	// WbObjectMaxBytes is the maximum size of one stored object, measured on the
 	// "object" field as transmitted (Limits.maxWbObjectBytes, R3).
-	WbMaxObjectBytes = 524288
-	// WbMaxUpsertEnvelopeBytes is the envelope limit of wb.object.upsert (one
+	WbObjectMaxBytes = 524288
+	// WbUpsertEnvelopeMaxBytes is the envelope limit of wb.object.upsert (one
 	// object plus envelope and #clavis sealing overhead, R3).
-	WbMaxUpsertEnvelopeBytes = 640 << 10
+	WbUpsertEnvelopeMaxBytes = 640 << 10
 	// WbSnapshotPartMaxBytes is the outbound cap of one wb.snapshot part (R3).
 	WbSnapshotPartMaxBytes = 1 << 20
-	// WbMaxObjects is the object quota per room.
-	WbMaxObjects = 5000
-	// WbMaxRoomBytes is the quota of serialised objects per room.
-	WbMaxRoomBytes = 16 << 20
-	// WbMaxObjectDepth is the maximum JSON nesting depth of a plaintext object
+	// WbObjectsMax is the object quota per room.
+	WbObjectsMax = 5000
+	// WbRoomMaxBytes is the quota of serialised objects per room.
+	WbRoomMaxBytes = 16 << 20
+	// WbObjectDepthMax is the maximum JSON nesting depth of a plaintext object
 	// (the object itself is depth 1).
-	WbMaxObjectDepth = 16
-	// WbMaxObjectItems is the maximum number of path commands plus points of one
+	WbObjectDepthMax = 16
+	// WbObjectItemsMax is the maximum number of path commands plus points of one
 	// plaintext object (sum of the lengths of every "path" and "points" array).
-	WbMaxObjectItems = 10_000
-	// WbMaxObjectTokens bounds the JSON tokens of a plaintext object (strings,
+	WbObjectItemsMax = 10_000
+	// WbObjectTokensMax bounds the JSON tokens of a plaintext object (strings,
 	// numbers, literals, opening brackets). It is a work bound derived from the
 	// item limit: 10 000 path commands, each at most 8 tokens (a Fabric "C"
 	// command is the array, "C" and six numbers), leave 20 000 tokens for the
 	// other properties.
-	WbMaxObjectTokens = 100_000
-	// WbMaxNumber bounds the absolute value of every number of a plaintext
+	WbObjectTokensMax = 100_000
+	// WbNumberMax bounds the absolute value of every number of a plaintext
 	// object; "1e400" is valid JSON that JSON.parse reads as Infinity.
-	WbMaxNumber = 1e15
-	// WbMaxTextCodePoints is the maximum length of a string inside an object.
-	WbMaxTextCodePoints = 10_000
+	WbNumberMax = 1e15
+	// WbTextMaxLen is the maximum length of a string inside an object.
+	WbTextMaxLen = 10_000
 	// WbAuthorNameMaxLen is the maximum length of WbStoredObject.AuthorName.
 	WbAuthorNameMaxLen = 40
-	// WbMaxCoordinate bounds the absolute canvas coordinates of wb.pointer.
-	WbMaxCoordinate = 100000
+	// WbCoordinateMax bounds the absolute canvas coordinates of wb.pointer.
+	WbCoordinateMax = 100000
 )
 
 // WbObjectTypes is the closed set of Fabric-compatible object types accepted in
@@ -98,7 +98,7 @@ func validNestedType(t string) bool {
 var WbReservedKeys = []string{"wbId", "wbAuthor", "wbAuthorId", "authorId", "authorName", "version"}
 
 // wbObjectLimits are the structural limits of a plaintext whiteboard object.
-var wbObjectLimits = DecodeLimits{MaxDepth: WbMaxObjectDepth, MaxTokens: WbMaxObjectTokens}
+var wbObjectLimits = DecodeLimits{MaxDepth: WbObjectDepthMax, MaxTokens: WbObjectTokensMax}
 
 // WbSnapshotGet asks for a full snapshot after a version gap (C to S, "{}").
 type WbSnapshotGet struct{}
@@ -146,9 +146,9 @@ type WbSnapshot struct {
 // WbObjectUpsert creates or replaces an object (C to S).
 //
 // Object is either a plaintext Fabric object or a Sealed wrapper. Plaintext:
-// size (WbMaxObjectBytes, wb.too_large), JSON object, depth, token and item
+// size (WbObjectMaxBytes, wb.too_large), JSON object, depth, token and item
 // bounds, "type" (and every "objects" child) in WbObjectTypes, every "src" a
-// safe image source, strings within WbMaxTextCodePoints, "text" normalised
+// safe image source, strings within WbTextMaxLen, "text" normalised
 // (multi-line), WbReservedKeys stripped. Validate rewrites Object when
 // something was stripped or normalised. Sealed: only the size and the wrapper
 // shape are checked; receivers apply the plaintext rules after decryption.
@@ -162,7 +162,7 @@ func (u *WbObjectUpsert) Validate(v *Validator) error {
 	if err := v.ObjectID("objectId", u.ObjectID); err != nil {
 		return err
 	}
-	sealed, err := v.plainOrSealed("object", u.Object, WbMaxObjectBytes, CodeWBTooLarge, wbObjectLimits)
+	sealed, err := v.plainOrSealed("object", u.Object, WbObjectMaxBytes, CodeWBTooLarge, wbObjectLimits)
 	if err != nil || sealed {
 		return err
 	}
@@ -203,12 +203,12 @@ type WbPointer struct {
 	Active bool    `json:"active"`
 }
 
-// Validate checks that x and y are finite and within +-WbMaxCoordinate.
+// Validate checks that x and y are finite and within +-WbCoordinateMax.
 func (p *WbPointer) Validate(v *Validator) error {
-	if err := v.Float("x", p.X, -WbMaxCoordinate, WbMaxCoordinate); err != nil {
+	if err := v.Float("x", p.X, -WbCoordinateMax, WbCoordinateMax); err != nil {
 		return err
 	}
-	return v.Float("y", p.Y, -WbMaxCoordinate, WbMaxCoordinate)
+	return v.Float("y", p.Y, -WbCoordinateMax, WbCoordinateMax)
 }
 
 // WbActionKind is the sub-action of wb.action.
@@ -277,13 +277,13 @@ type WbVersionResult struct {
 // Validate checks a snapshot part as a receiver would: part numbering, meta
 // only in part 1, the object count and the size bounds of R3 (whole part at most
 // WbSnapshotPartMaxBytes of serialised objects, each object at most
-// WbMaxObjectBytes). It does not look inside the objects. Nothing proportional
+// WbObjectMaxBytes). It does not look inside the objects. Nothing proportional
 // to the input is allocated.
 func (s *WbSnapshot) Validate(v *Validator) error {
 	if s.SnapshotID == "" || len(s.SnapshotID) > 64 || !printableASCII(s.SnapshotID) {
 		return v.Fail("snapshotId", "invalid snapshot id")
 	}
-	if err := v.Count("parts", s.Parts, 1, WbMaxObjects); err != nil {
+	if err := v.Count("parts", s.Parts, 1, WbObjectsMax); err != nil {
 		return err
 	}
 	if err := v.Count("part", s.Part, 1, s.Parts); err != nil {
@@ -297,7 +297,7 @@ func (s *WbSnapshot) Validate(v *Validator) error {
 			return err
 		}
 	}
-	if err := v.Count("objects", len(s.Objects), 0, WbMaxObjects); err != nil {
+	if err := v.Count("objects", len(s.Objects), 0, WbObjectsMax); err != nil {
 		return err
 	}
 	total := 0
@@ -313,7 +313,7 @@ func (s *WbSnapshot) Validate(v *Validator) error {
 		if utf8.RuneCountInString(o.AuthorName) > WbAuthorNameMaxLen {
 			return ov.Fail("authorName", "authorName too long")
 		}
-		if len(o.Object) == 0 || len(o.Object) > WbMaxObjectBytes {
+		if len(o.Object) == 0 || len(o.Object) > WbObjectMaxBytes {
 			return NewError(CodeWBTooLarge, ov.pointer("object"), "object missing or too large")
 		}
 		if total += len(o.Object); total > WbSnapshotPartMaxBytes {
@@ -326,7 +326,7 @@ func (s *WbSnapshot) Validate(v *Validator) error {
 // Validate checks the metadata: object count within the quota and an optional
 // #rrggbb background.
 func (m *WbMeta) Validate(v *Validator) error {
-	if err := v.Count("objectCount", m.ObjectCount, 0, WbMaxObjects); err != nil {
+	if err := v.Count("objectCount", m.ObjectCount, 0, WbObjectsMax); err != nil {
 		return err
 	}
 	if m.BgColor != "" {
@@ -359,20 +359,6 @@ func validBase64Std(s string) bool {
 		}
 	}
 	return true
-}
-
-var wbImageDataPrefixes = []struct {
-	prefix string
-	magic  func(b []byte) bool
-}{
-	{"data:image/png;base64,", func(b []byte) bool { return bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) }},
-	{"data:image/jpeg;base64,", func(b []byte) bool { return bytes.HasPrefix(b, []byte{0xFF, 0xD8, 0xFF}) }},
-	{"data:image/gif;base64,", func(b []byte) bool {
-		return bytes.HasPrefix(b, []byte("GIF87a")) || bytes.HasPrefix(b, []byte("GIF89a"))
-	}},
-	{"data:image/webp;base64,", func(b []byte) bool {
-		return len(b) >= 12 && bytes.Equal(b[:4], []byte("RIFF")) && bytes.Equal(b[8:12], []byte("WEBP"))
-	}},
 }
 
 // isSafeWbImageSrc reports whether s may be the "src" of a whiteboard image: a
@@ -460,7 +446,7 @@ func (w *wbWalker) fail(path, msg string) error {
 // pattern fill) must be safe image sources; "text" is the one free-text member
 // and is normalised; "objects" holds Fabric objects and "clipPath" is one;
 // every other string must not start with a loadable scheme; numbers must be
-// finite and within WbMaxNumber.
+// finite and within WbNumberMax.
 func (w *wbWalker) object(m map[string]any, path string, fabric bool) error {
 	for _, k := range WbReservedKeys {
 		if _, ok := m[k]; ok {
@@ -496,7 +482,7 @@ func (w *wbWalker) object(m map[string]any, path string, fabric bool) error {
 			continue
 		case "text":
 			if s, ok := val.(string); ok {
-				out, err := NormalizeText(s, TextOpts{Max: WbMaxTextCodePoints, Multiline: true})
+				out, err := NormalizeText(s, TextOpts{Max: WbTextMaxLen, Multiline: true})
 				if err != nil {
 					return w.fail(child, "text invalid or too long")
 				}
@@ -521,7 +507,7 @@ func (w *wbWalker) object(m map[string]any, path string, fabric bool) error {
 				continue
 			}
 			if arr, ok := val.([]any); ok {
-				if w.items += len(arr); w.items > WbMaxObjectItems {
+				if w.items += len(arr); w.items > WbObjectItemsMax {
 					return w.fail(child, "too many path commands or points")
 				}
 			}
@@ -564,7 +550,7 @@ func (w *wbWalker) object(m map[string]any, path string, fabric bool) error {
 func (w *wbWalker) value(val any, path string) error {
 	switch x := val.(type) {
 	case string:
-		if len(x) > WbMaxTextCodePoints && utf8.RuneCountInString(x) > WbMaxTextCodePoints {
+		if len(x) > WbTextMaxLen && utf8.RuneCountInString(x) > WbTextMaxLen {
 			return w.fail(path, "string too long")
 		}
 		if hasLoadableScheme(x) {
@@ -572,7 +558,7 @@ func (w *wbWalker) value(val any, path string) error {
 		}
 	case json.Number:
 		f, err := strconv.ParseFloat(string(x), 64)
-		if err != nil || math.IsNaN(f) || math.Abs(f) > WbMaxNumber {
+		if err != nil || math.IsNaN(f) || math.Abs(f) > WbNumberMax {
 			return w.fail(path, "number out of range")
 		}
 	case []any:
@@ -588,21 +574,21 @@ func (w *wbWalker) value(val any, path string) error {
 }
 
 // sanitizeWbObject applies the plaintext rules of 02 section 5.10 to raw (a
-// whiteboard object as transmitted, already at most WbMaxObjectBytes) and
+// whiteboard object as transmitted, already at most WbObjectMaxBytes) and
 // returns the object to store: raw itself when nothing needed changing,
 // otherwise a re-encoding with the reserved keys removed and the text
 // normalised. v addresses the object field.
 //
 // Order of work, so that nothing proportional to hostile input is allocated
 // before the limits are known to hold: size, UTF-8, then one allocation-free
-// scan for depth (WbMaxObjectDepth) and token count (WbMaxObjectTokens), and
+// scan for depth (WbObjectDepthMax) and token count (WbObjectTokensMax), and
 // only then the decode into a tree.
 func sanitizeWbObject(v *Validator, raw []byte) ([]byte, error) {
 	b := trimJSONSpace(raw)
 	if len(b) == 0 || b[0] != '{' {
 		return nil, v.invalid("", "object must be a JSON object")
 	}
-	if len(b) > WbMaxObjectBytes {
+	if len(b) > WbObjectMaxBytes {
 		return nil, NewError(CodeWBTooLarge, v.pointer(""), "object too large")
 	}
 	if !utf8.Valid(b) {
@@ -631,7 +617,7 @@ func sanitizeWbObject(v *Validator, raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, v.invalid("", "object cannot be encoded")
 	}
-	if len(out) > WbMaxObjectBytes {
+	if len(out) > WbObjectMaxBytes {
 		return nil, NewError(CodeWBTooLarge, v.pointer(""), "object too large")
 	}
 	return out, nil

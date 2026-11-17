@@ -130,7 +130,7 @@ func (p *PeerInfo) Validate(v *Validator) error {
 			return err
 		}
 	}
-	if err := v.Int("joinedAt", p.JoinedAt, 0, 1<<62); err != nil {
+	if err := v.Int("joinedAt", p.JoinedAt, 0, maxSafeInteger); err != nil {
 		return err
 	}
 	if !p.Connection.Valid() {

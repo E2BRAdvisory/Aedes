@@ -405,10 +405,10 @@ func TestNormalizeText(t *testing.T) {
 		{"RTL override removed", "ab\u202ecd", TextOpts{Max: 10}, "abcd"},
 		{"all bidi controls removed", "a\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069b", TextOpts{Max: 10}, "ab"},
 		{"Arabic letter mark removed", "a\u061cb", TextOpts{Max: 10}, "ab"},
-		{"combining run of exactly the maximum", "x" + strings.Repeat("\u0301", MaxCombiningRun), TextOpts{Max: 40}, "x" + strings.Repeat("\u0301", MaxCombiningRun)},
-		{"precomposed base at the boundary", "\u00e9" + strings.Repeat("\u0301", MaxCombiningRun-1), TextOpts{Max: 100}, "\u00e9" + strings.Repeat("\u0301", MaxCombiningRun-1)},
-		{"two-non-starter base at the boundary", "\u1e69" + strings.Repeat("\u0301", MaxCombiningRun-2), TextOpts{Max: 100}, "\u1e69" + strings.Repeat("\u0301", MaxCombiningRun-2)},
-		{"several runs each at the maximum", strings.Repeat("x"+strings.Repeat("\u0301", MaxCombiningRun), 3), TextOpts{Max: 200}, strings.Repeat("x"+strings.Repeat("\u0301", MaxCombiningRun), 3)},
+		{"combining run of exactly the maximum", "x" + strings.Repeat("\u0301", CombiningRunMax), TextOpts{Max: 40}, "x" + strings.Repeat("\u0301", CombiningRunMax)},
+		{"precomposed base at the boundary", "\u00e9" + strings.Repeat("\u0301", CombiningRunMax-1), TextOpts{Max: 100}, "\u00e9" + strings.Repeat("\u0301", CombiningRunMax-1)},
+		{"two-non-starter base at the boundary", "\u1e69" + strings.Repeat("\u0301", CombiningRunMax-2), TextOpts{Max: 100}, "\u1e69" + strings.Repeat("\u0301", CombiningRunMax-2)},
+		{"several runs each at the maximum", strings.Repeat("x"+strings.Repeat("\u0301", CombiningRunMax), 3), TextOpts{Max: 200}, strings.Repeat("x"+strings.Repeat("\u0301", CombiningRunMax), 3)},
 		{"a grapheme joiner in the input is preserved", "a\u034fb", TextOpts{Max: 10}, "a\u034fb"},
 		{"zero width removed", "a\u200bb\u200cc\u200dd\u2060e\ufefff", TextOpts{Max: 10}, "abcdef"},
 		{"line and paragraph separators removed", "a\u2028b\u2029c", TextOpts{Max: 10}, "abc"},
@@ -464,7 +464,7 @@ func TestNormalizeTextRejects(t *testing.T) {
 		{"under minimum", "", TextOpts{Min: 1, Max: 5}},
 		{"only stripped chars under minimum", "\u200b\u200b", TextOpts{Min: 1, Max: 5}},
 		{"only spaces under minimum", "   ", TextOpts{Min: 1, Max: 5}},
-		{"combining run one over the maximum", "x" + strings.Repeat("\u0301", MaxCombiningRun+1), TextOpts{Max: 100}},
+		{"combining run one over the maximum", "x" + strings.Repeat("\u0301", CombiningRunMax+1), TextOpts{Max: 100}},
 		{"long combining run", "x" + strings.Repeat("\u0301", 500), TextOpts{Max: 600}},
 		{"run of marks of mixed categories", "x" + strings.Repeat("\u0301\u0903\u20dd", 11), TextOpts{Max: 100}}, // Mn, Mc, Me: 33 marks
 		{"marks that decompose into more non-starters", strings.Repeat("\u0344", 16), TextOpts{Max: 100}},        // 16 code points, 32 after NFD
@@ -478,8 +478,8 @@ func TestNormalizeTextRejects(t *testing.T) {
 		{"surrogate encoded in utf-8", "\xed\xa0\x80", TextOpts{Max: 10}},
 		{"huge string", strings.Repeat("a", 10<<20), TextOpts{Max: 64}},
 		{"huge string of zero width", strings.Repeat("\u200b", 3<<20), TextOpts{Max: 64}},
-		{"over ceiling even when a larger max is requested", strings.Repeat("a", MaxTextCodePoints+1), TextOpts{Max: math.MaxInt}},
-		{"huge string with default ceiling", strings.Repeat("a", MaxTextCodePoints+1), TextOpts{}},
+		{"over ceiling even when a larger max is requested", strings.Repeat("a", TextMaxLen+1), TextOpts{Max: math.MaxInt}},
+		{"huge string with default ceiling", strings.Repeat("a", TextMaxLen+1), TextOpts{}},
 		{"just over limit after trim", " " + strings.Repeat("a", 6) + " ", TextOpts{Max: 5}},
 	}
 	for _, tc := range tests {
@@ -541,7 +541,7 @@ func TestNormalizeTextProperties(t *testing.T) {
 // U+034F after 30 non-starters; instead of diverging from String.prototype.normalize
 // the text is rejected, so the output never has a joiner the input lacked.
 func TestNormalizeTextCombiningRun(t *testing.T) {
-	// The assumption behind MaxCombiningRun: every non-starter is a mark (category M).
+	// The assumption behind CombiningRunMax: every non-starter is a mark (category M).
 	for r := rune(0); r <= unicode.MaxRune; r++ {
 		if r >= 0xD800 && r <= 0xDFFF {
 			continue
@@ -556,13 +556,13 @@ func TestNormalizeTextCombiningRun(t *testing.T) {
 	}
 	// Exhaustive sweep: every base (including precomposed ones that carry non-starters of
 	// their own) followed by n copies of a mark, for n around the limit. The text is
-	// accepted exactly when its NFD form has a run of at most MaxCombiningRun marks, and an
+	// accepted exactly when its NFD form has a run of at most CombiningRunMax marks, and an
 	// accepted text never gains a joiner.
 	sweepBases := []string{"x", "\u00e9", "\u1e69", "\u01d6", "\u0f73", "\u1ebf", "\u1112\u1161", "\ud55c"}
 	sweepMarks := []string{"\u0301", "\u0323", "\u0344", "\u0903", "\u20dd", "\u0f71"}
 	for _, base := range sweepBases {
 		for _, mark := range sweepMarks {
-			for n := 0; n <= MaxCombiningRun+6; n++ {
+			for n := 0; n <= CombiningRunMax+6; n++ {
 				in := base + strings.Repeat(mark, n)
 				out, err := NormalizeText(in, TextOpts{Max: 100})
 				nfdRun, cur := 0, 0
@@ -580,7 +580,7 @@ func TestNormalizeTextCombiningRun(t *testing.T) {
 					}
 				}
 				hangul := strings.ContainsAny(base, "\u1112\ud55c") // x/text also counts Hangul jamo: it may reject earlier
-				switch want := nfdRun <= MaxCombiningRun; {
+				switch want := nfdRun <= CombiningRunMax; {
 				case !want && err == nil:
 					t.Fatalf("%+q (n=%d): accepted with NFD run %d", in, n, nfdRun)
 				case want && err != nil && !hangul:
@@ -745,14 +745,14 @@ func TestSafeURLImageSrc(t *testing.T) {
 		"https://[2606:4700:4700::1111]/a.png",
 		longPath,
 		tinyImage("png"), tinyImage("jpeg"), tinyImage("webp"),
-		pngBig(AvatarMaxDataURLLen),
+		pngBig(AvatarDataURLMaxLen),
 	}
 	for _, s := range valid {
 		if !IsSafeImageSrc(s) {
 			t.Errorf("IsSafeImageSrc(%.80q) = false", s)
 		}
 	}
-	if n := len(pngBig(AvatarMaxDataURLLen)); n > AvatarMaxDataURLLen || n < AvatarMaxDataURLLen-8 {
+	if n := len(pngBig(AvatarDataURLMaxLen)); n > AvatarDataURLMaxLen || n < AvatarDataURLMaxLen-8 {
 		t.Fatalf("test fixture has %d bytes", n)
 	}
 
@@ -773,7 +773,7 @@ func TestSafeURLImageSrc(t *testing.T) {
 		"webp short":           "data:image/webp;base64," + base64.StdEncoding.EncodeToString([]byte("RIFF")),
 		"bad base64":           "data:image/png;base64,!!!!",
 		"empty payload":        "data:image/png;base64,",
-		"data too big":         pngBig(AvatarMaxDataURLLen + 8),
+		"data too big":         pngBig(AvatarDataURLMaxLen + 8),
 		"whitespace in data":   "data:image/png;base64,iVBORw0K GgoAAAAA",
 		"newline in data":      "data:image/png;base64,iVBORw0K\nGgoAAAAA",
 		"data prefix only":     "data:",
@@ -936,7 +936,7 @@ func TestEnvelopeSealedValidate(t *testing.T) {
 		{"ct empty", mut(func(s *Sealed) { s.CT = "" }), 0, CodeProtocolInvalidPayload, "/payload/body/ct"},
 		{"ct bad alphabet", mut(func(s *Sealed) { s.CT = strings.Repeat("*", 40) }), 0, CodeProtocolInvalidPayload, "/payload/body/ct"},
 		{"ct over type limit", mut(func(s *Sealed) { s.CT = sealedFixture(12, 100).CT }), 50, CodeProtocolTooLarge, "/payload/body/ct"},
-		{"ct over global cap", mut(func(s *Sealed) { s.CT = strings.Repeat("A", MaxSealedCTChars+1) }), 0, CodeProtocolTooLarge, "/payload/body/ct"},
+		{"ct over global cap", mut(func(s *Sealed) { s.CT = strings.Repeat("A", SealedCTMaxChars+1) }), 0, CodeProtocolTooLarge, "/payload/body/ct"},
 		{"kid too short", mut(func(s *Sealed) { s.KID = "a1b2c3d" }), 0, CodeProtocolInvalidPayload, "/payload/body/kid"},
 		{"kid too long", mut(func(s *Sealed) { s.KID = "a1b2c3d4e" }), 0, CodeProtocolInvalidPayload, "/payload/body/kid"},
 		{"kid uppercase", mut(func(s *Sealed) { s.KID = "A1B2C3D4" }), 0, CodeProtocolInvalidPayload, "/payload/body/kid"},

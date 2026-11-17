@@ -25,10 +25,10 @@ func TestPayloadsRoomJoin(t *testing.T) {
 		{"displayName empty", t02Mut(t, j, "displayName", ""), "/payload/displayName", ""},
 		{"displayName missing", t02Mut(t, j, "displayName", t02Del{}), "/payload/displayName", ""},
 		{"displayName whitespace only", t02Mut(t, j, "displayName", " \t \u200b "), "/payload/displayName", ""},
-		{"displayName 64", t02Mut(t, j, "displayName", t02Repeat("n", 64)), "", ""},
-		{"displayName 65", t02Mut(t, j, "displayName", t02Repeat("n", 65)), "/payload/displayName", ""},
-		{"displayName 64 astral code points", t02Mut(t, j, "displayName", t02Repeat("\U0001F600", 64)), "", ""},
-		{"displayName 65 astral code points", t02Mut(t, j, "displayName", t02Repeat("\U0001F600", 65)), "/payload/displayName", ""},
+		{"displayName 64", t02Mut(t, j, "displayName", repeatStr("n", 64)), "", ""},
+		{"displayName 65", t02Mut(t, j, "displayName", repeatStr("n", 65)), "/payload/displayName", ""},
+		{"displayName 64 astral code points", t02Mut(t, j, "displayName", repeatStr("\U0001F600", 64)), "", ""},
+		{"displayName 65 astral code points", t02Mut(t, j, "displayName", repeatStr("\U0001F600", 65)), "/payload/displayName", ""},
 		{"displayName only a bidi override", t02Mut(t, j, "displayName", "\u202e"), "/payload/displayName", ""},
 		{"displayName with newline is single line", t02Mut(t, j, "displayName", "a\nb"), "", ""},
 
@@ -39,27 +39,27 @@ func TestPayloadsRoomJoin(t *testing.T) {
 		{"avatar javascript url", t02Mut(t, j, "avatar", "javascript:alert(1)"), "/payload/avatar", ""},
 		{"avatar private ip literal", t02Mut(t, j, "avatar", "https://10.0.0.1/a.png"), "/payload/avatar", ""},
 		{"avatar loopback", t02Mut(t, j, "avatar", "https://localhost/a.png"), "/payload/avatar", ""},
-		{"avatar over 2048", t02Mut(t, j, "avatar", "https://example.com/"+t02Repeat("a", 2040)), "/payload/avatar", ""},
+		{"avatar over 2048", t02Mut(t, j, "avatar", "https://example.com/"+repeatStr("a", 2040)), "/payload/avatar", ""},
 		{"avatar data url with wrong magic", t02Mut(t, j, "avatar", "data:image/png;base64,AAAA"), "/payload/avatar", ""},
 
 		{"clientUuid uppercase is any-case valid", t02Mut(t, j, "clientUuid", strings.ToUpper(t02UUID4)), "", ""},
 		{"clientUuid missing", t02Mut(t, j, "clientUuid", t02Del{}), "/payload/clientUuid", ""},
 		{"clientUuid not a uuid", t02Mut(t, j, "clientUuid", "not-a-uuid"), "/payload/clientUuid", ""},
 		{"clientUuid with braces", t02Mut(t, j, "clientUuid", "{"+t02UUID4+"}"), "/payload/clientUuid", ""},
-		{"clientUuid 100 chars", t02Mut(t, j, "clientUuid", t02UUID4+t02Repeat("0", 64)), "/payload/clientUuid", ""},
+		{"clientUuid 100 chars", t02Mut(t, j, "clientUuid", t02UUID4+repeatStr("0", 64)), "/payload/clientUuid", ""},
 
-		{"password 128 bytes", t02Mut(t, j, "password", t02Repeat("p", 128)), "", ""},
-		{"password 129 bytes", t02Mut(t, j, "password", t02Repeat("p", 129)), "/payload/password", ""},
-		{"password 64 two-byte chars is 128 bytes", t02Mut(t, j, "password", t02Repeat("è", 64)), "", ""},
-		{"password 65 two-byte chars is 130 bytes", t02Mut(t, j, "password", t02Repeat("è", 65)), "/payload/password", ""},
+		{"password 128 bytes", t02Mut(t, j, "password", repeatStr("p", 128)), "", ""},
+		{"password 129 bytes", t02Mut(t, j, "password", repeatStr("p", 129)), "/payload/password", ""},
+		{"password 64 two-byte chars is 128 bytes", t02Mut(t, j, "password", repeatStr("è", 64)), "", ""},
+		{"password 65 two-byte chars is 130 bytes", t02Mut(t, j, "password", repeatStr("è", 65)), "/payload/password", ""},
 
-		{"breakoutTicket 2048", t02Mut(t, j, "breakoutTicket", "a."+t02Repeat("b", 2044)+".c"), "", ""},
-		{"breakoutTicket 2049", t02Mut(t, j, "breakoutTicket", "a."+t02Repeat("b", 2045)+".c"), "/payload/breakoutTicket", ""},
+		{"breakoutTicket 2048", t02Mut(t, j, "breakoutTicket", "a."+repeatStr("b", 2044)+".c"), "", ""},
+		{"breakoutTicket 2049", t02Mut(t, j, "breakoutTicket", "a."+repeatStr("b", 2045)+".c"), "/payload/breakoutTicket", ""},
 		{"breakoutTicket not a jwt", t02Mut(t, j, "breakoutTicket", "token"), "/payload/breakoutTicket", ""},
 		{"breakoutTicket with space", t02Mut(t, j, "breakoutTicket", "a.b.c d"), "/payload/breakoutTicket", ""},
 
-		{"client os 65", t02Mut(t, j, "client.os", t02Repeat("o", 65)), "/payload/client/os", ""},
-		{"client browser 65", t02Mut(t, j, "client.browser", t02Repeat("b", 65)), "/payload/client/browser", ""},
+		{"client os 65", t02Mut(t, j, "client.os", repeatStr("o", 65)), "/payload/client/os", ""},
+		{"client browser 65", t02Mut(t, j, "client.browser", repeatStr("b", 65)), "/payload/client/browser", ""},
 		{"client device unknown", t02Mut(t, j, "client.device", "tv"), "/payload/client/device", ""},
 		{"client device mobile", t02Mut(t, j, "client.device", "mobile"), "", ""},
 		{"media is an object", t02Mut(t, j, "media", true), "-", ""},
@@ -138,7 +138,22 @@ func t02Joined() RoomJoined {
 		Peers: []PeerInfo{t02PeerInfo(t02Peer2, 1794825601000), t02PeerInfo(t02Peer3, 1794825601000)},
 		Room:  RoomState{MaxParticipants: 8, CreatedAt: 1794825600000, HostID: t02Peer1},
 		ICE:   ICEConfig{Servers: []ICEServer{{URLs: []string{"stun:turn.example.com:3478"}}}, TransportPolicy: ICEPolicyAll, ExpiresAt: 1794868800000},
-		Polls: []PollView{},
+		Polls: []PollView{{
+			ID: t03ID(1), Question: "Lunch?", Open: true, CreatedAt: 1794825650000, CreatorName: "Ann", IsMine: true, MyVote: 1, TotalVotes: 2,
+			Options: []PollOptionView{{Text: "Pizza", Votes: 1, Voters: []string{"Ann"}}, {Text: "Sushi", Votes: 1, Voters: []string{"Bob"}}},
+		}},
+		Wb: WbMeta{Version: 7, ObjectCount: 3, BgColor: "#ffffff", Open: true},
+		Annotations: AnnotationsState{
+			Disabled: []string{t02Peer2},
+			Shapes: []StoredShape{{
+				ScreenOwnerID: t02Peer2, AnnotationID: "s1", DrawerID: t02Peer3,
+				Shape: Sealable(`{"tool":"pencil","color":"#ff0000","width":0.01,"points":[{"x":0.1,"y":0.2},{"x":0.3,"y":0.4}]}`),
+			}},
+			Texts: []StoredText{{ScreenOwnerID: t02Peer2, AnnotationID: "t1", DrawerID: t02Peer3, Text: Sealable(t03Sealed)}},
+		},
+		Player:   &PlayerState{URL: "https://media.example.com/clip.mp4", OpenedBy: t02Peer1, OpenedAt: 1794825700000},
+		Breakout: &BreakoutState{Active: true, IsManager: true, Now: 1794825800000, IsMain: true, EndsAt: 1794829400000, AllowReturn: true, Rooms: []BreakoutRoomView{{Index: 0, Name: "Room 1", Members: []BreakoutMember{{PeerID: t02Peer2, DisplayName: "Bob"}}}}},
+		AIPolicy: AIPolicy{Enabled: true, BroadcastAllowed: true, PrivateAllowed: true, BroadcastProviders: []AIPolicyProvider{{ID: "ollama", Name: "Ollama", DefaultModel: "llama3", Models: []string{"llama3"}}}},
 		APIToken: APITokenGrant{
 			APIToken: t02JWT, ExpiresAt: 1794826500000,
 		},
@@ -164,9 +179,27 @@ func TestPayloadsRoomJoined(t *testing.T) {
 		{"peer invalid", t02Mut(t, r, "peers.1.displayName", ""), "/payload/peers/1/displayName", ""},
 		{"ice invalid", t02Mut(t, r, "ice.transportPolicy", "x"), "/payload/ice/transportPolicy", ""},
 		{"polls null", t02Mut(t, r, "polls", nil), "/payload/polls", ""},
+		{"valid without breakout, player and polls", t02Mut(t, r, "breakout", t02Del{}, "player", t02Del{}, "polls", []any{}), "", ""},
+		{"poll invalid", t02Mut(t, r, "polls.0.question", ""), "/payload/polls/0/question", ""},
+		{"poll anonymous with voters", t02Mut(t, r, "polls.0.anonymous", true), "/payload/polls/0/options/0/voters", ""},
+		{"breakout invalid", t02Mut(t, r, "breakout.rooms.0.members.0.peerId", "x"), "/payload/breakout/rooms/0/members/0/peerId", ""},
+		{"breakout room index", t02Mut(t, r, "breakout.rooms.0.index", 20), "/payload/breakout/rooms/0/index", ""},
+		{"wb invalid", t02Mut(t, r, "wb.bgColor", "red"), "/payload/wb/bgColor", ""},
+		{"wb over the object quota", t02Mut(t, r, "wb.objectCount", WbObjectsMax+1), "/payload/wb/objectCount", ""},
+		{"annotations null lists", t02Mut(t, r, "annotations.shapes", nil), "/payload/annotations/shapes", ""},
+		{"annotations bad owner", t02Mut(t, r, "annotations.disabled", []any{"x"}), "/payload/annotations/disabled/0", ""},
+		{"annotations bad annotation id", t02Mut(t, r, "annotations.shapes.0.annotationId", "a b"), "/payload/annotations/shapes/0/annotationId", ""},
+		{"annotations stored text is null", t02Mut(t, r, "annotations.texts.0.text", nil), "/payload/annotations/texts/0/text", ""},
+		{"player invalid url", t02Mut(t, r, "player.url", "http://localhost/x.mp4"), "/payload/player/url", ""},
+		{"player invalid opener", t02Mut(t, r, "player.openedBy", "x"), "/payload/player/openedBy", ""},
+		{"aiPolicy providers null", t02Mut(t, r, "aiPolicy.broadcastProviders", nil), "/payload/aiPolicy/broadcastProviders", ""},
+		{"aiPolicy models null", t02Mut(t, r, "aiPolicy.broadcastProviders.0.models", nil), "/payload/aiPolicy/broadcastProviders/0/models", ""},
+		{"valid aiPolicy with provider names the spec does not restrict", t02Mut(t, r, "aiPolicy.broadcastProviders.0.defaultModel", "my model", "aiPolicy.broadcastProviders.0.models", []any{"my model", "other/model:7b"}, "aiPolicy.broadcastProviders.0.id", repeatStr("p", AIProviderIDMaxLen+1)), "", ""},
+		{"valid with negative times and a counts mismatch (derived rules only)", t02Mut(t, r, "player.openedAt", -1, "breakout.now", -1, "polls.0.totalVotes", 9, "polls.0.myVote", 7), "", ""},
+		{"valid annotation bodies of any size (derived rule only)", t02Mut(t, r, "annotations.texts.0.text", repeatStr("a", DefaultMessageMaxBytes)), "", ""},
 		{"lobby entry invalid", t02Mut(t, r, "lobby", []any{map[string]any{"peerId": "x", "displayName": "Ann", "waitingSince": 1}}), "/payload/lobby/0/peerId", ""},
 		{"captions invalid", t02Mut(t, r, "captions", map[string]any{"active": true, "language": "it", "engine": "x", "requestedBy": t02Peer1}), "/payload/captions/engine", ""},
-		{"recordingNotice text too long", t02Mut(t, r, "recordingNotice", map[string]any{"active": true, "text": t02Repeat("r", 301)}), "/payload/recordingNotice/text", ""},
+		{"recordingNotice text too long", t02Mut(t, r, "recordingNotice", map[string]any{"active": true, "text": repeatStr("r", 301)}), "/payload/recordingNotice/text", ""},
 	})
 }
 
@@ -178,7 +211,7 @@ func TestPayloadsRoomDenied(t *testing.T) {
 		{"every reason is accepted", `{"reason":"invalid_room"}`, "", ""},
 		{"reason unknown", t02Mut(t, d, "reason", "nope"), "/payload/reason", ""},
 		{"reason missing", `{}`, "/payload/reason", ""},
-		{"detail 64", t02Mut(t, d, "detail", t02Repeat("d", 64)), "", ""},
+		{"detail 64", t02Mut(t, d, "detail", repeatStr("d", 64)), "", ""},
 		{"retryAfterMs negative", t02Mut(t, d, "retryAfterMs", -1), "/payload/retryAfterMs", ""},
 		{"loginUrl absolute", t02Mut(t, d, "loginUrl", "https://evil.example/login"), "/payload/loginUrl", ""},
 		{"loginUrl protocol relative", t02Mut(t, d, "loginUrl", "//evil.example/login"), "/payload/loginUrl", ""},
@@ -212,7 +245,7 @@ func TestPayloadsRoomMembershipPushes(t *testing.T) {
 		{"connection", mk(`{"connection":"reconnecting"}`), "", ""},
 		{"peerId invalid", `{"peerId":"x","changes":{"role":"guest"}}`, "/payload/peerId", ""},
 		{"displayName empty", mk(`{"displayName":""}`), "/payload/changes/displayName", ""},
-		{"displayName 65", mk(`{"displayName":"` + t02Repeat("n", 65) + `"}`), "/payload/changes/displayName", ""},
+		{"displayName 65", mk(`{"displayName":"` + repeatStr("n", 65) + `"}`), "/payload/changes/displayName", ""},
 		{"avatar unsafe", mk(`{"avatar":"http://example.com/a.png"}`), "/payload/changes/avatar", ""},
 		{"role unknown", mk(`{"role":"owner"}`), "/payload/changes/role", ""},
 		{"connection unknown", mk(`{"connection":"offline"}`), "/payload/changes/connection", ""},
@@ -225,7 +258,7 @@ func TestPayloadsRoomMembershipPushes(t *testing.T) {
 		{"joinLocked and lobbyEnabled", `{"joinLocked":true,"lobbyEnabled":false}`, "", ""},
 		{"hostId invalid", `{"hostId":"x"}`, "/payload/hostId", ""},
 		{"by invalid", `{"locked":true,"by":"x"}`, "/payload/by", ""},
-		{"byName 65", `{"locked":true,"byName":"` + t02Repeat("n", 65) + `"}`, "/payload/byName", ""},
+		{"byName 65", `{"locked":true,"byName":"` + repeatStr("n", 65) + `"}`, "/payload/byName", ""},
 	})
 }
 
@@ -239,18 +272,18 @@ func TestPayloadsRoomControl(t *testing.T) {
 	})
 	t02Check[RoomLock](t, []t02Case{
 		{"valid", `{"password":"s3cret"}`, "", ""},
-		{"128 bytes", `{"password":"` + t02Repeat("p", 128) + `"}`, "", ""},
+		{"128 bytes", `{"password":"` + repeatStr("p", 128) + `"}`, "", ""},
 		{"empty", `{"password":""}`, "/payload/password", ""},
 		{"missing", `{}`, "/payload/password", ""},
-		{"129 bytes", `{"password":"` + t02Repeat("p", 129) + `"}`, "/payload/password", ""},
+		{"129 bytes", `{"password":"` + repeatStr("p", 129) + `"}`, "/payload/password", ""},
 	})
 	t02Check[RoomUnlock](t, []t02Case{{"empty", `{}`, "", ""}})
 	t02Check[RoomJoinLockSet](t, []t02Case{{"on", `{"enabled":true}`, "", ""}, {"off", `{"enabled":false}`, "", ""}, {"not a bool", `{"enabled":"yes"}`, "-", ""}})
 	t02Check[RoomPasswordCheck](t, []t02Case{
 		{"valid", `{"password":"pw"}`, "", ""},
 		{"empty probe", `{"password":""}`, "", ""},
-		{"128 bytes", `{"password":"` + t02Repeat("p", 128) + `"}`, "", ""},
-		{"129 bytes", `{"password":"` + t02Repeat("p", 129) + `"}`, "/payload/password", ""},
+		{"128 bytes", `{"password":"` + repeatStr("p", 128) + `"}`, "", ""},
+		{"129 bytes", `{"password":"` + repeatStr("p", 129) + `"}`, "/payload/password", ""},
 	})
 	t02Check[RoomPasswordCheckResult](t, []t02Case{
 		{"locked and ok", `{"locked":true,"ok":true}`, "", ""},
@@ -329,6 +362,17 @@ func TestPayloadsRoomJoinedInvariants(t *testing.T) {
 		{"room invalid", t02Mut(t, r, "room.maxParticipants", 0), "/payload/room/maxParticipants", ""},
 		{"lobby sent to a guest", t02Mut(t, r, "self.role", "guest", "lobby", []any{map[string]any{"peerId": t02Peer3, "displayName": "Ann", "waitingSince": 1, "authenticated": false}}), "/payload/lobby", ""},
 		{"apiToken invalid", t02Mut(t, r, "apiToken.apiToken", "x"), "/payload/apiToken/apiToken", ""},
+		{"poll id is not a UUIDv7", t02Mut(t, r, "polls.0.id", "p1"), "/payload/polls/0/id", ""},
+		{"poll myVote is not an option", t02Mut(t, r, "polls.0.myVote", 2), "/payload/polls/0/myVote", ""},
+		{"poll creation time over the integer range", t02Mut(t, r, "polls.0.createdAt", float64(maxSafeInteger)*2), "/payload/polls/0/createdAt", ""},
+		{"player open time negative", t02Mut(t, r, "player.openedAt", -1), "/payload/player/openedAt", ""},
+		{"breakout time negative", t02Mut(t, r, "breakout.endsAt", -1), "/payload/breakout/endsAt", ""},
+		{"aiPolicy provider id too long", t02Mut(t, r, "aiPolicy.broadcastProviders.0.id", repeatStr("p", AIProviderIDMaxLen+1)), "/payload/aiPolicy/broadcastProviders/0/id", ""},
+		{"aiPolicy provider id empty", t02Mut(t, r, "aiPolicy.broadcastProviders.0.id", ""), "/payload/aiPolicy/broadcastProviders/0/id", ""},
+		{"aiPolicy model too long", t02Mut(t, r, "aiPolicy.broadcastProviders.0.models", []any{repeatStr("m", AIModelMaxLen+1)}), "/payload/aiPolicy/broadcastProviders/0/models/0", ""},
+		{"aiPolicy model name with a space is fine", t02Mut(t, r, "aiPolicy.broadcastProviders.0.defaultModel", "my model"), "", ""},
+		{"annotation stored text too large", t02Mut(t, r, "annotations.texts.0.text", repeatStr("a", DefaultMessageMaxBytes)), "/payload/annotations/texts/0/text", CodeProtocolTooLarge},
+		{"poll totalVotes differs from the votes", t02Mut(t, r, "polls.0.totalVotes", 5), "/payload/polls/0/totalVotes", ""},
 	})
 }
 
@@ -337,9 +381,9 @@ func TestPayloadsRoomDeniedInvariants(t *testing.T) {
 	d := RoomDenied{Reason: DenyLocked, Detail: "password_blocked", RetryAfterMs: 900000}
 	t02CheckInv[RoomDenied](t, []t02Case{
 		{"valid", t02Mut(t, d), "", ""},
-		{"detail 64", t02Mut(t, d, "detail", t02Repeat("d", 64)), "", ""},
+		{"detail 64", t02Mut(t, d, "detail", repeatStr("d", 64)), "", ""},
 		{"detail uppercase", t02Mut(t, d, "detail", "Password"), "/payload/detail", ""},
-		{"detail 65", t02Mut(t, d, "detail", t02Repeat("d", 65)), "/payload/detail", ""},
+		{"detail 65", t02Mut(t, d, "detail", repeatStr("d", 65)), "/payload/detail", ""},
 	})
 }
 

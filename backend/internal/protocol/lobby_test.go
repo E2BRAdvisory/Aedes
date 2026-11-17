@@ -9,7 +9,7 @@ func TestPayloadsLobby(t *testing.T) {
 		{"valid with avatar", t02Mut(t, e, "avatar", "https://example.com/a.webp"), "", ""},
 		{"peerId invalid", t02Mut(t, e, "peerId", "x"), "/payload/peerId", ""},
 		{"displayName empty", t02Mut(t, e, "displayName", ""), "/payload/displayName", ""},
-		{"displayName 65", t02Mut(t, e, "displayName", t02Repeat("n", 65)), "/payload/displayName", ""},
+		{"displayName 65", t02Mut(t, e, "displayName", repeatStr("n", 65)), "/payload/displayName", ""},
 		{"avatar unsafe", t02Mut(t, e, "avatar", "javascript:alert(1)"), "/payload/avatar", ""},
 		{"waitingSince zero", t02Mut(t, e, "waitingSince", 0), "/payload/waitingSince", ""},
 	})

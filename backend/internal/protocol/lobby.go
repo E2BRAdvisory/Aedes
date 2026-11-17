@@ -24,7 +24,7 @@ func (e *LobbyEntry) Validate(v *Validator) error {
 	if err := v.Avatar("avatar", e.Avatar); err != nil {
 		return err
 	}
-	return v.Int("waitingSince", e.WaitingSince, 1, 1<<62)
+	return v.Int("waitingSince", e.WaitingSince, 1, maxSafeInteger)
 }
 
 // LobbyWaiting is the typed response to room.join of a session that must wait (S to C).
@@ -38,7 +38,7 @@ func (w *LobbyWaiting) Validate(v *Validator) error {
 	if err := v.Int("position", int64(w.Position), 1, 1<<31-1); err != nil {
 		return err
 	}
-	return v.Int("since", w.Since, 1, 1<<62)
+	return v.Int("since", w.Since, 1, maxSafeInteger)
 }
 
 // LobbyAdmitted tells a waiting session it was admitted (S to C push, followed by room.joined).

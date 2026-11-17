@@ -43,8 +43,10 @@ const (
 
 	// BreakoutIDPattern matches "<mainRoomId>~b<n>-<12 hex>" (n in 1..20).
 	BreakoutIDPattern = `^[A-Za-z0-9][A-Za-z0-9._\-]{0,63}~b([1-9]|1[0-9]|20)-[0-9a-f]{12}$`
-	// BreakoutMaxIndex is the highest breakout index n.
-	BreakoutMaxIndex = 20
+	// BreakoutRoomsMax is the highest number of rooms of a breakout session and
+	// so the highest n of a breakout room id (02 section 5.16); the regular
+	// expression above spells the same 20.
+	BreakoutRoomsMax = 20
 	// BreakoutSuffixLen is the length of the random hex suffix.
 	BreakoutSuffixLen = 12
 
@@ -175,7 +177,7 @@ func IsMainRoomID(s string) bool { return roomIDShape(s) && !IsReservedRoomID(s)
 // BreakoutRef is the parsed form of a breakout room id.
 type BreakoutRef struct {
 	Main   string // main room id
-	Index  int    // 1..BreakoutMaxIndex
+	Index  int    // 1..BreakoutRoomsMax
 	Suffix string // 12 lowercase hex
 }
 
@@ -198,7 +200,7 @@ func ParseBreakoutID(s string) (BreakoutRef, bool) {
 		return BreakoutRef{}, false
 	}
 	n, err := strconv.Atoi(digits)
-	if err != nil || n < 1 || n > BreakoutMaxIndex {
+	if err != nil || n < 1 || n > BreakoutRoomsMax {
 		return BreakoutRef{}, false
 	}
 	return BreakoutRef{Main: main, Index: n, Suffix: suffix}, true
@@ -288,14 +290,14 @@ func IsHexColor(s string) bool { return len(s) == 7 && s[0] == '#' && allBytes(s
 
 // ---- Text normalisation (02 section 2.7) ---------------------------------
 
-// MaxTextCodePoints is the absolute ceiling of any text field: it applies when
+// TextMaxLen is the absolute ceiling of any text field: it applies when
 // TextOpts.Max is unset and clamps larger values.
-const MaxTextCodePoints = 100_000
+const TextMaxLen = 100_000
 
 // TextOpts configures NormalizeText.
 type TextOpts struct {
 	Min       int  // minimum length in code points after normalisation (0: empty allowed)
-	Max       int  // maximum length in code points; <= 0 or above MaxTextCodePoints means MaxTextCodePoints
+	Max       int  // maximum length in code points; <= 0 or above TextMaxLen means TextMaxLen
 	Multiline bool // keep "\n" and "\t" (chat, broadcast messages, captions, text annotations)
 }
 
@@ -322,7 +324,7 @@ func stripped(r rune, multiline bool) bool {
 	return false
 }
 
-// MaxCombiningRun is the longest run of consecutive combining marks (Unicode
+// CombiningRunMax is the longest run of consecutive combining marks (Unicode
 // category M: Mn, Mc, Me) that NormalizeText accepts, counted on the NFD form.
 //
 // Why: golang.org/x/text applies the Stream-Safe Text Format and inserts U+034F
@@ -346,14 +348,14 @@ func stripped(r rune, multiline bool) bool {
 // Residual difference: Go uses the Unicode 15.0 tables of x/text, Node 24 uses
 // Unicode 16.0. They can disagree only on marks of scripts added in Unicode 16
 // (category and combining class of those code points).
-const MaxCombiningRun = 30
+const CombiningRunMax = 30
 
 func exceedsCombiningRun(s string) bool {
 	run := 0
 	for _, r := range s {
 		if unicode.Is(unicode.M, r) {
 			run++
-			if run > MaxCombiningRun {
+			if run > CombiningRunMax {
 				return true
 			}
 		} else {
@@ -377,10 +379,10 @@ func exceedsCombiningRun(s string) bool {
 //     separated a base from a combining mark can create a new composition, and
 //     this keeps the function idempotent;
 //  6. reject if the NFD form of the result of step 5 has more than
-//     MaxCombiningRun consecutive code points of category M (JS:
+//     CombiningRunMax consecutive code points of category M (JS:
 //     /\p{M}{31,}/u.test(s.normalize("NFD")); the text itself stays NFC), or if
 //     the number of U+034F code points differs from the input's (Go only: see
-//     MaxCombiningRun);
+//     CombiningRunMax);
 //  7. trim Unicode white space at both ends (Go strings.TrimSpace);
 //  8. reject if the length in code points is above Max or below Min.
 //
@@ -389,8 +391,8 @@ func exceedsCombiningRun(s string) bool {
 // that was not in the input.
 func NormalizeText(s string, o TextOpts) (string, error) {
 	maxLen := o.Max
-	if maxLen <= 0 || maxLen > MaxTextCodePoints {
-		maxLen = MaxTextCodePoints
+	if maxLen <= 0 || maxLen > TextMaxLen {
+		maxLen = TextMaxLen
 	}
 	// Bound the work before touching the string: even if most characters are
 	// stripped, 16 bytes per allowed code point is generous.
@@ -438,7 +440,7 @@ func NormalizeText(s string, o TextOpts) (string, error) {
 // Limits of image and media URLs.
 const (
 	URLMaxLen           = 2048     // https avatar URL, media URL
-	AvatarMaxDataURLLen = 48 << 10 // whole data: URL, in bytes
+	AvatarDataURLMaxLen = 48 << 10 // whole data: URL, in bytes
 )
 
 // printableASCII reports whether every byte is in 0x21..0x7E (no spaces, controls or non-ASCII).
@@ -446,16 +448,28 @@ func printableASCII(s string) bool {
 	return allBytes(s, func(c byte) bool { return c > 0x20 && c < 0x7F })
 }
 
-var imageDataPrefixes = []struct {
+// imageDataPrefix is a data URL prefix of an accepted raster image type with the
+// check of the magic number of its decoded bytes.
+type imageDataPrefix struct {
 	prefix string
 	magic  func(b []byte) bool
-}{
-	{"data:image/png;base64,", func(b []byte) bool { return bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) }},
-	{"data:image/jpeg;base64,", func(b []byte) bool { return bytes.HasPrefix(b, []byte{0xFF, 0xD8, 0xFF}) }},
-	{"data:image/webp;base64,", func(b []byte) bool {
-		return len(b) >= 12 && bytes.Equal(b[:4], []byte("RIFF")) && bytes.Equal(b[8:12], []byte("WEBP"))
-	}},
 }
+
+// The raster image types and their magic numbers. SVG is never accepted. The
+// avatar accepts imageDataPrefixes, a whiteboard image wbImageDataPrefixes.
+var (
+	imagePNG = imageDataPrefix{"data:image/png;base64,", func(b []byte) bool { return bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) }}
+	imageJPG = imageDataPrefix{"data:image/jpeg;base64,", func(b []byte) bool { return bytes.HasPrefix(b, []byte{0xFF, 0xD8, 0xFF}) }}
+	imageGIF = imageDataPrefix{"data:image/gif;base64,", func(b []byte) bool {
+		return bytes.HasPrefix(b, []byte("GIF87a")) || bytes.HasPrefix(b, []byte("GIF89a"))
+	}}
+	imageWebP = imageDataPrefix{"data:image/webp;base64,", func(b []byte) bool {
+		return len(b) >= 12 && bytes.Equal(b[:4], []byte("RIFF")) && bytes.Equal(b[8:12], []byte("WEBP"))
+	}}
+
+	imageDataPrefixes   = []imageDataPrefix{imagePNG, imageJPG, imageWebP}
+	wbImageDataPrefixes = []imageDataPrefix{imagePNG, imageJPG, imageGIF, imageWebP}
+)
 
 // parseWebURL parses an absolute http(s) URL with a host and no credentials.
 func parseWebURL(s string, schemes ...string) (*url.URL, bool) {
@@ -482,7 +496,7 @@ func parseWebURL(s string, schemes ...string) (*url.URL, bool) {
 // every other scheme are refused.
 func IsSafeImageSrc(s string) bool {
 	if strings.HasPrefix(s, "data:") {
-		if len(s) > AvatarMaxDataURLLen || !printableASCII(s) {
+		if len(s) > AvatarDataURLMaxLen || !printableASCII(s) {
 			return false
 		}
 		for _, p := range imageDataPrefixes {
@@ -597,20 +611,20 @@ const (
 	SealedIVBytes   = 12
 	SealedTagBytes  = 16
 	SealedKIDLen    = 8
-	// MaxSealedCTChars caps the encoded ciphertext when no per-type limit is given
+	// SealedCTMaxChars caps the encoded ciphertext when no per-type limit is given
 	// (the largest per-type envelope limit, transcribe.request, is 1 MiB).
-	MaxSealedCTChars = 1 << 20
+	SealedCTMaxChars = 1 << 20
 )
 
 // Validate checks the Sealed shape only: algorithm, 12-byte IV, ciphertext at
 // least one GCM tag long and at most maxCT encoded characters (<= 0 selects
-// MaxSealedCTChars), optional 8-hex kid. v addresses the sealed field.
+// SealedCTMaxChars), optional 8-hex kid. v addresses the sealed field.
 func (s *Sealed) Validate(v *Validator, maxCT int) error {
 	if s == nil {
 		return v.invalid("", "sealed value missing")
 	}
 	if maxCT <= 0 {
-		maxCT = MaxSealedCTChars
+		maxCT = SealedCTMaxChars
 	}
 	if s.Enc != SealedAlgorithm {
 		return v.invalid("enc", "unsupported cipher")
@@ -738,7 +752,7 @@ func parseSealed(raw []byte) (*Sealed, error) {
 }
 
 // DecodeSealed strictly decodes and shape-validates a Sealed wrapper (ciphertext
-// up to MaxSealedCTChars).
+// up to SealedCTMaxChars).
 func DecodeSealed(raw Sealable) (Sealed, error) {
 	s, err := parseSealed(raw)
 	if err != nil {

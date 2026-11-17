@@ -1,32 +1,18 @@
-// Package protocol defines the wire contract of aedes.v1: the signaling envelope,
-// the error registry, the identifier grammars, the text normalisation, and the
-// payload structs of every message type (02 section 5), with their validators.
-//
-// Two methods exist on a payload struct. Validate(v *Validator) error holds the
-// rules that 02 writes down (lengths, enums, grammars, required fields); a C to S
-// payload is validated by the hub before it is acted on or relayed, and it may
-// normalise text fields in place (NFC, controls stripped, trimmed: 02 section 2.7),
-// so callers must re-encode from the struct, never relay the original bytes.
-// CheckInvariants(v *Validator) error exists on some server to client structs and
-// holds the rules that this package derived (ordering of peers, formats of TURN
-// credentials, cross-field consistency, own size bounds). The Validate and
-// CheckInvariants methods of server to client structs serve tests, golden fixtures
-// and receivers; the server must not use them as a gate on sending, because a
-// logic bug elsewhere would then turn into a message that is never sent. Errors are
-// *CodedError values whose Field is the JSON pointer of the offending field (v is
-// rooted at "/payload"; nested values use v.At / v.AtIndex).
 package protocol
 
 import (
-	"bytes"
 	"encoding/base64"
-	"encoding/json"
-	"errors"
 	"strings"
 )
 
-// Helpers shared by the payload files of the session, room, lobby, peer,
-// moderation, webrtc, chat and caption namespaces (02 sections 4.2, 4.6, 5.2-5.9).
+// Helpers shared by the payload files of every namespace (02 sections 4.2, 4.6,
+// 5.2-5.17 and 7.2). The Sealable helper lives in sealable_body.go.
+
+// maxSafeInteger is 2^53-1, the largest integer that a JSON number carries
+// exactly in JavaScript. Every integer of the protocol is bounded by it: a
+// receiver reads numbers with JSON.parse, so a larger value would silently lose
+// precision there.
+const maxSafeInteger int64 = 1<<53 - 1
 
 const (
 	// Base64URL32Pattern matches the canonical unpadded base64url form of exactly
@@ -74,11 +60,14 @@ func IsBCP47Tag(s string) bool {
 	return true
 }
 
-// hasControl reports whether s holds an ASCII control character (including DEL).
-// Protocol strings that are not free text (SDP aside, see validateSDP) must not.
+// isControl reports whether r is a C0 control, DEL or a C1 control.
+func isControl(r rune) bool { return r < 0x20 || (r >= 0x7F && r <= 0x9F) }
+
+// hasControl reports whether s holds a control character (isControl). Protocol
+// strings that are not free text (SDP aside, see validateSDP) must not.
 func hasControl(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] < 0x20 || s[i] == 0x7F {
+	for _, r := range s {
+		if isControl(r) {
 			return true
 		}
 	}
@@ -127,70 +116,4 @@ func validateB64URL32(v *Validator, name, s string) error {
 		return v.Fail(name, "must be 32 bytes, base64url")
 	}
 	return nil
-}
-
-// payloadValidator is implemented by every payload struct.
-type payloadValidator interface{ Validate(v *Validator) error }
-
-// repoint re-addresses a coded error to the field name of v.
-func repoint(v *Validator, name string, err error) error {
-	var ce *CodedError
-	if errors.As(err, &ce) {
-		out := *ce
-		out.Field = v.pointer(name)
-		return &out
-	}
-	return err
-}
-
-// openSealableField checks a Sealable field (02 section 2.6). The raw value must be
-// present and at most maxBytes long (protocol.too_large otherwise). When it is a
-// Sealed wrapper only its shape is validated (algorithm, IV, ciphertext, kid):
-// the server cannot read the content, so plaintext rules do not apply and the raw
-// value is relayed verbatim (canonical is nil). Otherwise it is decoded into plain,
-// validated with the rules of the plaintext type at v.At(name), and canonical is the
-// re-encoding of the validated struct, which the caller stores in place of the raw
-// bytes (unknown keys dropped, text normalised).
-func openSealableField(v *Validator, name string, raw Sealable, maxBytes int, plain payloadValidator) (sealed bool, canonical json.RawMessage, err error) {
-	if len(trimJSONSpace(raw)) == 0 {
-		return false, nil, v.Fail(name, "field is required")
-	}
-	if len(raw) > maxBytes {
-		return false, nil, NewError(CodeProtocolTooLarge, v.pointer(name), "value too large")
-	}
-	s, err := DecodeSealable(raw, plain)
-	if err != nil {
-		return false, nil, repoint(v, name, err)
-	}
-	if s != nil {
-		return true, nil, nil
-	}
-	if err := plain.Validate(v.At(name)); err != nil {
-		return false, nil, err
-	}
-	canonical, mErr := marshalCanonical(plain)
-	if mErr != nil {
-		return false, nil, v.Fail(name, "value has the wrong shape")
-	}
-	// The canonical form is what gets relayed, so it obeys the same limit as the
-	// input; with HTML escaping off it is never longer than a valid input, this is a
-	// guard that keeps the normalisation idempotent.
-	if len(canonical) > maxBytes {
-		return false, nil, NewError(CodeProtocolTooLarge, v.pointer(name), "value too large")
-	}
-	return false, canonical, nil
-}
-
-// marshalCanonical encodes v as compact JSON without HTML escaping ("<", ">" and
-// "&" stay one byte instead of becoming a six-byte \u00XX escape) and without the
-// trailing newline of json.Encoder. U+2028 and U+2029 are still escaped by
-// encoding/json; the text pipeline strips them from every free-text field.
-func marshalCanonical(v any) (json.RawMessage, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
