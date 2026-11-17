@@ -1,0 +1,18 @@
+# Server configuration used by Playwright (`playwright.config.ts` -> webServer).
+# Keys follow docs/architecture/01-SYSTEM-ARCHITECTURE.md section 6.3. No secrets here:
+# `auth.secret` comes from AEDES_AUTH_SECRET, generated per run by playwright.config.ts.
+# The listen address is overridden by `--listen` (AEDES_E2E_PORT).
+server:
+  listen: 127.0.0.1:3100
+  shutdown_timeout: 5s
+
+log:
+  level: info
+
+room:
+  max_participants: 8
+  idle_ttl: 1m
+
+turn:
+  # Offline CI: host candidates only, no STUN/TURN round trips.
+  stun_urls: []

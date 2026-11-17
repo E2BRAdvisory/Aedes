@@ -1,0 +1,11 @@
+{
+  // Tooling, configuration, e2e specs and the unit tests of src/ (vitest pulls in Node types).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": ["tools", "tests", "*.ts", "build.mjs", "src/**/*.test.ts", "src/**/*.test.tsx"],
+  "exclude": ["node_modules", "dist", ".yarn"]
+}

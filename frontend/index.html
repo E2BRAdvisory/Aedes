@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <!--
+      Server-side template: the Go `web` package (inject.go) renders this file with html/template (this comment is
+      stripped by it). Contract with P1-T07, flat field names (see KNOWN_PLACEHOLDERS in build.mjs, which rejects any
+      other field): Title, Description, Canonical, AppVersion, AppleTouchIcon, OGType, OGSiteName, OGTitle,
+      OGDescription, OGImage, OGURL, JSONLD (a template.JS with marshalled JSON). Optional fields sit inside
+      if/end blocks and disappear when empty. `yarn dev` fills them with static defaults.
+      The aedes:assets marker is replaced by build.mjs with the stylesheet and module-script tags. The only inline
+      script allowed is the JSON-LD data block (not executable, so it does not need a CSP exception).
+    -->
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>{{ .Title }}</title>
+    <meta name="description" content="{{ .Description }}" />
+    {{ if .Canonical }}<link rel="canonical" href="{{ .Canonical }}" />{{ end }}
+    <meta name="aedes-version" content="{{ .AppVersion }}" />
+    {{ if .AppleTouchIcon }}<link rel="apple-touch-icon" href="{{ .AppleTouchIcon }}" />{{ end }}
+    <meta property="og:type" content="{{ .OGType }}" />
+    <meta property="og:site_name" content="{{ .OGSiteName }}" />
+    <meta property="og:title" content="{{ .OGTitle }}" />
+    <meta property="og:description" content="{{ .OGDescription }}" />
+    {{ if .OGImage }}<meta property="og:image" content="{{ .OGImage }}" />{{ end }}
+    {{ if .OGURL }}<meta property="og:url" content="{{ .OGURL }}" />{{ end }}
+    {{ if .JSONLD }}<script type="application/ld+json">{{ .JSONLD }}</script>{{ end }}
+    <!--aedes:assets-->
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Aedes requires JavaScript.</noscript>
+  </body>
+</html>
