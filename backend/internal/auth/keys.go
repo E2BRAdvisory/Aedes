@@ -106,6 +106,8 @@ var (
 // Every textual rendering (fmt with any verb, JSON, YAML, slog) is redacted, so
 // a Keyring that ends up in a log line or a debug dump leaks neither the root
 // nor the subkeys. Copying a Keyring by value is fine for the same reason.
+//
+//aedes:secret
 type Keyring struct {
 	keys map[Purpose][keyLen]byte
 }
@@ -142,6 +144,12 @@ func NewKeyring(root config.Secret) (*Keyring, error) {
 // programming error that must fail loudly at the first call rather than hand
 // out a wrong key or a zero key. Never convert untrusted input with Purpose(s):
 // go through ParsePurpose.
+//
+// The result is key material, not a value to compare: a MAC computed with it is
+// compared with hmac.Equal, never with ==/bytes.Equal (the Fix 11 gate treats
+// the result as a secret).
+//
+//aedes:secret-result
 func (k *Keyring) Key(p Purpose) []byte {
 	if k == nil || len(k.keys) == 0 {
 		panic("auth: Keyring.Key on a Keyring not built by NewKeyring")

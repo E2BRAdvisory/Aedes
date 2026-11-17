@@ -280,7 +280,7 @@ jobs:
         run: npx --yes "$REDOCLY_CLI" lint backend/internal/api/openapi.yaml
 
   # ---------------------------------------------------------------------------------------------------------------
-  # web: frontend gates. Active today; the i18n check, the bundle secret scan and `yarn npm audit` are guarded.
+  # web: frontend gates. Active today; the i18n check, the bundle secret scan and `yarn npm audit` are guarded (the last two: P6-T08).
   # ---------------------------------------------------------------------------------------------------------------
   web:
     name: web
@@ -351,16 +351,67 @@ jobs:
         if: needs.detect.outputs.i18n == 'true'
         run: node frontend/scripts/i18n-extract.mjs --check
 
-      # Guard bundle_scan: frontend/scripts/bundle-secret-scan.mjs exists (P6-T08)
+      # Guard bundle_scan: frontend/scripts/bundle-secret-scan.mjs exists (P6-T08).
+      # Scans the build output (precompressed .br/.gz files are decompressed) for the configured test keys (the secret-named values of
+      # the committed fixtures), provider keys, PEM private keys, JWTs, AEDES_*_SECRET/TURN_SECRET values, `#clavis` misuse and
+      # source maps that list files outside src/. Plain `node`, not Yarn: the script resolves `typescript` next to itself, from
+      # frontend/node_modules, whatever the current directory. Reviewed false positives live in frontend/scripts/bundle-secret-scan.allow.
       - name: Bundle secret scan
         if: needs.detect.outputs.bundle_scan == 'true'
-        run: node frontend/scripts/bundle-secret-scan.mjs frontend/dist
+        run: |
+          node frontend/scripts/bundle-secret-scan.mjs frontend/dist \
+            --keys-from-config backend/internal/config/testdata/full.yaml \
+            --keys-from-config backend/internal/config/testdata/dev.yaml \
+            --keys-from-config backend/internal/config/testdata/mirotalk.env \
+            --keys-from-config frontend/tests/e2e/config.e2e.yaml
 
-      # Guard bundle_scan (P6-T08)
-      - name: Dependency audit (high and above)
+      # Guard bundle_scan (P6-T08). Two passes, both --recursive (the transitive closure is what ships; without it Yarn audits the
+      # direct dependencies only):
+      #   1. production dependencies (what reaches the browser): moderate and above;
+      #   2. every dependency, build tooling included: high and above (tooling never ships, so moderate advisories there are reported
+      #      by the local command but do not block).
+      # `--no-deprecations`: "deprecated" notices are not vulnerabilities. A false positive is recorded in
+      # .github/workflows/audit-exceptions.txt (advisory id, package, expiry date, reason) and passed as `--ignore <id>`: the
+      # check itself is never disabled, an entry stops working on its expiry date so that it gets reviewed, and the expiry may be at
+      # most 180 days away (a real calendar date: 2099-12-31 and 2027-99-99 are both refused).
+      - name: Dependency audit (production moderate, all high, recursive)
         if: needs.detect.outputs.bundle_scan == 'true'
         working-directory: frontend
-        run: yarn npm audit --severity high
+        run: |
+          ignore=()
+          today="$(date -u +%F)"
+          # GNU date on the runner; the BSD forms are only there so that the step can be tried on a macOS laptop
+          horizon="$(date -u -d '+180 days' +%F 2>/dev/null || date -u -v+180d +%F)"
+          valid_date() { [ "$(date -u -d "$1" +%F 2>/dev/null || date -u -j -f %Y-%m-%d "$1" +%F 2>/dev/null)" = "$1" ]; }
+          bad=0
+          lineno=0
+          while IFS= read -r line || [ -n "$line" ]; do
+            lineno=$((lineno + 1))
+            if [[ "$line" =~ ^[[:space:]]*(#|$) ]]; then continue; fi
+            body="${line%%#*}"
+            reason="${line#*#}"
+            if [ "$body" = "$line" ] || [ -z "${reason//[[:space:]]/}" ]; then
+              echo "::error file=.github/workflows/audit-exceptions.txt,line=${lineno}::entry without the mandatory comment (# reason, owner, date)"; bad=1; continue
+            fi
+            read -r id pkg expiry extra <<< "$body"
+            if ! [[ "$id" =~ ^[0-9]+$ ]] || [ -z "$pkg" ] || ! [[ "$expiry" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || [ -n "$extra" ]; then
+              echo "::error file=.github/workflows/audit-exceptions.txt,line=${lineno}::expected <advisory id> <package> <expiry YYYY-MM-DD>  # reason, owner, date"; bad=1; continue
+            fi
+            if ! valid_date "$expiry"; then
+              echo "::error file=.github/workflows/audit-exceptions.txt,line=${lineno}::${expiry} is not a calendar date (YYYY-MM-DD)"; bad=1; continue
+            fi
+            if [[ "$expiry" > "$horizon" ]]; then
+              echo "::error file=.github/workflows/audit-exceptions.txt,line=${lineno}::expiry ${expiry} is more than 180 days away (latest ${horizon}): an exception is reviewed at least twice a year"; bad=1; continue
+            fi
+            if [[ "$expiry" < "$today" ]]; then
+              echo "::error file=.github/workflows/audit-exceptions.txt,line=${lineno}::exception for ${pkg} (advisory ${id}) expired on ${expiry}: review it, then renew or remove it"; bad=1; continue
+            fi
+            echo "::notice title=Audit exception::advisory ${id} (${pkg}) ignored until ${expiry}"
+            ignore+=(--ignore "$id")
+          done < ../.github/workflows/audit-exceptions.txt
+          if [ "$bad" -ne 0 ]; then exit 1; fi
+          yarn npm audit --recursive --environment production --severity moderate --no-deprecations "${ignore[@]}"
+          yarn npm audit --recursive --environment all --severity high --no-deprecations "${ignore[@]}"
 
   # ---------------------------------------------------------------------------------------------------------------
   # e2e: Playwright (Chromium, fake media) against the real binary with the embedded bundle.

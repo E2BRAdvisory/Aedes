@@ -1,0 +1,15 @@
+# Aedes CI: reviewed exceptions to `yarn npm audit` (P6-T08).
+#
+# The `web` job audits the frontend dependencies twice (production: moderate and above; all dependencies: high and above, both
+# recursive). A finding that does not apply to Aedes may be ignored here, after a reviewed change, and ONLY here: the audit is never
+# switched off and `.yarnrc.yml` carries no `npmAuditIgnoreAdvisories`. The list is empty on purpose.
+#
+# Format, one entry per line, three mandatory fields separated by whitespace, then the reason:
+#   <advisory id>  <package>  <expiry YYYY-MM-DD>  # why it does not apply (code path, environment), owner, review date
+# The advisory id is the numeric "ID" printed by `yarn npm audit` (the GHSA is in its "URL" line: keep it in the comment). Expiry is
+# mandatory, must be a real calendar date and at most 180 days from today: from that day the entry fails the job, which forces a new review. A line without the
+# trailing comment, with a malformed field or already expired makes the job fail with an error pointing at the line.
+# Blank lines and lines starting with # are ignored.
+#
+# Example (commented out):
+#   1244623  minimatch  2027-02-28  # GHSA-g3hv-75wg-m249: DoS on crafted glob patterns; reachable only from ESLint tooling fed with our own config, never from the bundle; owner frontend, reviewed 2026-11-17

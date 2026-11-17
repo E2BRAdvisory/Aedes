@@ -219,8 +219,10 @@ func (v *validator) auth(c *Config) {
 			v.errorf(p+".password", "required")
 		case isBcrypt(pw):
 			// A hash: nothing to judge.
+		//aedes:allow-secret-compare startup validation of the operator's own configuration against the well-known default pair; both sides are local, no remote party can time it
 		case u.Username == "username" && pw == "password":
 			v.errorf(p, "default host credentials (username/password) are refused")
+		//aedes:allow-secret-compare startup validation: a configured host password equal to its own username is refused; both sides are local, no remote party can time it
 		case weakPasswords[strings.ToLower(pw)] || strings.EqualFold(pw, u.Username):
 			v.errorf(p+".password", "weak or default password refused")
 		}

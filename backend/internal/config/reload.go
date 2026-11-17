@@ -138,7 +138,7 @@ func (l *Live) Reload(ctx context.Context) (*Snapshot, error) {
 		Warnings:        warns,
 		LoadedAt:        now,
 		Generation:      prev.Generation + 1,
-		AIChanged:       !reflect.DeepEqual(prev.Config.AI, cfg.AI),
+		AIChanged:       !reflect.DeepEqual(prev.Config.AI, cfg.AI), //aedes:allow-secret-compare change detection between two locally loaded configurations (API keys included); no remote party can time it
 		RestartRequired: changedSections(prev.Config, cfg),
 	}
 	l.reloads++

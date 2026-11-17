@@ -89,6 +89,8 @@ func HashRoomIDWithKey(key []byte, id string) string {
 // of it is "[redacted]", so that logging a struct that holds one, with fmt, JSON
 // or slog, never exposes the bytes; convert to []byte
 // where the bytes are needed.
+//
+//aedes:secret
 type SecretKey []byte
 
 // String implements fmt.Stringer.
