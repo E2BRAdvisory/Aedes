@@ -257,6 +257,9 @@ linters:
             - "github.com/E2BRAdvisory/aedes/backend/internal/logging/"
             - "github.com/E2BRAdvisory/aedes/backend/internal/buildinfo$"
             - "github.com/E2BRAdvisory/aedes/backend/internal/buildinfo/"
+            # protocol (stdlib-only leaf): IsMainRoomID/IsReservedRoomID decide which /join/{roomId} URLs are real (P1-T07).
+            - "github.com/E2BRAdvisory/aedes/backend/internal/protocol$"
+            - "github.com/E2BRAdvisory/aedes/backend/internal/protocol/"
           deny:
             - pkg: "github.com/E2BRAdvisory/aedes/backend/internal/"
               desc: "internal/web may import only the internal packages listed in [01] 2.5"
