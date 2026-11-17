@@ -6,9 +6,10 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 import { layerConfigs } from './tools/eslint/layers.js';
+import i18nTName from './tools/eslint/i18n-t-name.js';
 import noRawDesignValues from './tools/eslint/no-raw-design-values.js';
 
-const aedes = { rules: { 'no-raw-design-values': noRawDesignValues } };
+const aedes = { rules: { 'no-raw-design-values': noRawDesignValues, 'i18n-t-name': i18nTName } };
 
 export default defineConfig(
   {
@@ -71,6 +72,15 @@ export default defineConfig(
 
   // ---- Layer boundaries (01 section 2.6) ----
   ...layerConfigs,
+
+  // ---- i18n: the translate function stays `t` (scripts/i18n-extract.mjs finds keys by that name) ----
+  {
+    name: 'aedes/i18n-t-name',
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.*'],
+    plugins: { aedes },
+    rules: { 'aedes/i18n-t-name': 'error' },
+  },
 
   // ---- Brand: colours and radii only through tokens.css variables ----
   {
