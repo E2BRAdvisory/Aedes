@@ -1,0 +1,6 @@
+data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"content":"g"},"finish_reason":null}]}
+
+data: {"id":"c2","model":"llama","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"x_groq":{"id":"req_1","usage":{"prompt_tokens":5,"completion_tokens":9,"total_tokens":14}}}
+
+data: [DONE]
+

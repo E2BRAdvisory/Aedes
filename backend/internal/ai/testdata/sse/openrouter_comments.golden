@@ -1,0 +1,7 @@
+heartbeat
+heartbeat
+delta "x"
+heartbeat
+delta "y" finish=stop
+done
+eof

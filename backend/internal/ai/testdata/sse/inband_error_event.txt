@@ -1,0 +1,5 @@
+data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}]}
+
+event: error
+data: {"error":{"message":"overloaded <b>sk-abcdefgh12345678</b>","code":503}}
+

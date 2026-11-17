@@ -1,0 +1,2 @@
+delta "partial"
+error code=ai.upstream_rate_limited reason=stream_interrupted status=0 msg="rate limited"

@@ -1,0 +1,5 @@
+data: {"id":"c","choices":[{"index":0,
+data: "delta":{"content":"multi"},"finish_reason":null}]}
+
+data: [DONE]
+

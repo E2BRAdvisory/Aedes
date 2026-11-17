@@ -1,0 +1,4 @@
+delta "a"
+delta "b" finish=stop
+done
+eof

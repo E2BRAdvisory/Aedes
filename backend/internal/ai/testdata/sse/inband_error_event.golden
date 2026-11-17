@@ -1,0 +1,2 @@
+delta "partial"
+error code=ai.upstream_unavailable reason=stream_interrupted status=503 msg="overloaded [redacted]"

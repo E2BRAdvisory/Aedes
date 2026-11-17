@@ -1,0 +1,7 @@
+delta ""
+delta "Hello"
+delta " wörld ✓"
+delta "" finish=stop
+delta "" usage=12/4/16
+done
+eof

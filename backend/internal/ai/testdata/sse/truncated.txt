@@ -1,0 +1,2 @@
+data: {"id":"c1","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"content":"cut"},"finish_reason":null}]}
+
