@@ -48,12 +48,12 @@ references already exist so that they get promoted.
 
 | ID | Requirement | Verified by | Task | Status |
 |---|---|---|---|---|
-| S4.2-01 | Access modes (`open`, `password`, `jwt`, `oidc`) compose: the mode list is any-of, the runtime gates (lock, join lock, lobby, bans, participant limit, time limit) are all-of on top, and the first matching rule wins. | `backend/internal/auth/policy_test.go::TestPolicy` | P1-T14 access policy | pending P1-T14 |
+| S4.2-01 | Access modes (`open`, `password`, `jwt`, `oidc`) compose: the mode list is any-of, the runtime gates (lock, join lock, lobby, bans, participant limit, time limit) are all-of on top, and the first matching rule wins. | `backend/internal/auth/policy_test.go::TestPolicy`, `backend/internal/auth/policy_test.go::TestPolicyResolve`, `backend/internal/room/access_test.go::TestPasswordCheck` | P1-T14 access policy, P2-T11 access gates | pending P2-T11 |
 | S4.2-02 | Password mode: attempt limiter (5 failures per 15 minutes per `ip\|room`, then blocked for 15 minutes), bcrypt verified in the worker pool, never on the hub goroutine. | `backend/internal/auth/password_test.go::TestBcryptPool`, `backend/internal/room/access_test.go::TestPasswordCheck` | P1-T09 host users and attempt limiter, P2-T11 access gates | pending P1-T09 |
 | S4.2-03 | A static room password in the configuration must be a bcrypt hash: the plain `password` key is rejected. | `backend/internal/config/load_test.go::TestLoadInvalidFixtures` | P1-T02 configuration | covered |
 | S4.2-04 | There is no process-global "host is authenticated" flag: a second client behind the same IP is not authorised by another client's login. | `backend/internal/auth/session_test.go::TestNoIPGlobalAuth` | P1-T11 session cookie | pending P1-T11 |
 | S4.2-05 | The runtime lock password lives only as a bcrypt hash inside the hub and is never echoed in peer lists, snapshots or REST responses. | `backend/internal/room/access_test.go::TestLockPasswordNeverEchoed` | P2-T11 access gates | pending P2-T11 |
-| S4.2-06 | Room creation can be restricted to authenticated hosts (`host_protected`) and joins to authenticated principals (`user_auth`); guests may still join existing rooms when only creation is restricted. | `backend/internal/auth/policy_test.go::TestPolicyCreationGating` | P1-T14 access policy | pending P1-T14 |
+| S4.2-06 | Room creation can be restricted to authenticated hosts (`host_protected`) and joins to authenticated principals (`user_auth`); guests may still join existing rooms when only creation is restricted. | `backend/internal/auth/policy_test.go::TestPolicyCreationGating` | P1-T14 access policy | covered |
 | S4.2-07 | The participant limit is enforced by the hub (a full room denies the join), not by the client. | `backend/internal/room/access_test.go::TestMaxParticipants` | P2-T11 access gates | pending P2-T11 |
 
 ## Section 4.3 Key hierarchy

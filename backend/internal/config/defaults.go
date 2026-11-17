@@ -41,7 +41,8 @@ func Default() *Config {
 			OIDC:  OIDCConfig{Scopes: []string{"openid", "profile", "email"}},
 		},
 		Access: AccessConfig{
-			Default: AccessDefault{Mode: []string{"open"}},
+			AllowCreateForAuthUsers: true, // [01] 4.2: an OIDC principal may create a room under host_protected
+			Default:                 AccessDefault{Mode: []string{"open"}},
 		},
 		TURN: TURNConfig{
 			// Empty on purpose: no third party is contacted unless the operator lists a STUN server.

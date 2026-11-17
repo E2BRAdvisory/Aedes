@@ -1,12 +1,12 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net"
 	"net/netip"
 	"net/url"
-	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -227,8 +227,8 @@ func (v *validator) auth(c *Config) {
 			v.errorf(p+".password", "weak or default password refused")
 		}
 		for j, r := range u.AllowedRooms {
-			if _, err := path.Match(r, ""); err != nil {
-				v.errorf(fmt.Sprintf("%s.allowed_rooms[%d]", p, j), "invalid glob pattern")
+			if err := CheckRoomGlob(r); err != nil {
+				v.errorf(fmt.Sprintf("%s.allowed_rooms[%d]", p, j), "%v", err)
 			}
 		}
 	}
@@ -262,6 +262,9 @@ func (v *validator) access(c *Config) {
 	if len(a.Default.Mode) == 0 {
 		v.errorf("access.default.mode", "must not be empty (use [open])")
 	}
+	if contains(a.Default.Mode, "password") {
+		v.errorf("access.default.mode", "the password mode needs a password_hash: use a rule with password_hash, not the default")
+	}
 	needsHosts := a.HostProtected || a.UserAuth
 	if needsHosts && len(c.Auth.HostUsers) == 0 && !c.Auth.OIDC.Enabled {
 		v.errorf("access.host_protected", "host_protected/user_auth need auth.host_users or auth.oidc")
@@ -270,8 +273,8 @@ func (v *validator) access(c *Config) {
 		p := fmt.Sprintf("access.rules[%d]", i)
 		if r.Match == "" {
 			v.errorf(p+".match", "required (a glob on the room id, e.g. \"board-*\")")
-		} else if _, err := path.Match(r.Match, ""); err != nil {
-			v.errorf(p+".match", "invalid glob pattern")
+		} else if err := CheckRoomGlob(r.Match); err != nil {
+			v.errorf(p+".match", "%v", err)
 		}
 		v.modes(p+".mode", r.Mode)
 		if len(r.Mode) == 0 {
@@ -294,6 +297,19 @@ func (v *validator) access(c *Config) {
 	if contains(a.Default.Mode, "oidc") && !c.Auth.OIDC.Enabled {
 		v.errorf("access.default.mode", "oidc mode needs auth.oidc.enabled")
 	}
+}
+
+// CheckRoomGlob checks a room-id glob (access.rules[].match, auth.host_users[].allowed_rooms)
+// the way the room matcher reads it: '*' is the only wildcard and every other
+// byte is literal. '?', '[' and '\\' are refused because a pattern written with
+// the path.Match meaning would never match here, and a rule meant to restrict a
+// room would silently fall through to the default. An empty pattern is the
+// caller's to judge.
+func CheckRoomGlob(pattern string) error {
+	if strings.ContainsAny(pattern, `?[\`) {
+		return errors.New("only '*' is a wildcard in a room glob ('?', '[' and '\\' are not supported)")
+	}
+	return nil
 }
 
 func (v *validator) modes(p string, modes []string) {

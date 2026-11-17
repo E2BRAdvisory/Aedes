@@ -52,6 +52,15 @@ type Principal struct {
 	Source PrincipalSource
 	// LockName pins Name (OIDC lockUsername parity).
 	LockName bool
+	// CreateRooms lists the room ids (exact, case-sensitive, never globs) for
+	// which a verified createRoom service token was presented. The token is
+	// bound to the room it was issued for, but the connect token carries no
+	// roomId, so the binding is enforced at the access policy (CanCreateRoom).
+	// ONLY the connect-token mint (P1-T20) sets it, after verifying the token's
+	// signature, expiry, purpose and room; nothing else may fill it. It is
+	// independent of Source: it grants creation of those rooms to any source and
+	// nothing else (no identity, no allow-list entry, no access mode).
+	CreateRooms []string
 }
 
 // IsAnonymous reports whether p carries no verified identity: an empty Subject
@@ -65,6 +74,7 @@ func (p Principal) IsAnonymous() bool {
 // so that nothing outside it can mutate the Rooms backing array.
 func (p Principal) Clone() Principal {
 	p.Rooms = slices.Clone(p.Rooms)
+	p.CreateRooms = slices.Clone(p.CreateRooms)
 	return p
 }
 
@@ -131,7 +141,8 @@ func MatchRoomGlob(pattern, id string) bool {
 }
 
 // LogValue exposes only the subject and the source to slog: the display name and
-// the email are personal data and stay out of the logs.
+// the email are personal data and stay out of the logs, and so are the room
+// lists (Rooms, CreateRooms).
 func (p Principal) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("subject", p.Subject),

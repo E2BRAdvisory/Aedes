@@ -68,6 +68,7 @@ func legacyCases() []legacyCase {
 		{key: "OIDC_AUTH_REQUIRED", env: list("OIDC_AUTH_REQUIRED=true"), check: func(c *Config) any { return c.Auth.OIDC.Required }, want: true, level: LevelWarn},
 		{key: "OIDC_LOCK_USERNAME", env: list("OIDC_LOCK_USERNAME=true"), check: func(c *Config) any { return c.Auth.OIDC.LockName }, want: true, level: LevelWarn},
 		{key: "OIDC_ALLOW_ROOMS_CREATION_FOR_AUTH_USERS", env: list("OIDC_ALLOW_ROOMS_CREATION_FOR_AUTH_USERS=true"), check: func(c *Config) any { return c.Access.AllowCreateForAuthUsers }, want: true, level: LevelWarn},
+		{key: "OIDC_ALLOW_ROOMS_CREATION_FOR_AUTH_USERS", env: list("OIDC_ALLOW_ROOMS_CREATION_FOR_AUTH_USERS=false"), check: func(c *Config) any { return c.Access.AllowCreateForAuthUsers }, want: false, level: LevelWarn},
 		{key: "STUN_SERVER_ENABLED", env: list("STUN_SERVER_ENABLED=false"), check: func(c *Config) any { return len(c.TURN.StunURLs) }, want: 0, level: LevelWarn},
 		{key: "STUN_SERVER_URL", env: list("STUN_SERVER_URL=stun:s.example.com:3478"), check: func(c *Config) any { return c.TURN.StunURLs }, want: []string{"stun:s.example.com:3478"}, level: LevelWarn},
 		{key: "TURN_SERVER_ENABLED", env: list("TURN_SERVER_ENABLED=true"), level: LevelInfo, note: "ignored"},

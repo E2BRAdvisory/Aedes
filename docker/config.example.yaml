@@ -70,7 +70,7 @@ auth:
 access:
   host_protected: false            # only authenticated hosts may create rooms (needs auth.host_users or OIDC)
   user_auth: false                 # every joiner must log in
-  allow_create_for_auth_users: false
+  allow_create_for_auth_users: true    # an OIDC user may create a room under host_protected (false: only OIDC presenters)
   default:
     mode: [open]                   # open | password | jwt | oidc, composable
   # rules:                         # first match wins

@@ -66,7 +66,11 @@ func TestValidateRules(t *testing.T) {
 		{"access unknown mode", func(c *Config) { c.Access.Default.Mode = []string{"magic"} }, "access.default.mode[0]"},
 		{"access empty mode", func(c *Config) { c.Access.Default.Mode = nil }, "access.default.mode"},
 		{"access rule without match", func(c *Config) { c.Access.Rules = []AccessRule{{Mode: []string{"open"}}} }, "access.rules[0].match"},
-		{"access rule bad glob", func(c *Config) { c.Access.Rules = []AccessRule{{Match: "[x", Mode: []string{"open"}}} }, "access.rules[0].match: invalid glob"},
+		{"access rule bad glob", func(c *Config) { c.Access.Rules = []AccessRule{{Match: "[x", Mode: []string{"open"}}} }, "access.rules[0].match: only '*' is a wildcard"},
+		{"access rule question-mark glob", func(c *Config) { c.Access.Rules = []AccessRule{{Match: "room-?", Mode: []string{"open"}}} }, "access.rules[0].match: only '*' is a wildcard"},
+		{"access rule backslash glob", func(c *Config) { c.Access.Rules = []AccessRule{{Match: `a\*`, Mode: []string{"open"}}} }, "access.rules[0].match: only '*' is a wildcard"},
+		{"access rule star glob ok", func(c *Config) { c.Access.Rules = []AccessRule{{Match: "a*b*c", Mode: []string{"open"}}} }, ""},
+		{"access default password mode", func(c *Config) { c.Access.Default.Mode = []string{"open", "password"} }, "access.default.mode: the password mode needs a password_hash"},
 		{"access rule password mode needs a hash", func(c *Config) {
 			c.Access.Rules = []AccessRule{{Match: "x*", Mode: []string{"password"}}}
 		}, "access.rules[0].password_hash: required"},

@@ -234,17 +234,26 @@ func TestPrincipalCloneIsIndependent(t *testing.T) {
 	if !orig.AllowsRoom("a-1") || orig.AllowsRoom("zzz") {
 		t.Error("original policy changed")
 	}
-	if got := (Principal{}).Clone(); got.Rooms != nil {
-		t.Error("clone of nil Rooms must stay nil")
+	if got := (Principal{}).Clone(); got.Rooms != nil || got.CreateRooms != nil {
+		t.Error("clone of nil Rooms/CreateRooms must stay nil")
+	}
+}
+
+func TestPrincipalCloneCopiesCreateRooms(t *testing.T) {
+	orig := Principal{Source: SourceOIDC, CreateRooms: []string{"board-1", "ops-2"}}
+	c := orig.Clone()
+	c.CreateRooms[0] = "other"
+	if orig.CreateRooms[0] != "board-1" {
+		t.Fatal("Clone shares the CreateRooms backing array")
 	}
 }
 
 func TestPrincipalLogValueOmitsPersonalData(t *testing.T) {
-	p := Principal{Subject: "oidc:https://idp|42", Name: "Alice Example", Email: "alice@example.org", Source: SourceOIDC, Rooms: []string{"*"}}
+	p := Principal{Subject: "oidc:https://idp|42", Name: "Alice Example", Email: "alice@example.org", Source: SourceOIDC, Rooms: []string{"*"}, CreateRooms: []string{"secret-board-room"}}
 	var buf bytes.Buffer
 	slog.New(slog.NewJSONHandler(&buf, nil)).Info("joined", "principal", p)
 	out := buf.String()
-	for _, leak := range []string{"Alice Example", "alice@example.org"} {
+	for _, leak := range []string{"Alice Example", "alice@example.org", "secret-board-room"} {
 		if strings.Contains(out, leak) {
 			t.Errorf("log line leaks %q: %s", leak, out)
 		}
