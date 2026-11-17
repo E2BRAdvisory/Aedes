@@ -2,6 +2,7 @@ package logging
 
 import (
 	"bytes"
+	"net/http/httptest"
 	"regexp"
 	"testing"
 	"time"
@@ -31,6 +32,18 @@ func TestIsLegacyAPIPath(t *testing.T) {
 	} {
 		if IsLegacyAPIPath(p) != want {
 			t.Errorf("IsLegacyAPIPath(%q) = %v", p, !want)
+		}
+	}
+}
+
+func TestIsLegacyAPIRequest(t *testing.T) {
+	for target, want := range map[string]bool{
+		"/api/v1/stats": true, "/api/v1/activeRooms": true, "/api%2Fv1/stats": false,
+		"/api/v1/%73tats": false, "/api/v1/ai/providers": false, "/api/v1/stats/": false,
+	} {
+		r := httptest.NewRequest("GET", target, nil)
+		if IsLegacyAPIRequest(r) != want {
+			t.Errorf("IsLegacyAPIRequest(%q) = %v", target, !want)
 		}
 	}
 }

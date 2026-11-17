@@ -278,7 +278,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, code protocol.ErrorCode,
 		w.Header().Set("Retry-After", strconv.FormatInt((ms+999)/1000, 10))
 	}
 	body := RESTError{Code: code, Message: msg, Details: details, RequestID: requestID(w, r)}
-	if o.legacy || logging.IsLegacyAPIPath(r.URL.Path) {
+	if o.legacy || logging.IsLegacyAPIRequest(r) {
 		body.Error = msg
 	}
 	raw, err := json.Marshal(body)

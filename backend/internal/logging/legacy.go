@@ -1,5 +1,7 @@
 package logging
 
+import "net/http"
+
 // legacyAPIPaths is the closed list of MiroTalk-era routes ([04] LegacyError,
 // R2): their error bodies carry the deprecated `error` mirror of `message`.
 var legacyAPIPaths = map[string]struct{}{
@@ -15,4 +17,17 @@ var legacyAPIPaths = map[string]struct{}{
 func IsLegacyAPIPath(path string) bool {
 	_, ok := legacyAPIPaths[path]
 	return ok
+}
+
+// IsLegacyAPIRequest is IsLegacyAPIPath on the path the router routed on:
+// RawPath when the request carries one (an escaped path such as
+// /api%2Fv1/stats is no legacy route), Path otherwise. Both REST error writers
+// (api.WriteError and middleware.WriteError) use it so that the same request
+// gets the same body from either.
+func IsLegacyAPIRequest(r *http.Request) bool {
+	p := r.URL.Path
+	if r.URL.RawPath != "" {
+		p = r.URL.RawPath
+	}
+	return IsLegacyAPIPath(p)
 }

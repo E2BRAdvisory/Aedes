@@ -54,7 +54,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, status int, code protoco
 		eb.Details = map[string]any{"retryAfterMs": ms}
 		w.Header().Set("Retry-After", strconv.FormatInt((ms+999)/1000, 10))
 	}
-	if logging.IsLegacyAPIPath(r.URL.Path) {
+	if logging.IsLegacyAPIRequest(r) {
 		eb.Error = message // [04] LegacyError: required on /api/v1/{stats,token,meetings,meeting,join,activeRooms}
 	}
 	body, err := json.Marshal(eb)

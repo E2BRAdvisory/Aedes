@@ -1,0 +1,3937 @@
+openapi: 3.1.0
+info:
+  title: Aedes REST API and Integrations
+  version: 1.0.0
+  summary: HTTP contract of the Aedes server (legacy-compatible meetings API, room/auth helpers, AI gateway, GIF proxy, TURN, Slack/Mattermost, outbound webhooks).
+  description: |
+    Aedes (*Aedes Emmanuelis*) is a self-hosted full-mesh WebRTC conferencing server (Go backend, React SPA).
+    This document is the HTTP contract served by `backend/internal/api` (chi/v5). Related documents:
+
+    - `01-SYSTEM-ARCHITECTURE.md` — system overview, configuration keys (§6.3), parity matrix with MiroTalk P2P, deliberate fixes.
+    - `02-SIGNALING-PROTOCOL.md` — WebSocket envelope and message types (`room.joined` issues the room-scoped `apiToken`
+      used here), connect-ticket semantics (§1.4) and the **single error-code registry** (§2.9).
+    - `03-OPENAI-COMPATIBLE-AI-SPEC.md` — AI gateway design (BYOK, SSRF guard, streaming, prompts).
+    - `05-IMPLEMENTATION-PLAN.md` — delivery order of the endpoints below.
+
+    **Compatibility.** The paths `/api/v1/{stats,token,meetings,meeting,join,activeRooms}`, the page helpers
+    (`/isRoomActive`, `/createRoomToken`, `/login`, `/brand`, …), `/slack`, `/mattermost` and the `join` / `disconnect`
+    webhook payloads are wire-compatible with MiroTalk P2P where stated. Deliberate differences (all documented on the
+    operation): JSON errors carry a stable `code`; authentication failures return `401` instead of `403`; peer tokens are
+    clean JWTs (no embedded password); room passwords never appear in any response; webhook timestamps are ISO 8601 and
+    `disconnect` carries the real `peer_id`.
+
+    **Errors.** Every non-2xx JSON response uses the flat `Error` schema `{code, message, details?, requestId}`.
+    `code` is a dotted `<domain>.<reason>` code from the single registry of `02-SIGNALING-PROTOCOL.md` §2.9 (the same Go
+    `protocol.ErrorCode` constants used on the WebSocket; REST-only codes such as `api.endpoint_disabled`,
+    `auth.invalid_api_key`, `ai.byok_url_rejected` or `gif.disabled` are part of that registry too). `requestId` equals
+    the `X-Request-Id` response header. Only the legacy routes `/api/v1/{stats,token,meetings,meeting,join,activeRooms}`
+    additionally carry a deprecated `error` string mirroring `message` (`LegacyError`), so MiroTalk-era clients that read
+    `error` keep working.
+
+    **Rate limiting.** Token buckets per IP (HTTP) — and per peer/room for AI routes — expose IETF draft headers
+    `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` and `Retry-After` on `429`.
+
+    **Disabled endpoints.** `api.disabled` (MiroTalk `API_DISABLED`, default `["token","meetings"]`) makes an endpoint
+    answer `403 api.endpoint_disabled`.
+
+    **Pages and real 404s.** The SPA shell is served only for the page routes listed under the `pages` tag. Any other
+    unknown path or missing static asset returns a **real `404`** (an HTML not-found page for browser navigations, the
+    JSON `Error` with `api.not_found` under `/api/`), never a `200` SPA fallback (fix #14).
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: https://{host}
+    description: Production deployment (TLS terminated by Aedes or a reverse proxy).
+    variables:
+      host:
+        default: aedes.localhost
+        description: Public host (and optional port) of the Aedes server. For local development use the plain-HTTP listener on port 3000.
+security: []
+tags:
+  - name: meetings
+    description: MiroTalk-compatible REST API v1 for external applications (API-key protected).
+  - name: session
+    description: Short-lived tokens for the WebSocket handshake and ephemeral TURN credentials.
+  - name: auth
+    description: Login, OIDC identity and room-creation helpers used by the SPA (MiroTalk-compatible paths).
+  - name: ui-config
+    description: Branding, buttons, themes and analytics configuration consumed by the SPA.
+  - name: health
+    description: Liveness, readiness and Prometheus metrics.
+  - name: ai
+    description: OpenAI-compatible AI gateway (see 03-OPENAI-COMPATIBLE-AI-SPEC.md). Requires a room session token.
+  - name: gif
+    description: Server-side proxy for KLIPY GIF search; the KLIPY key never reaches the browser.
+  - name: integrations
+    description: Slack and Mattermost slash commands.
+  - name: docs
+    description: Machine-readable API description.
+  - name: pages
+    description: HTML page routes served by the embedded SPA or by small server-rendered handlers (`api/pages.go`, `web/spa.go`). Responses are HTML or redirects, not JSON.
+paths:
+  /api/v1/stats:
+    get:
+      tags: [meetings]
+      operationId: getStats
+      summary: Get server statistics
+      description: Number of active rooms and connected peers. MiroTalk-compatible response shape.
+      security:
+        - ApiKey: []
+      responses:
+        '200':
+          description: Statistics snapshot.
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsResponse'
+              example:
+                success: true
+                timestamp: '2026-11-16T10:00:00Z'
+                totalRooms: 3
+                totalPeers: 11
+        '401':
+          $ref: '#/components/responses/LegacyUnauthorized'
+        '403':
+          $ref: '#/components/responses/LegacyEndpointDisabled'
+        '429':
+          $ref: '#/components/responses/LegacyTooManyRequests'
+  /api/v1/token:
+    post:
+      tags: [meetings]
+      operationId: createToken
+      summary: Issue a peer JWT
+      description: |
+        Issues a signed peer JWT with claims `{sub, name, presenter, rooms[], exp, iat, jti, scope}` that can be passed as
+        `token` in a join URL. Unlike MiroTalk, the password is never embedded in the token: when host users are configured
+        the credentials are verified here (constant-time) and the token only carries the identity.
+        Disabled by default (`api.disabled` contains `token`).
+      security:
+        - ApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+            example:
+              username: alice
+              password: correct-horse-battery
+              presenter: true
+              expire: 1h
+      responses:
+        '200':
+          description: Token issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+              example:
+                token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJl
+        '400':
+          $ref: '#/components/responses/LegacyBadRequest'
+        '401':
+          $ref: '#/components/responses/LegacyUnauthorized'
+        '403':
+          $ref: '#/components/responses/LegacyEndpointDisabled'
+        '422':
+          $ref: '#/components/responses/LegacyValidationFailed'
+        '429':
+          $ref: '#/components/responses/LegacyTooManyRequests'
+  /api/v1/meetings:
+    get:
+      tags: [meetings]
+      operationId: listMeetings
+      summary: List active meetings and their peers
+      description: |
+        Lists active rooms with public peer state. **Never** includes room passwords, lock secrets or tokens
+        (MiroTalk leaked the room password through this endpoint). The default shape follows MiroTalk's published
+        Swagger (`meetings` array); `format=legacy-map` returns the shape MiroTalk actually served (object keyed by
+        room id, then by peer id) without its internal `lock`/`password`/`joinLock` keys.
+        Disabled by default (`api.disabled` contains `meetings`).
+      security:
+        - ApiKey: []
+      parameters:
+        - name: format
+          in: query
+          required: false
+          description: Response shape.
+          schema:
+            type: string
+            enum: [list, legacy-map]
+            default: list
+      responses:
+        '200':
+          description: Active meetings.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/MeetingsResponse'
+                  - $ref: '#/components/schemas/MeetingsLegacyMapResponse'
+              example:
+                meetings:
+                  - roomId: project-alpha
+                    locked: false
+                    peerCount: 1
+                    peers:
+                      - peer_id: 0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f
+                        peer_name: Alice
+                        peer_avatar: false
+                        peer_presenter: true
+                        peer_video: true
+                        peer_audio: true
+                        peer_video_status: true
+                        peer_audio_status: false
+                        peer_screen_status: false
+                        peer_hand_status: false
+                        peer_rec_status: false
+                        peer_privacy_status: false
+                        os: macOS 15
+                        browser: Chrome 142
+        '401':
+          $ref: '#/components/responses/LegacyUnauthorized'
+        '403':
+          $ref: '#/components/responses/LegacyEndpointDisabled'
+        '429':
+          $ref: '#/components/responses/LegacyTooManyRequests'
+  /api/v1/meeting:
+    post:
+      tags: [meetings]
+      operationId: createMeeting
+      summary: Create a meeting URL
+      description: Returns a join URL for a new random room (`/join/<uuid>`). The room is created lazily on first join.
+      security:
+        - ApiKey: []
+      responses:
+        '200':
+          description: Meeting URL.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeetingResponse'
+              example:
+                meeting: https://aedes.localhost/join/0f3c2d9e-5b7a-4c1e-9d2f-8a6b4c3d2e1f
+        '401':
+          $ref: '#/components/responses/LegacyUnauthorized'
+        '403':
+          $ref: '#/components/responses/LegacyEndpointDisabled'
+        '429':
+          $ref: '#/components/responses/LegacyTooManyRequests'
+  /api/v1/join:
+    post:
+      tags: [meetings]
+      operationId: createJoinUrl
+      summary: Create a direct join URL
+      description: |
+        Builds a `/join?room=…` URL with MiroTalk-compatible query parameters
+        (`room,name,avatar,audio,video,screen,chat,hide,notify,duration,noiseSuppression,token`).
+        When `token` is present a peer JWT is minted (same rules as `POST /api/v1/token`) and appended as `token=`.
+        `noiseSuppression` is appended only when provided (omitted means server default).
+      security:
+        - ApiKey: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JoinRequest'
+            example:
+              room: project-alpha
+              name: Alice
+              avatar: false
+              audio: true
+              video: true
+              screen: false
+              chat: false
+              hide: false
+              notify: true
+              duration: '01:30:00'
+              noiseSuppression: true
+              token:
+                username: alice
+                password: correct-horse-battery
+                presenter: true
+                expire: 1h
+      responses:
+        '200':
+          description: Join URL.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinResponse'
+              example:
+                join: https://aedes.localhost/join?room=project-alpha&name=Alice&avatar=false&audio=true&video=true&screen=false&chat=false&hide=false&notify=true&duration=01:30:00&noiseSuppression=true&token=eyJhbGciOiJIUzI1NiJ9.e30.c2ln
+        '400':
+          $ref: '#/components/responses/LegacyBadRequest'
+        '401':
+          $ref: '#/components/responses/LegacyUnauthorized'
+        '403':
+          $ref: '#/components/responses/LegacyEndpointDisabled'
+        '422':
+          $ref: '#/components/responses/LegacyValidationFailed'
+        '429':
+          $ref: '#/components/responses/LegacyTooManyRequests'
+  /api/v1/activeRooms:
+    get:
+      tags: [meetings]
+      operationId: listActiveRooms
+      summary: List active rooms (public dashboard)
+      description: |
+        Backs the `/activeRooms` page. Enabled only when `api.show_active_rooms` is true (MiroTalk `SHOW_ACTIVE_ROOMS`);
+        otherwise `403 api.endpoint_disabled`. Public by default like MiroTalk; operators may require an API key or an
+        authenticated session with `api.active_rooms_auth: required`.
+      security:
+        - {}
+        - ApiKey: []
+        - SessionCookie: []
+      responses:
+        '200':
+          description: Active rooms with peer counts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActiveRoomsResponse'
+              example:
+                activeRooms:
+                  - id: project-alpha
+                    peers: 3
+                    join: https://aedes.localhost/project-alpha
+        '401':
+          $ref: '#/components/responses/LegacyUnauthorized'
+        '403':
+          $ref: '#/components/responses/LegacyEndpointDisabled'
+        '429':
+          $ref: '#/components/responses/LegacyTooManyRequests'
+  /api/v1/session/connect-token:
+    post:
+      tags: [session]
+      operationId: createConnectToken
+      summary: Mint a single-use WebSocket connect ticket
+      description: |
+        Browsers cannot set an `Authorization` header on a WebSocket upgrade, so the SPA first mints a connect ticket and
+        then opens `wss://<host>/ws?t=<ticket>`. Normative semantics (binding, failure close `4001 auth_failed`, reconnect)
+        are in `02-SIGNALING-PROTOCOL.md` §1.4; this operation is the HTTP side.
+
+        - **Identity** is resolved by the normal HTTP stack and captured in the ticket: the `__Host-aedes_sess` session
+          cookie (host login / OIDC), the optional `peerToken` in the body (the peer JWT received as `?token=` in a join
+          URL; it is presented **only** here and never travels over the WebSocket), or anonymous. This call does **not**
+          accept an `Authorization` header.
+        - **Service tokens** obtained from `GET /createRoomToken`, `GET /oidcIdentity` and `GET /oidcPresenterToken` are
+          presented in `serviceTokens` (`createRoom`, `identity`, `presenter`). They are verified here (signature, purpose,
+          expiry) and their claims are attached to the session Principal, so the hub receives already-verified claims at
+          `room.join` (room-bound claims are matched against the room being joined there).
+        - **Mattermost join grant**: when the `aedes_join_grant` cookie (set by `GET /mattermost/join/{roomToken}` with
+          `Path=/api/v1/session`) is present it is verified and **consumed** at mint; the response clears it.
+        - The ticket is opaque (32 random bytes, base64url, 43 chars), **single-use**, valid **60 s**, and **not bound to a
+          room** (the room is chosen later by `room.join`). It is bound to the resolved identity and, when
+          `signaling.ticket_bind_ip` is true (default), to the client IP prefix (`/24` IPv4, `/56` IPv6).
+        - Access and error logs redact the WebSocket query parameter (`t=REDACTED`).
+        - Rate limit 20/min per IP, burst 10. Every reconnect mints a fresh ticket.
+      security:
+        - {}
+        - SessionCookie: []
+      parameters:
+        - name: aedes_join_grant
+          in: cookie
+          required: false
+          description: One-time Mattermost join grant (HttpOnly, `Path=/api/v1/session`, 2 min). Consumed by this call.
+          schema:
+            type: string
+      requestBody:
+        required: false
+        description: Optional; an empty body or `{}` mints a ticket for the cookie identity (or an anonymous one).
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectTokenRequest'
+            examples:
+              anonymous:
+                summary: Guest without credentials (or identity from the session cookie)
+                value: {}
+              withTokens:
+                summary: Peer JWT from the join URL plus OIDC service tokens
+                value:
+                  peerToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJl
+                  serviceTokens:
+                    identity: eyJhbGciOiJIUzI1NiJ9.eyJ0eXAiOiJzdmMtaWRlbnRpdHkifQ.c2ln
+                    presenter: eyJhbGciOiJIUzI1NiJ9.eyJ0eXAiOiJzdmMtcHJlc2VudGVyIn0.c2ln
+      responses:
+        '200':
+          description: Connect ticket issued.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control-NoStore'
+            Set-Cookie:
+              description: 'Present only when a Mattermost grant was consumed: `aedes_join_grant=; Path=/api/v1/session; Max-Age=0; HttpOnly; Secure; SameSite=Lax`.'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectTokenResponse'
+              example:
+                ticket: 3ywM9RkKy1vZpPw7gmZ_tEXfFTh9ejECvcZs9zbTBg0
+                expiresAt: 1794823260000
+                url: /ws
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: '`peerToken`, a service token or the join grant is invalid or expired (`auth.unauthorized`, `auth.token_expired`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: auth.token_expired
+                message: The peer token has expired.
+                details:
+                  field: peerToken
+                requestId: 0193a1f2-aa01-7b2a-9f00-1a2b3c4d5e6f
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/v1/turn/credentials:
+    get:
+      tags: [session]
+      operationId: getTurnCredentials
+      summary: Get ephemeral ICE servers
+      description: |
+        Returns STUN/TURN servers with **ephemeral** coturn `use-auth-secret` credentials
+        (username `<expiry-unix-seconds>:<peerId>`, credential `base64(HMAC-SHA1(turn.secret, username))`). The body is
+        exactly the `ICEConfig` structure of `02-SIGNALING-PROTOCOL.md` (`{servers, transportPolicy, expiresAt}`), the same
+        one delivered in `session.welcome.ice` / `room.joined.ice` and by `session.ice_refresh`; this endpoint is the REST
+        alternative (Bearer `apiToken`) and backs the `/icetest` page. `transportPolicy` is `relay` when `turn.force_relay`
+        is true. Anonymous access is allowed only when `turn.icetest_public` is true, and then the TTL is clamped to 600 s.
+      security:
+        - RoomSession: []
+        - SessionCookie: []
+        - {}
+      parameters:
+        - name: ttl
+          in: query
+          required: false
+          description: Requested lifetime in seconds; clamped to `turn.credential_ttl` (default 43200 = 12 h, bounded 5 min – 24 h).
+          schema:
+            type: integer
+            minimum: 300
+            maximum: 86400
+      responses:
+        '200':
+          description: ICE configuration (02 `ICEConfig`).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control-NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ICEConfig'
+              example:
+                servers:
+                  - urls: ['stun:turn.aedes.localhost:3478']
+                  - urls: ['turn:turn.aedes.localhost:3478?transport=udp', 'turns:turn.aedes.localhost:5349?transport=tcp']
+                    username: '1794868800:0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f'
+                    credential: 'bXlIbWFjU2hhMUNyZWRlbnRpYWw='
+                transportPolicy: all
+                expiresAt: 1794868800000
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /isRoomActive:
+    post:
+      tags: [auth]
+      operationId: isRoomActive
+      summary: Check whether a room is active
+      description: |
+        Used by the waiting room (polled every 5 s). MiroTalk-compatible body/response. Answers only when the deployment
+        requires authentication to create rooms (host protection, user auth or OIDC); otherwise `403 api.endpoint_disabled`.
+        Rate-limited per IP to prevent room-name enumeration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomIdRequest'
+            example:
+              roomId: project-alpha
+      responses:
+        '200':
+          description: Room activity flag.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BooleanMessage'
+              example:
+                message: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/EndpointDisabled'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /isWidgetRoomActive:
+    post:
+      tags: [auth]
+      operationId: isWidgetRoomActive
+      summary: Check whether the support-widget room is active
+      description: Returns `true` only for the room configured as `brand.widget.room_id` when it currently has peers. Polled by the widget every 30 s.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomIdRequest'
+            example:
+              roomId: support
+      responses:
+        '200':
+          description: Widget room activity flag.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BooleanMessage'
+              example:
+                message: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /createRoomToken:
+    get:
+      tags: [auth]
+      operationId: createRoomToken
+      summary: Issue a short-lived room-creation token
+      description: |
+        Applies the room-creation policy (OIDC session / host login) for `room` and returns a 2-minute, room-bound
+        `createRoom` service token. Present it to `POST /api/v1/session/connect-token` as `serviceTokens.createRoom`; the
+        verified claim then travels with the session Principal and authorises creating that room at `room.join`.
+        `required:false` means no token is needed in this deployment.
+      security:
+        - SessionCookie: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/RoomQuery'
+      responses:
+        '200':
+          description: Token (or not required).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control-NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateRoomTokenResponse'
+              example:
+                required: true
+                token: eyJhbGciOiJIUzI1NiJ9.eyJwdXJwb3NlIjoiY3JlYXRlUm9vbSJ9.c2ln
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Creation denied for this requester (MiroTalk-compatible body).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateRoomTokenResponse'
+              example:
+                required: true
+                token: null
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /oidcPresenterToken:
+    get:
+      tags: [auth]
+      operationId: getOidcPresenterToken
+      summary: Issue an OIDC presenter token
+      description: Returns a 2-minute, room-bound token proving the OIDC session matches the configured presenters (verified email, `sub`, or `*`) for `room`; `token:null` otherwise. Present it to `POST /api/v1/session/connect-token` as `serviceTokens.presenter`.
+      security:
+        - SessionCookie: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/RoomQuery'
+      responses:
+        '200':
+          description: Presenter token or null.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control-NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NullableTokenResponse'
+              example:
+                token: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /oidcIdentity:
+    get:
+      tags: [auth]
+      operationId: getOidcIdentity
+      summary: Get the verified OIDC display name
+      description: When `auth.oidc.lock_name` is on and the OIDC session is authenticated, returns the verified display name and a 2-minute identity token. Present it to `POST /api/v1/session/connect-token` as `serviceTokens.identity`; the verified name is then enforced at `room.join`.
+      security:
+        - SessionCookie: []
+        - {}
+      responses:
+        '200':
+          description: Identity lock state.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control-NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityResponse'
+              example:
+                locked: true
+                name: Alice Rossi
+                token: eyJhbGciOiJIUzI1NiJ9.eyJwdXJwb3NlIjoiaWRlbnRpdHkifQ.c2ln
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /hostIdentity:
+    get:
+      tags: [auth]
+      operationId: getHostIdentity
+      summary: Get the display name bound to a host-user token
+      description: Reads the Bearer peer JWT (from `/login` or `/api/v1/token`) and returns the configured display name so the prejoin screen can show it read-only. The join itself enforces it from the token.
+      security:
+        - UserToken: []
+        - {}
+      responses:
+        '200':
+          description: Identity lock state (`locked:false` for missing or invalid tokens).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control-NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityResponse'
+              example:
+                locked: true
+                name: Dr. Alice Rossi
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /login:
+    get:
+      tags: [pages]
+      operationId: pageLogin
+      summary: Host login page
+      description: SPA shell for the host-user login form, which submits to `POST /login`. With `auth.oidc` enabled the page offers the OIDC login instead.
+      responses:
+        '200':
+          $ref: '#/components/responses/SpaShell'
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Host-user login
+      description: |
+        Verifies host-user credentials (bcrypt, constant-time; 5 failures per IP+user in 15 min → blocked 15 min) and
+        returns a peer JWT (default lifetime 1 h). MiroTalk-compatible response (`message` carries the token). Also sets the
+        sealed `__Host-aedes_sess` session cookie. Host authentication is per session, never a process-global flag.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              username: alice
+              password: correct-horse-battery
+      responses:
+        '200':
+          description: Login succeeded.
+          headers:
+            Set-Cookie:
+              description: '`__Host-aedes_sess=<sealed>; Path=/; HttpOnly; Secure; SameSite=Lax` (no `Domain`, as required by the `__Host-` prefix)'
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              example:
+                message: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2ln
+                displayname: Dr. Alice Rossi
+                allowedRooms: ['*']
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /brand:
+    get:
+      tags: [ui-config]
+      operationId: getBrand
+      summary: Get brand configuration
+      description: 'MiroTalk-compatible `{message: <brand>|false}`. The SPA caches it in sessionStorage.'
+      responses:
+        '200':
+          description: Brand configuration or false.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrandResponse'
+              example:
+                message:
+                  app:
+                    name: Aedes
+                    title: Aedes Emmanuelis
+                    description: Ephemeral peer-to-peer WebRTC rooms.
+                  widget:
+                    enabled: false
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /buttons:
+    get:
+      tags: [ui-config]
+      operationId: getButtons
+      summary: Get UI button visibility flags
+      description: 'MiroTalk-compatible `{message: <buttons>|false}`; groups `main`, `chat`, `caption`, `settings`, `remote`, `local`, `whiteboard`, plus Aedes `ai`.'
+      responses:
+        '200':
+          description: Button flags or false.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ButtonsResponse'
+              example:
+                message:
+                  main:
+                    showShareRoomBtn: true
+                    showRecordStreamBtn: true
+                  chat:
+                    showGifBtn: true
+                  ai:
+                    showAIButton: false
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /themes:
+    get:
+      tags: [ui-config]
+      operationId: getThemes
+      summary: Get custom themes
+      description: 'MiroTalk-compatible `{message: <themes>|false}`. Themes override `tokens.css` variables only.'
+      responses:
+        '200':
+          description: Themes or false.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ThemesResponse'
+              example:
+                message: false
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /stats:
+    get:
+      tags: [ui-config]
+      operationId: getAnalyticsConfig
+      summary: Get Umami analytics configuration
+      description: Returns the Umami script configuration (P2 feature). Not to be confused with `GET /api/v1/stats`.
+      responses:
+        '200':
+          description: Analytics configuration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalyticsConfig'
+              example:
+                enabled: false
+                src: https://umami.aedes.localhost/script.js
+                id: 7d9c2a40-1f7e-4c55-9a51-0d2f4b6e8a13
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /healthz:
+    get:
+      tags: [health]
+      operationId: getLiveness
+      summary: Liveness probe
+      description: 'Returns 200 while the process is serving HTTP. Excluded from rate limiting; still subject to the IP allow-list (fix #6).'
+      responses:
+        '200':
+          description: Alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /readyz:
+    get:
+      tags: [health]
+      operationId: getReadiness
+      summary: Readiness probe
+      description: |
+        200 when configuration is loaded, the HTTP listener and room manager are running and not shutting down.
+        Optional dependencies (AI providers, TURN, webhook endpoint) are reported in `checks` but never make the
+        service unready. Security-relevant configuration warnings (e.g. BYOK `allow_http`) are listed in `warnings`.
+      responses:
+        '200':
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+              example:
+                status: ready
+                checks:
+                  config: ok
+                  rooms: ok
+                  ai: degraded
+                warnings: ['ai.byok.allow_http is enabled']
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: Not ready (starting or draining).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+              example:
+                status: not_ready
+                checks:
+                  config: ok
+                  rooms: draining
+                warnings: []
+  /metrics:
+    get:
+      tags: [health]
+      operationId: getMetrics
+      summary: Prometheus metrics
+      description: Exposed only when `observability.metrics.enabled` is true (otherwise 404). Optionally protected by a static bearer token (`observability.metrics.token`). Labels never contain room ids, peer ids, URLs or keys.
+      security:
+        - MetricsToken: []
+        - {}
+      responses:
+        '200':
+          description: Prometheus text exposition format.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                # HELP aedes_rooms_active Active rooms.
+                # TYPE aedes_rooms_active gauge
+                aedes_rooms_active 3
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/openapi.yaml:
+    get:
+      tags: [docs]
+      operationId: getOpenApiDocument
+      summary: Get this OpenAPI document
+      description: Serves this document (embedded in the binary). The interactive docs UI is at `/api/v1/docs`.
+      responses:
+        '200':
+          description: OpenAPI 3.1 document.
+          content:
+            application/yaml:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/ai/providers:
+    get:
+      tags: [ai]
+      operationId: listAiProviders
+      summary: List AI providers and features
+      description: |
+        Public AI configuration for the SPA. Per provider only `id, name, default_model, models, has_server_key,
+        capabilities` are exposed — never base URLs, keys or headers.
+      security:
+        - RoomSession: []
+      responses:
+        '200':
+          description: AI configuration.
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIProvidersResponse'
+              example:
+                enabled: true
+                default_provider: local-ollama
+                byok:
+                  enabled: true
+                  allow_http: false
+                  allowed_base_url_patterns: ['https://api.openai.com/v1', 'https://openrouter.ai/api/v1']
+                features:
+                  chat:
+                    enabled: true
+                    allow_broadcast: true
+                  translation:
+                    enabled: true
+                    max_chars: 1000
+                    languages:
+                      - code: it
+                        name: Italiano
+                      - code: en
+                        name: English
+                  transcribe:
+                    enabled: true
+                    segment_seconds: 3
+                    max_audio_bytes: 26214400
+                  summarize:
+                    enabled: true
+                    presenter_only: true
+                providers:
+                  - id: local-ollama
+                    name: Ollama (local)
+                    default_model: qwen2.5:14b
+                    models: ['qwen2.5:14b', 'llama3.3:70b']
+                    has_server_key: false
+                    capabilities: [chat, translate, summarize, models]
+                  - id: openrouter
+                    name: OpenRouter Cloud
+                    default_model: anthropic/claude-3.5-sonnet
+                    models: ['anthropic/claude-3.5-sonnet', 'openai/gpt-4o']
+                    has_server_key: true
+                    capabilities: [chat, summarize, models]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/ai/providers/{providerId}/models:
+    get:
+      tags: [ai]
+      operationId: listAiProviderModels
+      summary: List models of a provider
+      description: |
+        Static `models[]` when configured, otherwise `GET {base_url}/models` cached for 5 minutes (singleflight,
+        stale-on-error up to 30 min). `providerId=custom` lists the models of the caller's BYOK endpoint (BYOK headers
+        required, never cached, rate-limited with the `test` bucket).
+      security:
+        - RoomSession: []
+      parameters:
+        - $ref: '#/components/parameters/ProviderId'
+        - $ref: '#/components/parameters/BYOKBaseURL'
+        - $ref: '#/components/parameters/BYOKKey'
+      responses:
+        '200':
+          description: Model list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelsResponse'
+              example:
+                provider: litellm-gateway
+                source: upstream
+                cached_at: '2026-11-16T09:58:12Z'
+                stale: false
+                models:
+                  - id: gpt-4o-mini
+                    owned_by: openai
+                  - id: llama-3.3-70b
+                    owned_by: meta
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+  /api/v1/ai/chat/completions:
+    post:
+      tags: [ai]
+      operationId: createAiChatCompletion
+      summary: Private assistant chat (OpenAI-compatible, streaming)
+      description: |
+        OpenAI-compatible subset of `POST /v1/chat/completions`. Roles are limited to `user`/`assistant` (system
+        prompts are server-owned and non-overridable); `tools`, `functions`, `response_format`, multimodal content and
+        `n>1` are rejected with `422 ai.field_not_allowed`. Provider selection: `aedes.provider` (server provider) or the
+        BYOK headers (custom endpoint; `aedes.provider` must then be absent or `custom`).
+
+        With `stream:true` (default) the response is `text/event-stream`: a `: ok` comment once the upstream answered,
+        then one `data:` frame per upstream event carrying a `ChatCompletionChunk` (JSON), `: ping` heartbeats every
+        15 s, and a final `data: [DONE]`. A failure after the stream started produces one `data:` frame with a
+        `StreamErrorFrame` and the stream closes **without** `[DONE]`. Aborting the request cancels the upstream call.
+        Failures before the stream starts return a regular JSON `Error` with the proper status.
+      security:
+        - RoomSession: []
+      parameters:
+        - $ref: '#/components/parameters/BYOKBaseURL'
+        - $ref: '#/components/parameters/BYOKKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatCompletionRequest'
+            example:
+              model: qwen2.5:14b
+              stream: true
+              temperature: 0.3
+              max_tokens: 600
+              messages:
+                - role: user
+                  content: What is perfect negotiation in WebRTC?
+              aedes:
+                provider: local-ollama
+                instructions: Answer in Italian, under 120 words.
+      responses:
+        '200':
+          description: Streamed (`text/event-stream`) or complete (`application/json`, when `stream:false`) completion.
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimit-Limit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimit-Remaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimit-Reset'
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/ChatCompletionEventStream'
+              example: |
+                : ok
+
+                data: {"id":"aedes-0193a1f2","object":"chat.completion.chunk","created":1794825600,"model":"qwen2.5:14b","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+                data: {"id":"aedes-0193a1f2","object":"chat.completion.chunk","created":1794825600,"model":"qwen2.5:14b","choices":[{"index":0,"delta":{"content":"La perfect negotiation"},"finish_reason":null}]}
+
+                data: {"id":"aedes-0193a1f2","object":"chat.completion.chunk","created":1794825600,"model":"qwen2.5:14b","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":48,"total_tokens":168}}
+
+                data: [DONE]
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCompletion'
+              example:
+                id: aedes-0193a1f2
+                object: chat.completion
+                created: 1794825600
+                model: qwen2.5:14b
+                choices:
+                  - index: 0
+                    message:
+                      role: assistant
+                      content: La perfect negotiation è un pattern W3C…
+                    finish_reason: stop
+                usage:
+                  prompt_tokens: 120
+                  completion_tokens: 48
+                  total_tokens: 168
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+  /api/v1/ai/test:
+    post:
+      tags: [ai]
+      operationId: testAiConnection
+      summary: Test an AI endpoint and fetch its models
+      description: |
+        Connection tester behind the "Test connection & fetch models" button. Probes a server provider (`provider`) or the
+        BYOK endpoint (headers). `probe: models` calls `GET /models`; `probe: chat` additionally sends a 1-token
+        non-streaming completion. Latency is measured server-side (DNS + connect + TLS + time to first byte).
+        Rate-limited by the `test` bucket (default 5/min per peer). A failing upstream returns `200` with `ok:false`
+        and an `error` object so the UI can show diagnostics; policy failures (SSRF, BYOK disabled) are 4xx.
+      security:
+        - RoomSession: []
+      parameters:
+        - $ref: '#/components/parameters/BYOKBaseURL'
+        - $ref: '#/components/parameters/BYOKKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AITestRequest'
+            example:
+              probe: models
+      responses:
+        '200':
+          description: Test result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AITestResponse'
+              examples:
+                success:
+                  summary: Reachable endpoint
+                  value:
+                    ok: true
+                    latency_ms: 182
+                    models_latency_ms: 182
+                    model_count: 2
+                    models: ['gpt-4o-mini', 'llama-3.3-70b']
+                    models_source: upstream
+                    warnings: []
+                failure:
+                  summary: Upstream rejected the key
+                  value:
+                    ok: false
+                    latency_ms: 95
+                    model_count: 0
+                    models: []
+                    warnings: []
+                    error:
+                      code: ai.upstream_unauthorized
+                      message: The AI endpoint rejected the credentials.
+                      details:
+                        upstream_status: 401
+                      requestId: 0193a1f2-aa02-7b2a-9f00-1a2b3c4d5e6f
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/ai/summarize:
+    post:
+      tags: [ai]
+      operationId: summarizeMeeting
+      summary: Summarize the meeting (captions + chat) with action items
+      description: |
+        Produces Markdown with the fixed level-2 sections `Executive summary`, `Decisions`, `Action items`
+        (table Owner | Action | Due) and `Open questions`, in `language`. Inputs are treated as untrusted data
+        (nonce-delimited); owners must be participant names present in the input or `Unassigned`.
+        Presenter/host only when `summarize.presenter_only` (default). Inputs above `max_input_chars` are processed
+        map-reduce in up to `max_chunks` chunks, otherwise `413`. Streaming uses the same frame format as chat completions.
+      security:
+        - RoomSession: []
+      parameters:
+        - $ref: '#/components/parameters/BYOKBaseURL'
+        - $ref: '#/components/parameters/BYOKKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SummarizeRequest'
+            example:
+              language: en
+              title: Weekly sync
+              stream: true
+              captions:
+                - speaker_peer_id: 0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f
+                  speaker_name: Maria
+                  text: I will send the revised cost estimate by Friday.
+                  ts: 1794825600000
+              chat:
+                - peer_id: 0193a1f2-8d2f-7c3b-8e11-2b3c4d5e6f70
+                  name: Luca
+                  text: Agreed, let's keep the mesh limit at six.
+                  ts: 1794825660000
+      responses:
+        '200':
+          description: Streamed (`text/event-stream`) or complete (`application/json`) summary.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/ChatCompletionEventStream'
+              example: |
+                : ok
+
+                data: {"id":"aedes-0193a1f3","object":"chat.completion.chunk","created":1794825700,"model":"qwen2.5:14b","choices":[{"index":0,"delta":{"content":"## Executive summary\n"},"finish_reason":null}]}
+
+                data: [DONE]
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummarizeResponse'
+              example:
+                provider: local-ollama
+                model: qwen2.5:14b
+                markdown: |
+                  ## Executive summary
+                  The team agreed to keep the mesh limit at six participants.
+
+                  ## Decisions
+                  - Keep the mesh limit at six.
+
+                  ## Action items
+                  | Owner | Action | Due |
+                  |---|---|---|
+                  | Maria | Send the revised cost estimate | Friday |
+
+                  ## Open questions
+                  - None.
+                usage:
+                  prompt_tokens: 410
+                  completion_tokens: 96
+                  total_tokens: 506
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+  /api/v1/ai/translate:
+    post:
+      tags: [ai]
+      operationId: translateText
+      summary: Translate a chat message
+      description: |
+        REST twin of the `translate.request` signaling message (replaces MiroTalk `translateChatMessage`). Input is cleaned
+        (control/bidi characters removed) and capped at `translate.max_chars` (default 1000); per-peer limit
+        `translate.rate_per_minute` (default 20). `targetLanguage` must be one of the advertised codes
+        (`features.translation.languages` of `GET /api/v1/ai/providers`, default catalogue of 35), otherwise
+        `422 translate.unsupported_language`. The feature key is `translation` on both transports: the WebSocket
+        advertises the same list as `session.welcome.features.translation.languages` (02); only the config section is named
+        `ai.capabilities.translate`. Field names match the WS `translate.request {text, targetLanguage}` → `{text, targetLanguage}`.
+      security:
+        - RoomSession: []
+      parameters:
+        - $ref: '#/components/parameters/BYOKBaseURL'
+        - $ref: '#/components/parameters/BYOKKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TranslateRequest'
+            example:
+              text: Can we move the demo to Thursday?
+              targetLanguage: it
+      responses:
+        '200':
+          description: Translation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranslateResponse'
+              example:
+                text: Possiamo spostare la demo a giovedì?
+                targetLanguage: it
+                provider: local-ollama
+                model: qwen2.5:14b
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+  /api/v1/ai/transcribe:
+    post:
+      tags: [ai]
+      operationId: transcribeAudio
+      summary: Transcribe an audio segment (Whisper-compatible)
+      description: |
+        REST twin of `transcribe.request` (replaces MiroTalk `getWhisperTranscription`). Forwards the segment to
+        `{base_url}/audio/transcriptions` (multipart, `verbose_json`) and applies the hallucination filter (phantom
+        phrases; mean `no_speech_prob` > 0.6 and mean `avg_logprob` < −0.4). Filtered segments return `200` with
+        `text:""` and `filtered:true`. Accepted types: webm, ogg, mp4, mpeg, wav (MIME and magic bytes must agree);
+        max `transcribe.max_audio_bytes` (default 25 MiB).
+      security:
+        - RoomSession: []
+      parameters:
+        - $ref: '#/components/parameters/BYOKBaseURL'
+        - $ref: '#/components/parameters/BYOKKey'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TranscribeRequest'
+            encoding:
+              file:
+                contentType: audio/webm, audio/ogg, audio/mp4, audio/mpeg, audio/wav
+      responses:
+        '200':
+          description: Transcript (possibly empty when filtered).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TranscribeResponse'
+              example:
+                text: Let's start with the TURN capacity numbers.
+                language: en
+                duration: 3.0
+                filtered: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        '504':
+          $ref: '#/components/responses/GatewayTimeout'
+  /api/v1/gif/search:
+    get:
+      tags: [gif]
+      operationId: searchGifs
+      summary: Search GIFs (KLIPY proxy)
+      description: |
+        Server-side proxy to KLIPY search. The KLIPY key stays on the server (MiroTalk shipped it to every joined peer).
+        `content_filter` comes from server config (`gif.content_filter`, default `high`) and cannot be lowered by
+        the client. Results are cached 60 s per (query, locale, page). Media URLs point to KLIPY's CDN and are loaded by
+        the browser directly (CSP `img-src`/`media-src` allow the KLIPY media host); the UI shows "Powered by KLIPY".
+      security:
+        - RoomSession: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Search query.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - $ref: '#/components/parameters/GifLimit'
+        - $ref: '#/components/parameters/GifPage'
+        - $ref: '#/components/parameters/GifLocale'
+      responses:
+        '200':
+          description: Search results.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GifResults'
+              example:
+                results:
+                  - id: '6231958430551214'
+                    title: Thumbs up
+                    url: https://static.klipy.com/ii/abc/thumbs-up.gif
+                    preview_url: https://static.klipy.com/ii/abc/thumbs-up-sm.gif
+                    mp4_url: https://static.klipy.com/ii/abc/thumbs-up.mp4
+                    width: 480
+                    height: 270
+                next_page: 2
+                attribution: Powered by KLIPY
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/gif/trending:
+    get:
+      tags: [gif]
+      operationId: trendingGifs
+      summary: Trending GIFs (KLIPY proxy)
+      description: Server-side proxy to KLIPY trending; same rules and caching as search.
+      security:
+        - RoomSession: []
+      parameters:
+        - $ref: '#/components/parameters/GifLimit'
+        - $ref: '#/components/parameters/GifPage'
+        - $ref: '#/components/parameters/GifLocale'
+      responses:
+        '200':
+          description: Trending results.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GifResults'
+              example:
+                results: []
+                next_page: null
+                attribution: Powered by KLIPY
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /slack:
+    post:
+      tags: [integrations]
+      operationId: slackSlashCommand
+      summary: Slack slash command
+      description: |
+        Slack slash command endpoint (MiroTalk-compatible path). Verification (fix #11): `X-Slack-Request-Timestamp`
+        within ±300 s, and `X-Slack-Signature == "v0=" + hex(HMAC-SHA256(integrations.slack.signing_secret, "v0:" + timestamp + ":" + RAW_BODY))`
+        computed over the **raw request bytes** (MiroTalk re-serialized the parsed body) and compared in constant time.
+        On success returns the meeting URL as `text/plain` (Slack shows it ephemerally), like MiroTalk.
+        Returns `503 feature.disabled` when Slack integration is disabled (`integrations.slack.enabled: false`).
+      security:
+        - SlackSignature: []
+      parameters:
+        - name: X-Slack-Request-Timestamp
+          in: header
+          required: true
+          description: Unix seconds set by Slack.
+          schema:
+            type: string
+            pattern: '^[0-9]{9,11}$'
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SlashCommandForm'
+            example:
+              team_id: T0001
+              team_domain: example
+              channel_id: C2147483705
+              channel_name: general
+              user_id: U2147483697
+              user_name: alice
+              command: /aedes
+              text: ''
+              response_url: https://hooks.slack.com/commands/1234/5678
+              trigger_id: 13345224609.738474920.8088930838d88f008e0
+      responses:
+        '200':
+          description: Meeting URL.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: https://aedes.localhost/join/0f3c2d9e-5b7a-4c1e-9d2f-8a6b4c3d2e1f
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/EndpointDisabled'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /mattermost:
+    post:
+      tags: [integrations]
+      operationId: mattermostSlashCommand
+      summary: Mattermost slash command
+      description: |
+        Mattermost slash command (`/aedes`, alias `/p2p` for MiroTalk compatibility; the command may also be sent as
+        `text`). The `token` field is compared in constant time with `integrations.mattermost.token`. Response is
+        `{response_type: "in_channel", text}`. When `integrations.mattermost.secure` is on, the URL is
+        `/mattermost/join/{roomToken}` with a 15-minute JWT room token (claims `{userId, roomId}`), otherwise a plain
+        `/join/<uuid>` URL. Both JSON and form-encoded bodies are accepted.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MattermostCommandForm'
+            example:
+              token: xr3j5x3p4pfjpfbbqesq9m1tsc
+              team_id: kdbt1ebqm3fo7xkf6c5aqwc4ec
+              team_domain: example
+              channel_id: 8xhsefwg4bdsddtdtdt6tpw4yh
+              channel_name: town-square
+              user_id: 5sqxpx3h3pd7tpzzt5j5p7z1te
+              user_name: alice
+              command: /aedes
+              text: ''
+              response_url: https://chat.example.org/hooks/commands/abc
+              trigger_id: dGVzdA
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MattermostCommandForm'
+      responses:
+        '200':
+          description: Message posted in the channel.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MattermostCommandResponse'
+              example:
+                response_type: in_channel
+                text: '[Join your secure private meeting](https://aedes.localhost/mattermost/join/eyJhbGciOiJIUzI1NiJ9.e30.c2ln)'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /mattermost/join/{roomToken}:
+    get:
+      tags: [integrations]
+      operationId: mattermostJoin
+      summary: Join a secure Mattermost meeting
+      description: |
+        Verifies the room token (signature, expiry, claims `userId` + `roomId`), then sets a 2-minute HttpOnly
+        `aedes_join_grant` cookie bound to that room with `Path=/api/v1/session` (so it is sent only to
+        `POST /api/v1/session/connect-token`, which verifies and **consumes** it when the SPA mints its connect ticket) and
+        redirects (302) to `/join/{roomId}`. The token never ends up in the SPA URL, history or `Referer` (MiroTalk served
+        the client HTML at the token URL).
+      parameters:
+        - name: roomToken
+          in: path
+          required: true
+          description: JWT room token issued by `POST /mattermost`.
+          schema:
+            type: string
+            maxLength: 2048
+      responses:
+        '200':
+          description: |
+            Returned instead of the redirect to link-unfurling bots (User-Agent match such as `Mattermost-Bot`,
+            `Slackbot-LinkExpanding`): a minimal HTML page with OpenGraph metadata and **no** grant cookie, so link previews
+            neither consume nor leak room access.
+          content:
+            text/html:
+              schema:
+                type: string
+        '302':
+          description: Redirect to the room.
+          headers:
+            Location:
+              description: '`/join/{roomId}`'
+              schema:
+                type: string
+            Set-Cookie:
+              description: '`aedes_join_grant=<opaque>; Path=/api/v1/session; Max-Age=120; HttpOnly; Secure; SameSite=Lax`'
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/EndpointDisabled'
+  /:
+    get:
+      tags: [pages]
+      operationId: pageHome
+      summary: Landing page
+      description: |
+        SPA shell for the landing page (create or join a room).
+        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (MiroTalk `OIDCAuth`), an
+        unauthenticated browser is redirected to the OIDC login.
+      responses:
+        '200':
+          $ref: '#/components/responses/SpaShell'
+        '302':
+          $ref: '#/components/responses/OidcLoginRedirect'
+  /newcall:
+    get:
+      tags: [pages]
+      operationId: pageNewCall
+      summary: New call page
+      description: |
+        SPA shell for the new-call page (room name generator, optional `#clavis` E2EE key generated client-side).
+        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (MiroTalk `OIDCAuth`), an
+        unauthenticated browser is redirected to the OIDC login.
+      responses:
+        '200':
+          $ref: '#/components/responses/SpaShell'
+        '302':
+          $ref: '#/components/responses/OidcLoginRedirect'
+  /logged:
+    get:
+      tags: [pages]
+      operationId: pageLogged
+      summary: Post-login landing
+      description: SPA shell shown after a successful host login (`POST /login`); the SPA reads the session state and continues to the new-call page.
+      responses:
+        '200':
+          $ref: '#/components/responses/SpaShell'
+  /privacy:
+    get:
+      tags: [pages]
+      operationId: pagePrivacy
+      summary: Privacy page
+      description: SPA shell for the privacy notice (content from `brand`).
+      responses:
+        '200':
+          $ref: '#/components/responses/SpaShell'
+  /about:
+    get:
+      tags: [pages]
+      operationId: pageAbout
+      summary: About page
+      description: SPA shell for the about page / colophon (content from `brand.about`).
+      responses:
+        '200':
+          $ref: '#/components/responses/SpaShell'
+  /activeRooms:
+    get:
+      tags: [pages]
+      operationId: pageActiveRooms
+      summary: Active rooms page
+      description: |
+        SPA shell for the searchable active-rooms list (data from `GET /api/v1/activeRooms`, which is gated by
+        `api.show_active_rooms`).
+        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (MiroTalk `OIDCAuth`), an
+        unauthenticated browser is redirected to the OIDC login.
+      responses:
+        '200':
+          $ref: '#/components/responses/SpaShell'
+        '302':
+          $ref: '#/components/responses/OidcLoginRedirect'
+  /customizeRoom:
+    get:
+      tags: [pages]
+      operationId: pageCustomizeRoom
+      summary: Customize-room page
+      description: |
+        SPA shell for the join-URL builder (duration presets, share link, QR, optional `#clavis` toggle).
+        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (MiroTalk `OIDCAuth`), an
+        unauthenticated browser is redirected to the OIDC login.
+      responses:
+        '200':
+          $ref: '#/components/responses/SpaShell'
+        '302':
+          $ref: '#/components/responses/OidcLoginRedirect'
+  /widget:
+    get:
+      tags: [pages]
+      operationId: pageWidget
+      summary: Support widget page
+      description: SPA shell for the support-widget popup (`?aedes_widget=1`); online status via `POST /isWidgetRoomActive`.
+      responses:
+        '200':
+          $ref: '#/components/responses/SpaShell'
+  /maker:
+    get:
+      tags: [pages]
+      operationId: pageMaker
+      summary: Embed snippet maker
+      description: SPA shell for the iframe/widget snippet generator.
+      responses:
+        '200':
+          $ref: '#/components/responses/SpaShell'
+  /join:
+    get:
+      tags: [pages]
+      operationId: pageJoin
+      summary: Join page (query form)
+      description: |
+        MiroTalk-compatible direct-join URL `/join?room=…&name=…&audio=…&video=…&screen=…&chat=…&hide=…&notify=…&duration=…&noiseSuppression=…&token=…`
+        (as built by `POST /api/v1/join`). With at least the `room` parameter the SPA shell is served and reads the query
+        (a `token` is presented only to `POST /api/v1/session/connect-token` as `peerToken`). **Without any query** the
+        server answers `302 /` (fix #14; MiroTalk rendered a half-initialised page).
+      parameters:
+        - name: room
+          in: query
+          required: false
+          description: Room id; required for the SPA to be served (other MiroTalk parameters are optional).
+          schema:
+            $ref: '#/components/schemas/RoomId'
+      responses:
+        '200':
+          description: SPA shell (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+        '302':
+          description: No query string → redirect to `/`.
+          headers:
+            Location:
+              description: '`/`'
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/PageNotFound'
+  /join/{roomId}:
+    get:
+      tags: [pages]
+      operationId: pageJoinRoom
+      summary: Room page
+      description: Serves the SPA shell for the prejoin/room UI of `roomId`. A `roomId` that violates the room id grammar returns a real `404`.
+      parameters:
+        - $ref: '#/components/parameters/RoomIdPath'
+      responses:
+        '200':
+          description: SPA shell (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/PageNotFound'
+  /{roomId}:
+    get:
+      tags: [pages]
+      operationId: pageRoomShortcut
+      summary: Room shortcut
+      description: |
+        Short room URL (used e.g. by `/api/v1/activeRooms` `join` links). Any single-segment path that is not a reserved
+        first path segment and matches the room id grammar redirects to `/join/{roomId}`; anything else is a real `404`.
+
+        **Reserved first path segments** (closed list, matched case-insensitively; mirrored in 02 §2.3): `api`, `ws`,
+        `assets`, `static`, `fonts`, `images`, `lang`, `auth`, `join`, `login`, `logout`, `logged`, `newcall`, `privacy`,
+        `about`, `activeRooms`, `customizeRoom`, `icetest`, `widget`, `maker`, `brand`, `buttons`, `themes`, `stats`,
+        `slack`, `mattermost`, `healthz`, `readyz`, `metrics`, `profile`, `isRoomActive`, `isWidgetRoomActive`,
+        `createRoomToken`, `oidcPresenterToken`, `oidcIdentity`, `hostIdentity`, `robots.txt`, `sitemap.xml`,
+        `favicon.svg`. These paths are always handled by their own route (or a real `404`), never by this shortcut. A room
+        id equal to a reserved segment (case-insensitive) is rejected everywhere a room id is accepted (`room.join`,
+        `POST /api/v1/meeting`, `POST /api/v1/join`, `/join?room=`) with `room.invalid_id`; `/join/{roomId}` with such an
+        id returns a real `404`.
+      parameters:
+        - $ref: '#/components/parameters/RoomIdPath'
+      responses:
+        '302':
+          description: Redirect to the room page.
+          headers:
+            Location:
+              description: '`/join/{roomId}`'
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/PageNotFound'
+  /auth/callback:
+    get:
+      tags: [pages]
+      operationId: pageOidcCallback
+      summary: OIDC redirect URI
+      description: |
+        OIDC authorization-code callback (PKCE). Verifies `state` against the sealed `oidc-state` cookie, exchanges the code,
+        validates the ID token, sets the sealed `__Host-aedes_sess` session cookie and redirects to the stored return URL
+        (same-origin paths only). Failures redirect to `/` with a generic error flag (no provider error text is reflected).
+      parameters:
+        - name: code
+          in: query
+          required: false
+          description: Authorization code.
+          schema:
+            type: string
+            maxLength: 2048
+        - name: state
+          in: query
+          required: true
+          description: Opaque state bound to the `oidc-state` cookie.
+          schema:
+            type: string
+            maxLength: 512
+        - name: error
+          in: query
+          required: false
+          description: Error returned by the identity provider.
+          schema:
+            type: string
+            maxLength: 256
+      responses:
+        '302':
+          description: Redirect to the return URL (or `/` on failure).
+          headers:
+            Location:
+              description: Same-origin return path.
+              schema:
+                type: string
+            Set-Cookie:
+              description: '`__Host-aedes_sess=<sealed>; Path=/; HttpOnly; Secure; SameSite=Lax` on success; the `oidc-state` cookie is cleared.'
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/PageNotFound'
+  /logout:
+    get:
+      tags: [pages]
+      operationId: pageLogout
+      summary: Log out
+      description: Clears the `__Host-aedes_sess` cookie (and, with OIDC, optionally redirects to the provider's end-session endpoint), then redirects to `/`. The SPA also forgets in-memory tokens and any remembered BYOK key.
+      responses:
+        '302':
+          description: Redirect to `/` (or to the OIDC end-session endpoint).
+          headers:
+            Location:
+              description: '`/` or the OIDC end-session URL.'
+              schema:
+                type: string
+            Set-Cookie:
+              description: '`__Host-aedes_sess=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`'
+              schema:
+                type: string
+  /icetest:
+    get:
+      tags: [pages]
+      operationId: pageIceTest
+      summary: ICE connectivity test page
+      description: SPA page that gathers ICE candidates with credentials from `GET /api/v1/turn/credentials` (anonymous only when `turn.icetest_public` is true).
+      responses:
+        '200':
+          description: SPA shell (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+  /robots.txt:
+    get:
+      tags: [pages]
+      operationId: getRobotsTxt
+      summary: robots.txt
+      description: Disallows `/join/` and `/api/` so room URLs are never indexed.
+      responses:
+        '200':
+          description: robots.txt.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                User-agent: *
+                Disallow: /join/
+                Disallow: /api/
+  /sitemap.xml:
+    get:
+      tags: [pages]
+      operationId: getSitemap
+      summary: Sitemap
+      description: Lists only the public landing pages (never room URLs).
+      responses:
+        '200':
+          description: Sitemap XML.
+          content:
+            application/xml:
+              schema:
+                type: string
+  /api/v1/docs:
+    get:
+      tags: [pages]
+      operationId: pageApiDocs
+      summary: Interactive API documentation
+      description: HTML page rendering this document (`GET /api/v1/openapi.yaml`).
+      responses:
+        '200':
+          description: API documentation page (HTML).
+          content:
+            text/html:
+              schema:
+                type: string
+webhooks:
+  join:
+    post:
+      tags: [integrations]
+      operationId: webhookJoin
+      summary: A peer joined a room
+      description: |
+        Sent after a peer is admitted to a room (after lobby admission, if any). MiroTalk-compatible envelope
+        `{event: "join", data: {...}}`: `data` carries the join configuration **minus every sensitive key**
+        (`channel_password`, `peer_token`, `create_room_token`, `identity_token`, `oidc_presenter_token`,
+        `breakout_token`, any key matching the redaction patterns), plus `peer_geo` (if IP lookup is enabled) and
+        `timestamp`. Aedes additions: `room_id`, `peer_id`, `peer_role`, top-level `event_id` and `api_version`.
+        `timestamp` is ISO 8601 UTC (MiroTalk sent a locale-formatted string).
+
+        **Delivery** (all webhook events): `POST` with `Content-Type: application/json`, `User-Agent: Aedes-Webhook/1`,
+        headers `X-Aedes-Event`, `X-Aedes-Delivery` (UUIDv7, stable across retries — use it for idempotency) and
+        `X-Aedes-Signature: t=<unix>,v1=<hex>` where `v1 = hex(HMAC-SHA256(webhook.secret, "<t>." + RAW_BODY))`;
+        during secret rotation several `v1=` entries may be present. Receivers should reject `|now − t| > 300 s`.
+        Per-attempt timeout 5 s. **Retry policy**: up to 6 attempts total; retried on network errors, `408`, `425`,
+        `429` (honouring `Retry-After` ≤ 1 h) and `5xx`, with exponential backoff 1 s, 4 s, 16 s, 64 s, 256 s and
+        ±20 % jitter; any other `4xx` is a permanent failure; `410 Gone` additionally disables the endpoint until
+        restart. Deliveries come from a bounded queue (default 1000) processed by worker goroutines and never block the
+        room hub; on overflow the oldest pending delivery is dropped and counted in `aedes_webhook_deliveries_total{outcome="dropped"}`.
+      security:
+        - WebhookSignature: []
+      parameters:
+        - $ref: '#/components/parameters/WebhookEventHeader'
+        - $ref: '#/components/parameters/WebhookDeliveryHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookJoin'
+            example:
+              event: join
+              event_id: 0193a1f2-9e3a-7d4c-9f22-3c4d5e6f7081
+              api_version: '1'
+              data:
+                timestamp: '2026-11-16T10:00:00.123Z'
+                room_id: project-alpha
+                channel: project-alpha
+                peer_id: 0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f
+                peer_uuid: 5f0c8a1e-2b3d-4c5e-8f9a-0b1c2d3e4f50
+                peer_name: Alice
+                peer_avatar: false
+                peer_role: presenter
+                peer_presenter: true
+                peer_video: true
+                peer_audio: true
+                peer_video_status: true
+                peer_audio_status: false
+                peer_screen_status: false
+                peer_hand_status: false
+                peer_rec_status: false
+                peer_privacy_status: false
+                peer_info:
+                  osName: macOS
+                  osVersion: '15'
+                  browserName: Chrome
+                  browserVersion: '142'
+                  isDesktopDevice: true
+                  isMobileDevice: false
+                  isTabletDevice: false
+                peer_geo: null
+      responses:
+        '200':
+          description: Accepted (any 2xx).
+        '410':
+          description: Endpoint gone — Aedes stops delivering to it until restart.
+        '500':
+          description: Receiver error — retried according to the policy.
+  disconnect:
+    post:
+      tags: [integrations]
+      operationId: webhookDisconnect
+      summary: A peer left a room
+      description: |
+        MiroTalk-compatible `{event: "disconnect", data: {timestamp, room_id, peer, reason}}` with corrections:
+        `peer_id` is the real peer id (MiroTalk sent the room id in `peer`); `peer` is kept for compatibility and
+        **deprecated** (it now carries the peer id as well); `reason` uses Aedes values and `legacy_reason` the closest
+        Socket.IO-style string MiroTalk receivers may match on. Delivery, signature and retry policy as for `join`.
+      security:
+        - WebhookSignature: []
+      parameters:
+        - $ref: '#/components/parameters/WebhookEventHeader'
+        - $ref: '#/components/parameters/WebhookDeliveryHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookDisconnect'
+            example:
+              event: disconnect
+              event_id: 0193a1f3-1a2b-7c3d-8e4f-5a6b7c8d9e0f
+              api_version: '1'
+              data:
+                timestamp: '2026-11-16T10:42:07.550Z'
+                room_id: project-alpha
+                peer_id: 0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f
+                peer: 0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f
+                peer_name: Alice
+                reason: left
+                legacy_reason: client namespace disconnect
+                duration_seconds: 2527
+      responses:
+        '200':
+          description: Accepted (any 2xx).
+        '410':
+          description: Endpoint gone — Aedes stops delivering to it until restart.
+        '500':
+          description: Receiver error — retried according to the policy.
+  room.created:
+    post:
+      tags: [integrations]
+      operationId: webhookRoomCreated
+      summary: A room was created (optional event)
+      description: |
+        New optional event (enable with `webhook.events`), emitted by `RoomManager` when the first peer creates a room
+        (including breakout sub-rooms, flagged by `parent_room_id`). Lets integrations track meeting lifecycles without
+        deriving them from `join` events. Same delivery, signature and retry policy as `join`.
+      security:
+        - WebhookSignature: []
+      parameters:
+        - $ref: '#/components/parameters/WebhookEventHeader'
+        - $ref: '#/components/parameters/WebhookDeliveryHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookRoomCreated'
+            example:
+              event: room.created
+              event_id: 0193a1f2-6b5a-7c4d-9e3f-2a1b0c9d8e7f
+              api_version: '1'
+              data:
+                timestamp: '2026-11-16T09:59:58.001Z'
+                room_id: project-alpha
+                parent_room_id: null
+                created_by_peer_id: 0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f
+                access_policy: password
+      responses:
+        '200':
+          description: Accepted (any 2xx).
+        '410':
+          description: Endpoint gone — Aedes stops delivering to it until restart.
+        '500':
+          description: Receiver error — retried according to the policy.
+  room.closed:
+    post:
+      tags: [integrations]
+      operationId: webhookRoomClosed
+      summary: A room was closed (optional event)
+      description: |
+        New optional event emitted when a hub terminates (last peer left and the reaper collected it, time limit reached,
+        host ended the meeting for all, breakout closed, or server shutdown). Includes duration and peak participants
+        for billing/usage reporting. Same delivery, signature and retry policy as `join`.
+      security:
+        - WebhookSignature: []
+      parameters:
+        - $ref: '#/components/parameters/WebhookEventHeader'
+        - $ref: '#/components/parameters/WebhookDeliveryHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookRoomClosed'
+            example:
+              event: room.closed
+              event_id: 0193a1f3-2b3c-7d4e-8f50-6b7c8d9e0f1a
+              api_version: '1'
+              data:
+                timestamp: '2026-11-16T10:45:00.000Z'
+                room_id: project-alpha
+                parent_room_id: null
+                reason: empty
+                duration_seconds: 2702
+                peak_peers: 5
+      responses:
+        '200':
+          description: Accepted (any 2xx).
+        '410':
+          description: Endpoint gone — Aedes stops delivering to it until restart.
+        '500':
+          description: Receiver error — retried according to the policy.
+  recording.started:
+    post:
+      tags: [integrations]
+      operationId: webhookRecordingStarted
+      summary: A participant started a local recording (optional event)
+      description: |
+        Justification: recording in Aedes is local (`MediaRecorder` in the participant's browser) and the server never
+        sees media, but it does learn about it through the `rec` peer status / `moderation.recording_notice` that every
+        participant is shown. Organisations subject to consent rules (e.g. GDPR, two-party consent jurisdictions) need
+        an audit trail of *who started recording when*, which only the server can provide reliably. The payload contains
+        no media, file names or content. Disabled unless listed in `webhook.events`. Same delivery, signature and retry
+        policy as `join`.
+      security:
+        - WebhookSignature: []
+      parameters:
+        - $ref: '#/components/parameters/WebhookEventHeader'
+        - $ref: '#/components/parameters/WebhookDeliveryHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookRecordingStarted'
+            example:
+              event: recording.started
+              event_id: 0193a1f3-3c4d-7e5f-9061-7c8d9e0f1a2b
+              api_version: '1'
+              data:
+                timestamp: '2026-11-16T10:05:13.420Z'
+                room_id: project-alpha
+                peer_id: 0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f
+                peer_name: Alice
+                peer_role: presenter
+      responses:
+        '200':
+          description: Accepted (any 2xx).
+        '410':
+          description: Endpoint gone — Aedes stops delivering to it until restart.
+        '500':
+          description: Receiver error — retried according to the policy.
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: |
+        Server API key (one of `api.keys[].key`; MiroTalk `API_KEY_SECRET` maps to a single entry). Accepted as the raw
+        value (`Authorization: <key>`, MiroTalk style) or as `Authorization: Bearer <key>`; compared in constant time.
+        Missing or wrong keys → `401 auth.invalid_api_key`. The default MiroTalk key `mirotalkp2p_default_secret` is
+        refused at start-up.
+    UserToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Peer JWT issued by `POST /login` or `POST /api/v1/token` (claims `{sub, name, presenter, rooms[], exp, iat, jti, scope}`; default lifetime 1 h, clamped to `auth.token.max_ttl`, default 7 d). Used as a bearer only by `/hostIdentity`; to join a room the SPA presents it as `peerToken` to `POST /api/v1/session/connect-token`.
+    RoomSession:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Room-scoped `apiToken` (02 §5.3.2): HS256 JWT signed with the HKDF subkey `info="aedes/v1/api"`, issued in every
+        `room.joined` (also on resume, migration and lobby admission) and re-issued by `session.token.refresh`. Claims
+        `{sub: peerId, sid, room, role, scope: ["ai","gif","turn"], exp ≤ 15 min, iat, jti}`. Valid only while the session
+        is a current member of the room: every use calls `RoomManager.IsMember(room, sid)`, answered lock-free from the
+        hub's atomic member snapshot, so kicked or departed peers are rejected immediately (`403 room.not_joined`).
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-aedes_sess
+      description: Sealed (AES-256-GCM) host/OIDC session cookie `__Host-aedes_sess` (Secure, HttpOnly, SameSite=Lax, `Path=/`, no `Domain`), set by `/login` or the OIDC callback (`/auth/callback`), 12 h sliding.
+    MetricsToken:
+      type: http
+      scheme: bearer
+      description: Optional static token protecting `/metrics` (`observability.metrics.token`).
+    SlackSignature:
+      type: apiKey
+      in: header
+      name: X-Slack-Signature
+      description: Slack request signature `v0=<hex>` verified over the raw body together with `X-Slack-Request-Timestamp`.
+    WebhookSignature:
+      type: apiKey
+      in: header
+      name: X-Aedes-Signature
+      description: |
+        Set by Aedes on outbound webhooks: `t=<unix seconds>,v1=<hex HMAC-SHA256(webhook.secret, "<t>." + raw body)>`.
+        Receivers must verify it in constant time and reject timestamps older than 300 s.
+  parameters:
+    RoomIdPath:
+      name: roomId
+      in: path
+      required: true
+      description: Room id (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`).
+      schema:
+        $ref: '#/components/schemas/RoomId'
+    RoomQuery:
+      name: room
+      in: query
+      required: true
+      description: Room id (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`).
+      schema:
+        $ref: '#/components/schemas/RoomId'
+    ProviderId:
+      name: providerId
+      in: path
+      required: true
+      description: Server provider id, or `custom` for the caller's BYOK endpoint.
+      schema:
+        type: string
+        pattern: '^[a-z0-9][a-z0-9-]{0,62}$'
+    BYOKBaseURL:
+      name: X-Aedes-BYOK-Base-URL
+      in: header
+      required: false
+      description: |
+        BYOK endpoint root (OpenAI-compatible `/v1` root). Selects the custom endpoint when present (requires
+        `ai.byok.enabled`, otherwise `403 ai.byok_disabled`). Subject to the URL policy and post-DNS SSRF guard (03 §3.9);
+        rejected with `400 ai.byok_url_rejected`. Removed from the request immediately after parsing and never logged.
+      schema:
+        type: string
+        format: uri
+        maxLength: 2048
+      example: https://api.groq.com/openai/v1
+    BYOKKey:
+      name: X-Aedes-BYOK-Key
+      in: header
+      required: false
+      description: 'BYOK API key forwarded upstream as `Authorization: Bearer`. Printable ASCII, no whitespace. Request-scoped, never stored, logged or echoed.'
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 512
+    GifLimit:
+      name: limit
+      in: query
+      required: false
+      description: Results per page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 24
+    GifPage:
+      name: page
+      in: query
+      required: false
+      description: 1-based page number.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 1
+    GifLocale:
+      name: locale
+      in: query
+      required: false
+      description: BCP 47 locale hint (e.g. `it-IT`).
+      schema:
+        type: string
+        pattern: '^[a-z]{2}(-[A-Z]{2})?$'
+    WebhookEventHeader:
+      name: X-Aedes-Event
+      in: header
+      required: true
+      description: Event name (same as the body `event`).
+      schema:
+        type: string
+        enum: [join, disconnect, room.created, room.closed, recording.started]
+    WebhookDeliveryHeader:
+      name: X-Aedes-Delivery
+      in: header
+      required: true
+      description: Delivery id (UUIDv7), identical across retries of the same event.
+      schema:
+        type: string
+        format: uuid
+  headers:
+    RateLimit-Limit:
+      description: Request quota of the most restrictive applicable bucket in the current window.
+      schema:
+        type: integer
+    RateLimit-Remaining:
+      description: Remaining requests in the current window.
+      schema:
+        type: integer
+    RateLimit-Reset:
+      description: Seconds until the quota resets.
+      schema:
+        type: integer
+    Retry-After:
+      description: Seconds to wait before retrying.
+      schema:
+        type: integer
+    X-Request-Id:
+      description: Request correlation id (echoed or generated).
+      schema:
+        type: string
+    Cache-Control-NoStore:
+      description: Always `no-store` for token-bearing responses.
+      schema:
+        type: string
+        const: no-store
+  responses:
+    BadRequest:
+      description: Malformed request (invalid JSON, missing field, wrong type, bad parameter) or rejected BYOK URL.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            badJson:
+              summary: Body is not valid JSON
+              value:
+                code: api.bad_request
+                message: Request body is not valid JSON.
+                requestId: 0193a1f2-aa10-7b2a-9f00-1a2b3c4d5e6f
+            ssrf:
+              summary: BYOK URL rejected by the SSRF guard
+              value:
+                code: ai.byok_url_rejected
+                message: This address is on a private network and is blocked by the server.
+                details:
+                  reason: private_address
+                requestId: 0193a1f2-aa11-7b2a-9f00-1a2b3c4d5e6f
+    Unauthorized:
+      description: 'Missing, invalid or expired credentials (`auth.unauthorized`, `auth.token_expired`, `auth.invalid_api_key`, `auth.login_failed`). Legacy MiroTalk routes returned 403 here; Aedes uses 401 (fix #14).'
+      headers:
+        WWW-Authenticate:
+          description: Authentication scheme hint (`Bearer`).
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: auth.token_expired
+            message: The room session token has expired.
+            requestId: 0193a1f2-aa12-7b2a-9f00-1a2b3c4d5e6f
+    Forbidden:
+      description: Authenticated but not allowed (role, room membership, policy, IP allow-list, BYOK disabled).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            notMember:
+              summary: The apiToken session is no longer a member of its room
+              value:
+                code: room.not_joined
+                message: The session is not a member of this room.
+                requestId: 0193a1f2-aa13-7b2a-9f00-1a2b3c4d5e6f
+            role:
+              summary: Presenter-only capability
+              value:
+                code: ai.role_not_allowed
+                message: Only presenters can summarize this meeting.
+                requestId: 0193a1f2-aa14-7b2a-9f00-1a2b3c4d5e6f
+    EndpointDisabled:
+      description: Endpoint disabled by configuration (`api.disabled`, `api.show_active_rooms`, deployment policy).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: api.endpoint_disabled
+            message: This endpoint has been disabled. Please contact the administrator for further information.
+            requestId: 0193a1f2-aa15-7b2a-9f00-1a2b3c4d5e6f
+    NotFound:
+      description: 'Resource not found (real 404, fix #14).'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            route:
+              summary: Unknown route or resource
+              value:
+                code: api.not_found
+                message: Not found.
+                requestId: 0193a1f2-aa16-7b2a-9f00-1a2b3c4d5e6f
+            provider:
+              summary: Unknown AI provider
+              value:
+                code: ai.provider_unknown
+                message: Unknown AI provider.
+                requestId: 0193a1f2-aa17-7b2a-9f00-1a2b3c4d5e6f
+    SpaShell:
+      description: 'SPA shell (`index.html` with injected brand metadata, `Cache-Control: no-store`).'
+      content:
+        text/html:
+          schema:
+            type: string
+    OidcLoginRedirect:
+      description: OIDC-guarded page and no authenticated session → redirect to the OIDC login (the return path is kept in the sealed `oidc-state` cookie).
+      headers:
+        Location:
+          description: OIDC authorization endpoint of the configured provider.
+          schema:
+            type: string
+    PageNotFound:
+      description: 'Real 404 for unknown pages and assets (never a 200 SPA fallback, fix #14).'
+      content:
+        text/html:
+          schema:
+            type: string
+    PayloadTooLarge:
+      description: Body or input above the configured limit.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: api.payload_too_large
+            message: Input exceeds the maximum size.
+            details:
+              max_input_chars: 120000
+            requestId: 0193a1f2-aa18-7b2a-9f00-1a2b3c4d5e6f
+    UnsupportedMediaType:
+      description: Unsupported content type (`api.unsupported_media_type`) or audio format (`transcribe.bad_audio`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: transcribe.bad_audio
+            message: Audio format not supported.
+            details:
+              accepted: ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav']
+            requestId: 0193a1f2-aa19-7b2a-9f00-1a2b3c4d5e6f
+    ValidationFailed:
+      description: Semantically invalid request (field constraints, forbidden roles/fields, unknown model, unsupported language).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            field:
+              summary: Field constraint violated
+              value:
+                code: api.validation_failed
+                message: temperature must be between 0 and 2.
+                details:
+                  field: temperature
+                requestId: 0193a1f2-aa1a-7b2a-9f00-1a2b3c4d5e6f
+            role:
+              summary: Client tried to send a system prompt
+              value:
+                code: ai.role_not_allowed
+                message: Only user and assistant messages are accepted.
+                details:
+                  field: messages[0].role
+                requestId: 0193a1f2-aa1b-7b2a-9f00-1a2b3c4d5e6f
+            language:
+              summary: Unsupported translation target
+              value:
+                code: translate.unsupported_language
+                message: Target language not supported.
+                details:
+                  field: targetLanguage
+                requestId: 0193a1f2-aa1c-7b2a-9f00-1a2b3c4d5e6f
+    TooManyRequests:
+      description: Rate limit (`rate.limited`), AI concurrency cap (`ai.quota_exceeded`), AI budget (`ai.budget_exceeded`) or login block (`auth.login_blocked`).
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/Retry-After'
+        RateLimit-Limit:
+          $ref: '#/components/headers/RateLimit-Limit'
+        RateLimit-Remaining:
+          $ref: '#/components/headers/RateLimit-Remaining'
+        RateLimit-Reset:
+          $ref: '#/components/headers/RateLimit-Reset'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: rate.limited
+            message: Too many requests, please slow down.
+            details:
+              scope: peer
+              retryAfterMs: 12000
+            requestId: 0193a1f2-aa1d-7b2a-9f00-1a2b3c4d5e6f
+    BadGateway:
+      description: Upstream service failure (AI provider `ai.upstream_*`, GIF provider `gif.upstream_error`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: ai.upstream_unavailable
+            message: The AI provider is unavailable.
+            details:
+              upstream_status: 503
+            requestId: 0193a1f2-aa1e-7b2a-9f00-1a2b3c4d5e6f
+    ServiceUnavailable:
+      description: Feature disabled (`ai.disabled`, `ai.capability_disabled`, `gif.disabled`, `turn.disabled`, `feature.disabled`) or server draining / not ready (`server.shutting_down`, `server.unavailable`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            ai:
+              summary: AI disabled
+              value:
+                code: ai.disabled
+                message: AI features are disabled on this server.
+                requestId: 0193a1f2-aa1f-7b2a-9f00-1a2b3c4d5e6f
+            gif:
+              summary: GIF search disabled
+              value:
+                code: gif.disabled
+                message: GIF search is disabled on this server.
+                requestId: 0193a1f2-aa20-7b2a-9f00-1a2b3c4d5e6f
+    GatewayTimeout:
+      description: Upstream did not answer in time.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: ai.upstream_timeout
+            message: The AI provider did not respond in time.
+            details:
+              reason: header
+            requestId: 0193a1f2-aa21-7b2a-9f00-1a2b3c4d5e6f
+    LegacyBadRequest:
+      description: Malformed request on a legacy MiroTalk-compatible route (`LegacyError`, with the deprecated `error` mirror).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/LegacyError'
+          example:
+            code: api.bad_request
+            message: Request body is not valid JSON.
+            requestId: 0193a1f2-aa22-7b2a-9f00-1a2b3c4d5e6f
+            error: Request body is not valid JSON.
+    LegacyUnauthorized:
+      description: 'Missing or invalid API key on a legacy route. MiroTalk returned 403; Aedes returns 401 (fix #14).'
+      headers:
+        WWW-Authenticate:
+          description: Authentication scheme hint (`Bearer`).
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/LegacyError'
+          example:
+            code: auth.invalid_api_key
+            message: Unauthorized!
+            requestId: 0193a1f2-aa23-7b2a-9f00-1a2b3c4d5e6f
+            error: Unauthorized!
+    LegacyEndpointDisabled:
+      description: Legacy route disabled by `api.disabled` / `api.show_active_rooms` (MiroTalk-compatible message).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/LegacyError'
+          example:
+            code: api.endpoint_disabled
+            message: This endpoint has been disabled. Please contact the administrator for further information.
+            requestId: 0193a1f2-aa24-7b2a-9f00-1a2b3c4d5e6f
+            error: This endpoint has been disabled. Please contact the administrator for further information.
+    LegacyValidationFailed:
+      description: Semantically invalid request on a legacy route.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/LegacyError'
+          example:
+            code: api.validation_failed
+            message: expire must match ^[0-9]{1,4}[smhd]$.
+            details:
+              field: expire
+            requestId: 0193a1f2-aa25-7b2a-9f00-1a2b3c4d5e6f
+            error: expire must match ^[0-9]{1,4}[smhd]$.
+    LegacyTooManyRequests:
+      description: Rate limit exceeded on a legacy route.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/Retry-After'
+        RateLimit-Limit:
+          $ref: '#/components/headers/RateLimit-Limit'
+        RateLimit-Remaining:
+          $ref: '#/components/headers/RateLimit-Remaining'
+        RateLimit-Reset:
+          $ref: '#/components/headers/RateLimit-Reset'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/LegacyError'
+          example:
+            code: rate.limited
+            message: Too many requests, please slow down.
+            details:
+              retryAfterMs: 30000
+            requestId: 0193a1f2-aa26-7b2a-9f00-1a2b3c4d5e6f
+            error: Too many requests, please slow down.
+  schemas:
+    Error:
+      type: object
+      description: |
+        Flat error body of every non-2xx JSON response: `{code, message, details?, requestId}`. `code` is stable (02 §2.9
+        registry); `message` is human-readable English, safe to display, and may change; `details` carries machine-readable
+        context (`field`, limits, `reason`, `retryAfterMs`, `upstream_status`, sanitized `upstream_message`).
+      required: [code, message, requestId]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+          maxLength: 500
+        details:
+          type: object
+          description: Optional machine-readable context.
+          additionalProperties: true
+        requestId:
+          type: string
+          description: Correlation id (same value as the `X-Request-Id` response header).
+    LegacyError:
+      description: '`Error` plus the deprecated `error` mirror. Returned only by `/api/v1/{stats,token,meetings,meeting,join,activeRooms}`.'
+      allOf:
+        - $ref: '#/components/schemas/Error'
+        - type: object
+          required: [error]
+          properties:
+            error:
+              type: string
+              deprecated: true
+              description: Mirror of `message` for MiroTalk-era clients that read `error`.
+    ErrorCode:
+      type: string
+      description: |
+        Stable dotted `<domain>.<reason>` codes: exactly the wire codes of the single registry in
+        `02-SIGNALING-PROTOCOL.md` §2.9 (Go `protocol.ErrorCode`, generated TS union). WS-only codes are listed for
+        completeness; REST handlers emit the REST and "both" subsets. The client-only codes `client.timeout` and
+        `client.disconnected` never appear on the wire and are therefore not listed.
+      enum:
+        - protocol.bad_json
+        - protocol.invalid_envelope
+        - protocol.unknown_type
+        - protocol.invalid_payload
+        - protocol.too_large
+        - protocol.not_ready
+        - protocol.duplicate_handshake
+        - protocol.version_unsupported
+        - api.bad_request
+        - api.validation_failed
+        - api.not_found
+        - api.endpoint_disabled
+        - api.payload_too_large
+        - api.unsupported_media_type
+        - auth.ticket_invalid
+        - auth.unauthorized
+        - auth.token_expired
+        - auth.invalid_api_key
+        - auth.forbidden
+        - auth.ip_not_allowed
+        - auth.login_failed
+        - auth.login_blocked
+        - auth.room_not_allowed
+        - session.resume_expired
+        - session.resume_unknown
+        - session.superseded
+        - room.not_joined
+        - room.not_found
+        - room.mismatch
+        - room.invalid_id
+        - room.already_joined
+        - room.locked
+        - room.password_blocked
+        - room.join_locked
+        - room.banned
+        - room.full
+        - room.time_limit_reached
+        - room.name_taken
+        - room.not_in_lobby
+        - peer.not_found
+        - peer.self_target
+        - peer.name_locked
+        - rate.limited
+        - feature.disabled
+        - poll.not_found
+        - poll.closed
+        - poll.limit_reached
+        - poll.invalid_options
+        - poll.question_required
+        - poll.invalid_option
+        - breakout.already_open
+        - breakout.not_open
+        - breakout.nested
+        - breakout.room_not_found
+        - breakout.return_not_allowed
+        - breakout.presenter_present
+        - breakout.no_presenter
+        - breakout.help_pending
+        - breakout.ticket_invalid
+        - breakout.message_required
+        - wb.locked
+        - wb.object_limit
+        - wb.too_large
+        - wb.not_found
+        - wb.pointer_disabled
+        - annotate.not_sharing
+        - annotate.forbidden
+        - annotate.limit_reached
+        - annotate.exists
+        - annotate.not_found
+        - file.invalid_name
+        - file.too_large
+        - player.invalid_url
+        - geo.no_pending_request
+        - ai.disabled
+        - ai.capability_disabled
+        - ai.provider_unknown
+        - ai.model_not_allowed
+        - ai.role_not_allowed
+        - ai.field_not_allowed
+        - ai.byok_disabled
+        - ai.byok_url_rejected
+        - ai.byok_invalid_key
+        - ai.quota_exceeded
+        - ai.budget_exceeded
+        - ai.upstream_unavailable
+        - ai.upstream_unauthorized
+        - ai.upstream_rejected
+        - ai.upstream_rate_limited
+        - ai.upstream_timeout
+        - ai.upstream_redirect
+        - ai.upstream_response_too_large
+        - ai.upstream_bad_response
+        - ai.content_rejected
+        - ai.cancelled
+        - translate.disabled
+        - translate.unsupported_language
+        - translate.empty
+        - transcribe.disabled
+        - transcribe.bad_audio
+        - gif.disabled
+        - gif.upstream_error
+        - turn.disabled
+        - slack.signature_invalid
+        - mattermost.token_invalid
+        - mattermost.command_unknown
+        - server.busy
+        - server.shutting_down
+        - server.unavailable
+        - internal
+    RoomId:
+      type: string
+      description: Main room id (02 §2.3). No two consecutive dots; must not equal (case-insensitive) a reserved first path segment (see `GET /{roomId}`), otherwise `room.invalid_id`.
+      pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+      examples: [project-alpha]
+    StatsResponse:
+      type: object
+      required: [success, timestamp, totalRooms, totalPeers]
+      properties:
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        totalRooms:
+          type: integer
+          minimum: 0
+        totalPeers:
+          type: integer
+          minimum: 0
+    TokenRequest:
+      type: object
+      required: [username]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          maxLength: 256
+          description: Verified against host users when configured; never embedded in the token.
+        presenter:
+          type: boolean
+          default: false
+        expire:
+          type: string
+          pattern: '^[0-9]{1,4}[smhd]$'
+          default: 1h
+          description: Lifetime (`30m`, `1h`, `7d`); clamped to `auth.token.max_ttl` (default 7d).
+        rooms:
+          type: array
+          description: Optional room allow-list (`*` = any). Defaults to the host user's allowed rooms.
+          items:
+            type: string
+          maxItems: 100
+    TokenResponse:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+    PeerTokenSpec:
+      type: object
+      description: Token parameters embedded in a join request (same rules as `TokenRequest`).
+      required: [username]
+      properties:
+        username:
+          type: string
+          maxLength: 254
+        password:
+          type: string
+          maxLength: 256
+        presenter:
+          type: boolean
+          default: false
+        expire:
+          type: string
+          pattern: '^[0-9]{1,4}[smhd]$'
+          default: 1h
+    JoinRequest:
+      type: object
+      properties:
+        room:
+          $ref: '#/components/schemas/RoomId'
+        name:
+          type: string
+          maxLength: 254
+          description: Display name; random `User-NNNNNN` when omitted.
+        avatar:
+          description: '`false` (initials), or an https image URL.'
+          oneOf:
+            - type: boolean
+            - type: string
+              format: uri
+              maxLength: 2048
+          default: false
+        audio:
+          type: boolean
+          default: false
+        video:
+          type: boolean
+          default: false
+        screen:
+          type: boolean
+          default: false
+        chat:
+          type: boolean
+          default: false
+        hide:
+          type: boolean
+          default: false
+        notify:
+          type: boolean
+          default: false
+        duration:
+          type: string
+          pattern: '^(unlimited|[0-9]{2}:[0-5][0-9]:[0-5][0-9])$'
+          default: unlimited
+          description: Room time limit (HH:MM:SS) started by the first presenter, or `unlimited`.
+        noiseSuppression:
+          type: boolean
+          description: Initial RNNoise state; omit to use the server default.
+        token:
+          $ref: '#/components/schemas/PeerTokenSpec'
+    JoinResponse:
+      type: object
+      required: [join]
+      properties:
+        join:
+          type: string
+          format: uri
+    MeetingResponse:
+      type: object
+      required: [meeting]
+      properties:
+        meeting:
+          type: string
+          format: uri
+    MeetingPeer:
+      type: object
+      description: Public peer state (no tokens, no passwords, no IP addresses).
+      properties:
+        peer_id:
+          type: string
+        peer_name:
+          type: string
+        peer_avatar:
+          oneOf:
+            - type: boolean
+            - type: string
+        peer_presenter:
+          type: boolean
+        peer_video:
+          type: boolean
+        peer_audio:
+          type: boolean
+        peer_video_status:
+          type: boolean
+        peer_audio_status:
+          type: boolean
+        peer_screen_status:
+          type: boolean
+        peer_hand_status:
+          type: boolean
+        peer_rec_status:
+          type: boolean
+        peer_privacy_status:
+          type: boolean
+        os:
+          type: string
+        browser:
+          type: string
+    Meeting:
+      type: object
+      required: [roomId, peers]
+      properties:
+        roomId:
+          $ref: '#/components/schemas/RoomId'
+        locked:
+          type: boolean
+          description: Whether the room is password-locked (the password itself is never returned).
+        peerCount:
+          type: integer
+          minimum: 0
+        peers:
+          type: array
+          items:
+            $ref: '#/components/schemas/MeetingPeer'
+    MeetingsResponse:
+      type: object
+      required: [meetings]
+      properties:
+        meetings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Meeting'
+    MeetingsLegacyMapResponse:
+      type: object
+      required: [meetings]
+      properties:
+        meetings:
+          type: object
+          description: '`{ <roomId>: { <peerId>: MeetingPeer } }` (MiroTalk runtime shape, without internal keys).'
+          additionalProperties:
+            type: object
+            additionalProperties:
+              $ref: '#/components/schemas/MeetingPeer'
+    ActiveRoom:
+      type: object
+      required: [id, peers, join]
+      properties:
+        id:
+          $ref: '#/components/schemas/RoomId'
+        peers:
+          type: integer
+          minimum: 0
+        join:
+          type: string
+          format: uri
+    ActiveRoomsResponse:
+      type: object
+      required: [activeRooms]
+      properties:
+        activeRooms:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActiveRoom'
+    ConnectTokenRequest:
+      type: object
+      description: Body of `POST /api/v1/session/connect-token` (02 §1.4). Not room-bound; the room is chosen by `room.join`.
+      additionalProperties: false
+      properties:
+        peerToken:
+          type: string
+          maxLength: 4096
+          description: Peer JWT from the `?token=` join parameter (`/login`, `/api/v1/token`, `/api/v1/join`). Presented only here, never over the WebSocket.
+        serviceTokens:
+          type: object
+          additionalProperties: false
+          description: Short-lived (2 min) service tokens; verified at mint and carried by the session Principal.
+          properties:
+            createRoom:
+              type: string
+              maxLength: 2048
+              description: From `GET /createRoomToken` (room-bound).
+            identity:
+              type: string
+              maxLength: 2048
+              description: From `GET /oidcIdentity`.
+            presenter:
+              type: string
+              maxLength: 2048
+              description: From `GET /oidcPresenterToken` (room-bound).
+    ConnectTokenResponse:
+      type: object
+      required: [ticket, expiresAt, url]
+      properties:
+        ticket:
+          type: string
+          minLength: 43
+          maxLength: 43
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: Single-use opaque ticket (32 random bytes, base64url), valid 60 s; pass it as `t` (`/ws?t=<ticket>`).
+        expiresAt:
+          type: integer
+          format: int64
+          description: Expiry as Unix milliseconds.
+        url:
+          type: string
+          const: /ws
+          description: Same-origin WebSocket path; the client builds `wss://<host>/ws?t=<ticket>`.
+    ICEServer:
+      type: object
+      description: Same as 02 `ICEServer` (`RTCIceServer`-compatible).
+      required: [urls]
+      properties:
+        urls:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        username:
+          type: string
+          description: '`<expiryUnixSec>:<peerId>` (TURN only).'
+        credential:
+          type: string
+          description: '`base64(HMAC-SHA1(turn.secret, username))` (TURN only).'
+    ICEConfig:
+      type: object
+      description: Same shape as 02 `ICEConfig` (`session.welcome.ice`, `room.joined.ice`, `session.ice_refresh`).
+      required: [servers, transportPolicy, expiresAt]
+      properties:
+        servers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ICEServer'
+        transportPolicy:
+          type: string
+          enum: [all, relay]
+          description: '`relay` when `turn.force_relay` is true.'
+        expiresAt:
+          type: integer
+          format: int64
+          description: Unix milliseconds when the TURN credentials expire.
+    RoomIdRequest:
+      type: object
+      required: [roomId]
+      properties:
+        roomId:
+          $ref: '#/components/schemas/RoomId'
+    BooleanMessage:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: boolean
+    CreateRoomTokenResponse:
+      type: object
+      required: [required, token]
+      properties:
+        required:
+          type: boolean
+        token:
+          type: [string, 'null']
+    NullableTokenResponse:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: [string, 'null']
+    IdentityResponse:
+      type: object
+      required: [locked]
+      properties:
+        locked:
+          type: boolean
+        name:
+          type: string
+          maxLength: 254
+        token:
+          type: string
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 254
+        password:
+          type: string
+          minLength: 1
+          maxLength: 256
+    LoginResponse:
+      type: object
+      required: [message, displayname, allowedRooms]
+      properties:
+        message:
+          type: string
+          description: Peer JWT (MiroTalk field name).
+        displayname:
+          type: string
+        allowedRooms:
+          type: array
+          items:
+            type: string
+    BrandResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          oneOf:
+            - type: object
+              additionalProperties: true
+              description: Brand configuration (app, og, site, html sections, about, appSwitcher, widget).
+            - type: boolean
+              const: false
+    ButtonsResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          oneOf:
+            - type: object
+              additionalProperties:
+                type: object
+                additionalProperties:
+                  type: boolean
+            - type: boolean
+              const: false
+    ThemesResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          oneOf:
+            - type: object
+              additionalProperties: true
+            - type: boolean
+              const: false
+    AnalyticsConfig:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+        src:
+          type: string
+          format: uri
+        id:
+          type: string
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+    ReadinessResponse:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ready, not_ready]
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [ok, degraded, draining, failed]
+        warnings:
+          type: array
+          items:
+            type: string
+    AICapabilityName:
+      type: string
+      enum: [chat, translate, transcribe, summarize, models]
+    ProviderInfo:
+      type: object
+      description: The only provider representation exposed to clients.
+      required: [id, name, default_model, models, has_server_key, capabilities]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        default_model:
+          type: string
+        models:
+          type: array
+          items:
+            type: string
+        has_server_key:
+          type: boolean
+        capabilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/AICapabilityName'
+    LanguageOption:
+      type: object
+      required: [code, name]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+    AIProvidersResponse:
+      type: object
+      required: [enabled, default_provider, byok, features, providers]
+      properties:
+        enabled:
+          type: boolean
+        default_provider:
+          type: [string, 'null']
+        byok:
+          type: object
+          required: [enabled, allow_http, allowed_base_url_patterns]
+          properties:
+            enabled:
+              type: boolean
+            allow_http:
+              type: boolean
+            allowed_base_url_patterns:
+              type: array
+              items:
+                type: string
+        features:
+          type: object
+          properties:
+            chat:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                allow_broadcast:
+                  type: boolean
+            translation:
+              type: object
+              description: Chat translation feature. Same key as the WS `session.welcome.features.translation` (02); the config section stays `ai.capabilities.translate`.
+              properties:
+                enabled:
+                  type: boolean
+                max_chars:
+                  type: integer
+                languages:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/LanguageOption'
+            transcribe:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                segment_seconds:
+                  type: integer
+                max_audio_bytes:
+                  type: integer
+            summarize:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                presenter_only:
+                  type: boolean
+        providers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProviderInfo'
+    AIModel:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          maxLength: 256
+        owned_by:
+          type: string
+    ModelsResponse:
+      type: object
+      required: [provider, source, models]
+      properties:
+        provider:
+          type: string
+        source:
+          type: string
+          enum: [static, upstream]
+        cached_at:
+          type: string
+          format: date-time
+        stale:
+          type: boolean
+        models:
+          type: array
+          maxItems: 2000
+          items:
+            $ref: '#/components/schemas/AIModel'
+    ChatMessage:
+      type: object
+      required: [role, content]
+      additionalProperties: false
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+          description: '`system`, `developer`, `tool` and `function` are rejected (422 ai.role_not_allowed).'
+        content:
+          type: string
+          maxLength: 8000
+    ChatCompletionRequest:
+      type: object
+      required: [messages]
+      properties:
+        model:
+          type: string
+          description: Defaults to the provider's (or capability's) default model; must be allowed (422 ai.model_not_allowed).
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 21
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+        stream:
+          type: boolean
+          default: true
+        temperature:
+          type: number
+          minimum: 0
+          maximum: 2
+        top_p:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1
+        max_tokens:
+          type: integer
+          minimum: 1
+          description: Clamped to the provider cap.
+        stop:
+          type: array
+          maxItems: 4
+          items:
+            type: string
+            maxLength: 64
+        seed:
+          type: integer
+        presence_penalty:
+          type: number
+          minimum: -2
+          maximum: 2
+        frequency_penalty:
+          type: number
+          minimum: -2
+          maximum: 2
+        reasoning_effort:
+          type: string
+          enum: [none, minimal, low, medium, high, xhigh, max]
+        aedes:
+          $ref: '#/components/schemas/AedesChatExtension'
+    AedesChatExtension:
+      type: object
+      additionalProperties: false
+      properties:
+        provider:
+          type: string
+          description: Server provider id; `custom` (or omitted) when BYOK headers are used.
+        instructions:
+          type: string
+          maxLength: 2000
+          description: Participant meeting instructions (tier 3, lower priority than the server prompts).
+    Usage:
+      type: object
+      properties:
+        prompt_tokens:
+          type: integer
+        completion_tokens:
+          type: integer
+        total_tokens:
+          type: integer
+    ChatCompletion:
+      type: object
+      required: [id, object, created, model, choices]
+      properties:
+        id:
+          type: string
+        object:
+          type: string
+          const: chat.completion
+        created:
+          type: integer
+        model:
+          type: string
+        choices:
+          type: array
+          items:
+            type: object
+            required: [index, message]
+            properties:
+              index:
+                type: integer
+              message:
+                type: object
+                required: [role, content]
+                properties:
+                  role:
+                    type: string
+                    const: assistant
+                  content:
+                    type: string
+              finish_reason:
+                type: [string, 'null']
+        usage:
+          $ref: '#/components/schemas/Usage'
+    ChatCompletionChunk:
+      type: object
+      description: JSON carried by each `data:` frame of an AI event stream (OpenAI-compatible, whitelisted fields only).
+      required: [id, object, created, model, choices]
+      properties:
+        id:
+          type: string
+        object:
+          type: string
+          const: chat.completion.chunk
+        created:
+          type: integer
+        model:
+          type: string
+        choices:
+          type: array
+          items:
+            type: object
+            required: [index, delta]
+            properties:
+              index:
+                type: integer
+              delta:
+                type: object
+                properties:
+                  role:
+                    type: string
+                    const: assistant
+                  content:
+                    type: string
+              finish_reason:
+                type: [string, 'null']
+                enum: [stop, length, content_filter, null]
+        usage:
+          $ref: '#/components/schemas/Usage'
+    StreamErrorFrame:
+      type: object
+      description: JSON of the single error `data:` frame sent when a stream fails after it started; the stream then closes without `[DONE]`.
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+    ChatCompletionEventStream:
+      type: string
+      description: |
+        `text/event-stream` body. Grammar:
+
+        ```
+        stream   = ": ok" LF LF *( frame / heartbeat ) ( done / errframe )
+        frame    = "data: " ChatCompletionChunk-JSON LF LF
+        heartbeat= ": ping" LF LF                 ; every 15 s without upstream activity
+        done     = "data: [DONE]" LF LF
+        errframe = "data: " StreamErrorFrame-JSON LF LF   ; then connection close, no [DONE]
+        ```
+
+        The JSON payloads are described by the `ChatCompletionChunk` and `StreamErrorFrame` schemas
+        (referenced below through `contentSchema`, which applies to each `data:` field value).
+      contentMediaType: application/json
+      contentSchema:
+        oneOf:
+          - $ref: '#/components/schemas/ChatCompletionChunk'
+          - $ref: '#/components/schemas/StreamErrorFrame'
+    AITestRequest:
+      type: object
+      required: [probe]
+      properties:
+        provider:
+          type: string
+          description: Server provider id; omit (or `custom`) with BYOK headers.
+        model:
+          type: string
+          description: Model for the chat probe; defaults to the provider default or the first listed model.
+        probe:
+          type: string
+          enum: [models, chat]
+          default: models
+    AITestResponse:
+      type: object
+      required: [ok, latency_ms, model_count, models, warnings]
+      properties:
+        ok:
+          type: boolean
+        latency_ms:
+          type: integer
+          description: Total server-side latency of the probe(s).
+        models_latency_ms:
+          type: integer
+        chat_latency_ms:
+          type: integer
+        model_count:
+          type: integer
+        models:
+          type: array
+          maxItems: 2000
+          items:
+            type: string
+        models_source:
+          type: string
+          enum: [static, upstream]
+        warnings:
+          type: array
+          items:
+            type: string
+        error:
+          $ref: '#/components/schemas/Error'
+    CaptionLine:
+      type: object
+      required: [speaker_name, text, ts]
+      properties:
+        speaker_peer_id:
+          type: string
+        speaker_name:
+          type: string
+          maxLength: 254
+        text:
+          type: string
+          maxLength: 4000
+        ts:
+          type: integer
+          description: Unix milliseconds.
+    ChatExcerptLine:
+      type: object
+      required: [name, text, ts]
+      properties:
+        peer_id:
+          type: string
+        name:
+          type: string
+          maxLength: 254
+        text:
+          type: string
+          maxLength: 4000
+        ts:
+          type: integer
+          description: Unix milliseconds.
+    SummarizeRequest:
+      type: object
+      required: [captions]
+      properties:
+        captions:
+          type: array
+          maxItems: 20000
+          items:
+            $ref: '#/components/schemas/CaptionLine'
+        chat:
+          type: array
+          maxItems: 2000
+          items:
+            $ref: '#/components/schemas/ChatExcerptLine'
+        language:
+          type: string
+          description: Output language code (one of the translation catalogue codes); defaults to the dominant input language.
+          maxLength: 8
+        title:
+          type: string
+          maxLength: 200
+        stream:
+          type: boolean
+          default: true
+        provider:
+          type: string
+        model:
+          type: string
+    SummarizeResponse:
+      type: object
+      required: [markdown, provider, model]
+      properties:
+        markdown:
+          type: string
+        provider:
+          type: string
+        model:
+          type: string
+        usage:
+          $ref: '#/components/schemas/Usage'
+    TranslateRequest:
+      type: object
+      required: [text, targetLanguage]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 10000
+          description: Trimmed to `translate.max_chars` after cleaning.
+        targetLanguage:
+          type: string
+          enum: [ar, bn, zh, zh-TW, hr, cs, da, nl, en, fi, fr, de, el, he, hi, hu, id, it, ja, ko, 'no', fa, pl, pt, ro, ru, sr, sk, sl, es, sv, th, tr, uk, vi]
+        sourceLanguage:
+          type: string
+          maxLength: 8
+          description: Optional hint; omitted = auto-detect.
+        provider:
+          type: string
+        model:
+          type: string
+    TranslateResponse:
+      type: object
+      required: [text, targetLanguage]
+      properties:
+        text:
+          type: string
+        targetLanguage:
+          type: string
+        detectedSourceLanguage:
+          type: string
+          description: Present when the provider reports it.
+        provider:
+          type: string
+        model:
+          type: string
+    TranscribeRequest:
+      type: object
+      required: [file]
+      properties:
+        file:
+          type: string
+          contentMediaType: application/octet-stream
+          description: Audio segment (webm/ogg/mp4/mpeg/wav).
+        language:
+          type: string
+          pattern: '^[a-z]{2}$'
+          description: ISO-639-1 hint; omitted = server default / auto-detect.
+        provider:
+          type: string
+        model:
+          type: string
+    TranscribeResponse:
+      type: object
+      required: [text, language, filtered]
+      properties:
+        text:
+          type: string
+        language:
+          type: string
+        duration:
+          type: number
+          description: Seconds (when reported by the provider).
+        filtered:
+          type: boolean
+          description: True when the hallucination filter dropped the transcript.
+    GifItem:
+      type: object
+      required: [id, url, preview_url]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+          format: uri
+        preview_url:
+          type: string
+          format: uri
+        mp4_url:
+          type: string
+          format: uri
+        width:
+          type: integer
+        height:
+          type: integer
+    GifResults:
+      type: object
+      required: [results, attribution]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/GifItem'
+        next_page:
+          type: [integer, 'null']
+        attribution:
+          type: string
+          const: Powered by KLIPY
+    SlashCommandForm:
+      type: object
+      description: Slack slash-command payload (form-encoded). The deprecated Slack verification `token` field is ignored.
+      required: [command]
+      properties:
+        token:
+          type: string
+          deprecated: true
+        team_id:
+          type: string
+        team_domain:
+          type: string
+        enterprise_id:
+          type: string
+        channel_id:
+          type: string
+        channel_name:
+          type: string
+        user_id:
+          type: string
+        user_name:
+          type: string
+        command:
+          type: string
+        text:
+          type: string
+        response_url:
+          type: string
+          format: uri
+        trigger_id:
+          type: string
+        api_app_id:
+          type: string
+    MattermostCommandForm:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: Mattermost slash-command token (compared in constant time).
+        team_id:
+          type: string
+        team_domain:
+          type: string
+        channel_id:
+          type: string
+        channel_name:
+          type: string
+        user_id:
+          type: string
+        user_name:
+          type: string
+        command:
+          type: string
+          description: '`/aedes` or `/p2p`.'
+        text:
+          type: string
+        response_url:
+          type: string
+          format: uri
+        trigger_id:
+          type: string
+    MattermostCommandResponse:
+      type: object
+      required: [response_type, text]
+      properties:
+        response_type:
+          type: string
+          enum: [in_channel, ephemeral]
+        text:
+          type: string
+    WebhookEnvelopeBase:
+      type: object
+      required: [event, event_id, api_version, data]
+      properties:
+        event:
+          type: string
+        event_id:
+          type: string
+          format: uuid
+          description: Same value as `X-Aedes-Delivery`.
+        api_version:
+          type: string
+          const: '1'
+        data:
+          type: object
+    PeerInfo:
+      type: object
+      description: Server-derived (from User-Agent) device information, MiroTalk-compatible key names.
+      additionalProperties: true
+      properties:
+        osName:
+          type: string
+        osVersion:
+          type: string
+        browserName:
+          type: string
+        browserVersion:
+          type: string
+        isDesktopDevice:
+          type: boolean
+        isMobileDevice:
+          type: boolean
+        isTabletDevice:
+          type: boolean
+    PeerGeo:
+      type: [object, 'null']
+      description: Optional IP geolocation (when `ip_lookup.enabled`); never blocks the join.
+      additionalProperties: true
+    WebhookJoinData:
+      type: object
+      required: [timestamp, room_id, channel, peer_id, peer_name]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        room_id:
+          $ref: '#/components/schemas/RoomId'
+        channel:
+          $ref: '#/components/schemas/RoomId'
+        peer_id:
+          type: string
+        peer_uuid:
+          type: string
+          description: Client-generated stable id (MiroTalk `peer_uuid`).
+        peer_name:
+          type: string
+        peer_avatar:
+          oneOf:
+            - type: boolean
+            - type: string
+        peer_role:
+          type: string
+          enum: [host, presenter, guest]
+        peer_presenter:
+          type: boolean
+        peer_video:
+          type: boolean
+        peer_audio:
+          type: boolean
+        peer_video_status:
+          type: boolean
+        peer_audio_status:
+          type: boolean
+        peer_screen_status:
+          type: boolean
+        peer_hand_status:
+          type: boolean
+        peer_rec_status:
+          type: boolean
+        peer_privacy_status:
+          type: boolean
+        peer_info:
+          $ref: '#/components/schemas/PeerInfo'
+        peer_geo:
+          $ref: '#/components/schemas/PeerGeo'
+    WebhookJoin:
+      allOf:
+        - $ref: '#/components/schemas/WebhookEnvelopeBase'
+        - type: object
+          properties:
+            event:
+              const: join
+            data:
+              $ref: '#/components/schemas/WebhookJoinData'
+    WebhookDisconnect:
+      allOf:
+        - $ref: '#/components/schemas/WebhookEnvelopeBase'
+        - type: object
+          properties:
+            event:
+              const: disconnect
+            data:
+              type: object
+              required: [timestamp, room_id, peer_id, peer, reason]
+              properties:
+                timestamp:
+                  type: string
+                  format: date-time
+                room_id:
+                  $ref: '#/components/schemas/RoomId'
+                peer_id:
+                  type: string
+                peer:
+                  type: string
+                  deprecated: true
+                  description: MiroTalk field (which wrongly carried the room id); now equal to `peer_id`.
+                peer_name:
+                  type: string
+                reason:
+                  type: string
+                  enum: [left, connection_lost, kicked, banned, ejected, time_limit, room_closed, server_shutdown, replaced]
+                legacy_reason:
+                  type: string
+                  description: Closest Socket.IO disconnect reason (`client namespace disconnect`, `transport close`, `ping timeout`, `server namespace disconnect`, `server shutting down`).
+                duration_seconds:
+                  type: integer
+                  minimum: 0
+    WebhookRoomCreated:
+      allOf:
+        - $ref: '#/components/schemas/WebhookEnvelopeBase'
+        - type: object
+          properties:
+            event:
+              const: room.created
+            data:
+              type: object
+              required: [timestamp, room_id]
+              properties:
+                timestamp:
+                  type: string
+                  format: date-time
+                room_id:
+                  $ref: '#/components/schemas/RoomId'
+                parent_room_id:
+                  type: [string, 'null']
+                  description: Main room id for breakout sub-rooms.
+                created_by_peer_id:
+                  type: string
+                access_policy:
+                  type: string
+                  enum: [open, password, jwt, oidc]
+    WebhookRoomClosed:
+      allOf:
+        - $ref: '#/components/schemas/WebhookEnvelopeBase'
+        - type: object
+          properties:
+            event:
+              const: room.closed
+            data:
+              type: object
+              required: [timestamp, room_id, reason, duration_seconds, peak_peers]
+              properties:
+                timestamp:
+                  type: string
+                  format: date-time
+                room_id:
+                  $ref: '#/components/schemas/RoomId'
+                parent_room_id:
+                  type: [string, 'null']
+                reason:
+                  type: string
+                  enum: [empty, time_limit, ended_by_host, breakout_closed, server_shutdown]
+                duration_seconds:
+                  type: integer
+                  minimum: 0
+                peak_peers:
+                  type: integer
+                  minimum: 0
+    WebhookRecordingStarted:
+      allOf:
+        - $ref: '#/components/schemas/WebhookEnvelopeBase'
+        - type: object
+          properties:
+            event:
+              const: recording.started
+            data:
+              type: object
+              required: [timestamp, room_id, peer_id]
+              properties:
+                timestamp:
+                  type: string
+                  format: date-time
+                room_id:
+                  $ref: '#/components/schemas/RoomId'
+                peer_id:
+                  type: string
+                peer_name:
+                  type: string
+                peer_role:
+                  type: string
+                  enum: [host, presenter, guest]

@@ -329,7 +329,7 @@ type WSRateLimits struct {
 // APIConfig is the public REST API.
 type APIConfig struct {
 	Enabled bool `yaml:"enabled"`
-	// Keys are the accepted x-api-key values.
+	// Keys are the accepted API keys (sent in the Authorization header, raw or Bearer).
 	Keys APIKeys `yaml:"keys"`
 	// KeySecret is the legacy single-key form. It is normalised to Keys[{name:"default"}]
 	// at load time and is always empty in the Config returned by Load.

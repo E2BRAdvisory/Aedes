@@ -30,7 +30,7 @@ func TestErrorBodyParityBetweenAPIAndMiddleware(t *testing.T) {
 		{protocol.CodeRateLimited, "Too many requests, please slow down."},
 		{protocol.CodeAuthUnauthorized, "Authentication is required."},
 	}
-	paths := []string{"/api/v1/x", "/api/v1/stats", "/api/v1/token", "/api/v1/meetings", "/api/v1/meeting", "/api/v1/join", "/api/v1/activeRooms"}
+	paths := []string{"/api/v1/x", "/api/v1/stats", "/api/v1/token", "/api/v1/meetings", "/api/v1/meeting", "/api/v1/join", "/api/v1/activeRooms", "/api%2Fv1/stats"}
 	for _, path := range paths {
 		for _, tc := range cases {
 			t.Run(path+"/"+string(tc.code), func(t *testing.T) {
@@ -49,6 +49,9 @@ func TestErrorBodyParityBetweenAPIAndMiddleware(t *testing.T) {
 					if a.Header().Get(h) != m.Header().Get(h) {
 						t.Errorf("header %s: api %q, middleware %q", h, a.Header().Get(h), m.Header().Get(h))
 					}
+				}
+				if path == "/api%2Fv1/stats" && a.Body.String() != m.Body.String() {
+					t.Errorf("bodies differ byte for byte: api %q, middleware %q", a.Body, m.Body)
 				}
 				var ab, mb map[string]any
 				if err := json.Unmarshal(a.Body.Bytes(), &ab); err != nil {
