@@ -229,7 +229,7 @@ func (s *state) lookup(name string, secret bool) (string, bool, error) {
 // readSecretFile reads a secret from a file (Docker/Kubernetes secrets) and
 // trims surrounding whitespace, including the trailing newline.
 func readSecretFile(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // the path is operator-provided by design (*_FILE indirection)
+	f, err := os.Open(path) // #nosec G304 -- the path is operator-provided by design (*_FILE indirection)
 	if err != nil {
 		return "", fmt.Errorf("open secret file: %w", err)
 	}

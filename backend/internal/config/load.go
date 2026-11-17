@@ -258,7 +258,7 @@ func (s *state) loadFile(path string, mustExist bool) bool {
 }
 
 func readConfigFile(path string) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // the config path is operator-provided by design (--config)
+	f, err := os.Open(path) // #nosec G304 -- the config path is operator-provided by design (--config)
 	if err != nil {
 		return nil, fmt.Errorf("open: %w", err)
 	}

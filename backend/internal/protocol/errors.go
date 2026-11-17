@@ -50,8 +50,8 @@ const (
 	// Authentication and authorization.
 	CodeAuthTicketInvalid  ErrorCode = "auth.ticket_invalid"   // Connect ticket problems (also close 4001).
 	CodeAuthUnauthorized   ErrorCode = "auth.unauthorized"     // Room policy requires authentication the session lacks; REST 401.
-	CodeAuthTokenExpired   ErrorCode = "auth.token_expired"    //nolint:gosec // G101 false positive: an error code, not a credential
-	CodeAuthInvalidAPIKey  ErrorCode = "auth.invalid_api_key"  //nolint:gosec // G101 false positive: an error code, not a credential
+	CodeAuthTokenExpired   ErrorCode = "auth.token_expired"    // #nosec G101 -- an error code, not a credential
+	CodeAuthInvalidAPIKey  ErrorCode = "auth.invalid_api_key"  // #nosec G101 -- an error code, not a credential
 	CodeAuthForbidden      ErrorCode = "auth.forbidden"        // Role/ownership insufficient for the action.
 	CodeAuthIPNotAllowed   ErrorCode = "auth.ip_not_allowed"   // 403: client IP outside the ipallow list.
 	CodeAuthLoginFailed    ErrorCode = "auth.login_failed"     // 401: host-user login rejected.
