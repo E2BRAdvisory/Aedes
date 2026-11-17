@@ -1,0 +1,14 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "caption.relay",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "body": {
+      "text": "hello",
+      "final": true,
+      "lang": "en-US",
+      "at": 1700000000000
+    }
+  },
+  "timestamp": 1794825600123
+}

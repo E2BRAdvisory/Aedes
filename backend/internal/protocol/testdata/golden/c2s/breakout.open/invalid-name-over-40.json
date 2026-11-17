@@ -1,0 +1,13 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "breakout.open",
+  "roomId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~b20-0123456789ab",
+  "payload": {
+    "rooms": [
+      "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    ],
+    "durationMin": 15,
+    "allowReturn": true
+  },
+  "timestamp": 1794825600123
+}

@@ -1,0 +1,20 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "wb.object.upsert",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "unknownMember": {
+      "a": [
+        1,
+        2
+      ]
+    },
+    "objectId": "o:1",
+    "object": {
+      "type": "rect",
+      "left": 1,
+      "wbId": "x"
+    }
+  },
+  "timestamp": 1794825600123
+}

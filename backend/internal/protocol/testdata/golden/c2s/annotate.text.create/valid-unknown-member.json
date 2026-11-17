@@ -1,0 +1,22 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "annotate.text.create",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "unknownMember": {
+      "a": [
+        1,
+        2
+      ]
+    },
+    "screenOwnerId": "0190a5c2-7e00-7000-8000-000000000001",
+    "annotationId": "t:1",
+    "text": {
+      "enc": "A256GCM",
+      "iv": "AAAAAAAAAAAAAAAA",
+      "ct": "AAAAAAAAAAAAAAAAAAAAAA",
+      "kid": "a1b2c3d4"
+    }
+  },
+  "timestamp": 1794825600123
+}

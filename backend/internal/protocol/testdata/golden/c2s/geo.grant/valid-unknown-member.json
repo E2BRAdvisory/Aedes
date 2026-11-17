@@ -1,0 +1,23 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "geo.grant",
+  "roomId": "progetto-alpha",
+  "targetPeerId": "0190a5c2-7e00-7000-8000-000000000009",
+  "payload": {
+    "unknownMember": {
+      "a": [
+        1,
+        2
+      ]
+    },
+    "requestId": "0190a5c2-7e00-7000-8000-000000000003",
+    "position": {
+      "lat": 45.4,
+      "lon": 9.1,
+      "accuracy": 10,
+      "altitude": 120.5,
+      "timestamp": 1700000000000
+    }
+  },
+  "timestamp": 1794825600123
+}

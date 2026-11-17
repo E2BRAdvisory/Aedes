@@ -1,0 +1,8 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "room.denied",
+  "roomId": "progetto-alpha",
+  "payload": [],
+  "timestamp": 1794825600123,
+  "ackOf": "0190a5c2-7e00-7000-8000-0000000000a0"
+}

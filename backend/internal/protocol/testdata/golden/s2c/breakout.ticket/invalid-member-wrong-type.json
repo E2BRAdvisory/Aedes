@@ -1,0 +1,13 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "breakout.ticket",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "expiresAt": 1794829200000,
+    "roomId": [
+      1
+    ],
+    "ticket": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwIn0.c2lnbmF0dXJl"
+  },
+  "timestamp": 1794825600123
+}

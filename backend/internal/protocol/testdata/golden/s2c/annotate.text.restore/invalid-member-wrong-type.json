@@ -1,0 +1,29 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "annotate.text.restore",
+  "roomId": "progetto-alpha",
+  "senderId": "0190a5c2-7e00-7000-8000-000000000002",
+  "payload": {
+    "annotationId": "t:1",
+    "drawerId": "0190a5c2-7e00-7000-8000-000000000003",
+    "screenOwnerId": [
+      1
+    ],
+    "text": {
+      "text": "hi",
+      "x": 0.5,
+      "y": 0.5,
+      "color": "#112233",
+      "fontSize": 16,
+      "bold": true,
+      "italic": false,
+      "underline": false,
+      "strikethrough": false,
+      "boxWidth": 0.4,
+      "textAlign": "left",
+      "backgroundColor": "transparent",
+      "rotation": 0
+    }
+  },
+  "timestamp": 1794825600123
+}

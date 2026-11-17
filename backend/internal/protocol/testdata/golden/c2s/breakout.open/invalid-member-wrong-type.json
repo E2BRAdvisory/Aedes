@@ -1,0 +1,14 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "breakout.open",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "allowReturn": true,
+    "assignments": {
+      "0190a5c2-7e00-7000-8000-000000000002": 1
+    },
+    "durationMin": 15,
+    "rooms": "x"
+  },
+  "timestamp": 1794825600123
+}

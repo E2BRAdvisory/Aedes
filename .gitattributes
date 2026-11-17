@@ -1,3 +1,4 @@
 # Byte-exact test fixtures: line endings are part of the test.
 backend/internal/ai/testdata/sse/*.txt -text
 backend/internal/**/testdata/fuzz/** -text
+backend/internal/protocol/testdata/golden/** -text

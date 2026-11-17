@@ -1,0 +1,4 @@
+{
+  "code": "poll.invalid_options",
+  "field": "/payload/options"
+}

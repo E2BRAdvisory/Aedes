@@ -1,0 +1,17 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "room.join",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "avatar": "https://example.com/a.png",
+    "breakoutTicket": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwIn0.c2lnbmF0dXJl",
+    "client": {},
+    "clientUuid": "0190a5c2-7e00-7000-8000-000000000003",
+    "displayName": [
+      1
+    ],
+    "media": {},
+    "password": "pw"
+  },
+  "timestamp": 1794825600123
+}

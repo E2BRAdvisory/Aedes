@@ -1,0 +1,13 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "annotate.text.clear",
+  "roomId": "progetto-alpha",
+  "senderId": "0190a5c2-7e00-7000-8000-000000000002",
+  "payload": {
+    "clearAll": true,
+    "screenOwnerId": [
+      1
+    ]
+  },
+  "timestamp": 1794825600123
+}

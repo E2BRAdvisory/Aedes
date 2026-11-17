@@ -1,0 +1,23 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "annotate.stroke",
+  "roomId": "progetto-alpha",
+  "senderId": "0190a5c2-7e00-7000-8000-000000000002",
+  "payload": {
+    "screenOwnerId": "0190a5c2-7e00-7000-8000-000000000001",
+    "stroke": {
+      "points": [
+        {
+          "x": 0.1,
+          "y": 0.2
+        }
+      ],
+      "tool": "pen",
+      "color": "#ff0000",
+      "width": 0.01
+    },
+    "end": false,
+    "drawerId": "0190a5c2-7e00-7000-8000-000000000003"
+  },
+  "timestamp": 1794825600123
+}

@@ -1,0 +1,22 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "session.hello",
+  "payload": {
+    "protocol": {
+      "major": 1,
+      "minor": 1
+    },
+    "client": {
+      "app": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "version": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+      "os": "oooooooooooooooooooooooooooooooo",
+      "osVersion": "11111111111111111111111111111111",
+      "browser": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "browserVersion": "22222222222222222222222222222222",
+      "device": "mobile"
+    },
+    "capabilities": [],
+    "locale": "zh-Hant-TW"
+  },
+  "timestamp": 1794825600123
+}

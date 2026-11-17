@@ -1,0 +1,28 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "annotate.shape.restore",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "annotationId": "s:1",
+    "drawerId": "0190a5c2-7e00-7000-8000-000000000002",
+    "screenOwnerId": [
+      1
+    ],
+    "shape": {
+      "tool": "pencil",
+      "color": "#00ff00",
+      "width": 0.01,
+      "points": [
+        {
+          "x": 0.1,
+          "y": 0.1
+        },
+        {
+          "x": 0.9,
+          "y": 0.9
+        }
+      ]
+    }
+  },
+  "timestamp": 1794825600123
+}

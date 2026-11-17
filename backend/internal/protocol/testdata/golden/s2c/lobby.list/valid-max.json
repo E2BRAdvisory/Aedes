@@ -1,0 +1,16 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "lobby.list",
+  "roomId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~b20-0123456789ab",
+  "payload": {
+    "entries": [
+      {
+        "peerId": "0190a5c2-7e00-7000-8000-000000000003",
+        "displayName": "Ada",
+        "waitingSince": 1794825600000,
+        "authenticated": false
+      }
+    ]
+  },
+  "timestamp": 1794825600123
+}

@@ -1,0 +1,18 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "annotate.shape.create",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "annotationId": "s:2",
+    "screenOwnerId": [
+      1
+    ],
+    "shape": {
+      "enc": "A256GCM",
+      "iv": "AAAAAAAAAAAAAAAA",
+      "ct": "AAAAAAAAAAAAAAAAAAAAAA",
+      "kid": "a1b2c3d4"
+    }
+  },
+  "timestamp": 1794825600123
+}

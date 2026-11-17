@@ -1,0 +1,15 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "file.meta",
+  "roomId": "progetto-alpha",
+  "senderId": "0190a5c2-7e00-7000-8000-000000000002",
+  "payload": {
+    "transferId": "00000000000000000000000000000005",
+    "meta": {
+      "name": "a.txt",
+      "size": 10,
+      "mime": "text/plain"
+    }
+  },
+  "timestamp": 1794825600123
+}

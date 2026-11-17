@@ -1,0 +1,4 @@
+{
+  "code": "protocol.too_large",
+  "field": "/payload/sdp"
+}

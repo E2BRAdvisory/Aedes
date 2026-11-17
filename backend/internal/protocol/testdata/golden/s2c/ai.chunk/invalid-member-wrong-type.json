@@ -1,0 +1,14 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "ai.chunk",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "delta": "Hel",
+    "requestId": [
+      1
+    ],
+    "requestedBy": "0190a5c2-7e00-7000-8000-000000000003",
+    "seq": 0
+  },
+  "timestamp": 1794825600123
+}

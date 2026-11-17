@@ -1,0 +1,15 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "chat.relay",
+  "roomId": "progetto-alpha",
+  "senderId": "0190a5c2-7e00-7000-8000-000000000002",
+  "payload": {
+    "body": {
+      "msgId": "0190a5c2-7e00-7000-8000-000000000003",
+      "text": "ciao",
+      "kind": "text",
+      "private": false
+    }
+  },
+  "timestamp": 1794825600123
+}

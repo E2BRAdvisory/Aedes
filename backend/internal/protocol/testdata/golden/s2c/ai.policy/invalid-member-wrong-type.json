@@ -1,0 +1,15 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "ai.policy",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "broadcastAllowed": false,
+    "broadcastProviders": [],
+    "byokAllowed": false,
+    "enabled": [
+      1
+    ],
+    "privateAllowed": false
+  },
+  "timestamp": 1794825600123
+}

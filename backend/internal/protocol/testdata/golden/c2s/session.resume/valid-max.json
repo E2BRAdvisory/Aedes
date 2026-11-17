@@ -1,0 +1,18 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "session.resume",
+  "payload": {
+    "resumeToken": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "protocol": {
+      "major": 1,
+      "minor": 0
+    },
+    "client": {
+      "app": "aedes-web",
+      "version": "1.0.0",
+      "device": "desktop"
+    },
+    "lastRecvId": "0190a5c2-7e00-7000-8000-000000000003"
+  },
+  "timestamp": 1794825600123
+}

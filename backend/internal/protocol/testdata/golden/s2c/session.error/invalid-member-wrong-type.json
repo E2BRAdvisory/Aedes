@@ -1,0 +1,15 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "session.error",
+  "payload": {
+    "code": [
+      1
+    ],
+    "fatal": false,
+    "message": "wb.object.upsert rate exceeded",
+    "refId": "0190a5c2-7e00-7000-8000-000000000005",
+    "refType": "wb.object.upsert",
+    "retryAfterMs": 400
+  },
+  "timestamp": 1794825600123
+}

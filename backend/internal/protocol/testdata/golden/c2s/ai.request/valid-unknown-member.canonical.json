@@ -1,0 +1,1 @@
+{"id":"0190a5c2-7e00-7000-8000-0000000000a1","payload":{"excerpt":[{"at":1,"peerId":"0190a5c2-7e00-7000-8000-000000000002","text":"x"}],"params":{"maxTokens":10,"temperature":1},"prompt":"hi"},"roomId":"progetto-alpha","timestamp":1794825600123,"type":"ai.request"}

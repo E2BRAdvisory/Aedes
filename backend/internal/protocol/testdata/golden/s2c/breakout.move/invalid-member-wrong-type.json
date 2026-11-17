@@ -1,0 +1,18 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "breakout.move",
+  "roomId": "progetto-alpha",
+  "senderId": "0190a5c2-7e00-7000-8000-000000000002",
+  "targetPeerId": "0190a5c2-7e00-7000-8000-000000000009",
+  "payload": {
+    "expiresAt": 1794829200000,
+    "isMain": false,
+    "reason": "host",
+    "roomId": [
+      1
+    ],
+    "roomName": "A",
+    "ticket": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwIn0.c2lnbmF0dXJl"
+  },
+  "timestamp": 1794825600123
+}

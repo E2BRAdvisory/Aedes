@@ -1,0 +1,12 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "ai.error",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "requestId": "0190a5c2-7e00-7000-8000-000000000006",
+    "code": "ai.provider_error",
+    "message": "upstream failed",
+    "requestedBy": "0190a5c2-7e00-7000-8000-000000000003"
+  },
+  "timestamp": 1794825600123
+}

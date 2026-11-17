@@ -1,0 +1,14 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "room.timelimit.started",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "durationMs": [
+      1
+    ],
+    "endsAt": 1794829200000,
+    "reached": false,
+    "remainingMs": 3600000
+  },
+  "timestamp": 1794825600123
+}

@@ -1,0 +1,9 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "lobby.set",
+  "roomId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~b20-0123456789ab",
+  "payload": {
+    "enabled": true
+  },
+  "timestamp": 1794825600123
+}

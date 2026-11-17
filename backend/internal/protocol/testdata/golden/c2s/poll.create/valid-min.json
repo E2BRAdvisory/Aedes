@@ -1,0 +1,15 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "poll.create",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "question": "Q?",
+    "options": [
+      "a",
+      "B",
+      "b"
+    ],
+    "anonymous": true
+  },
+  "timestamp": 1794825600123
+}

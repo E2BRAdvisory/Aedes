@@ -1,0 +1,12 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "webrtc.ice",
+  "roomId": "progetto-alpha",
+  "senderId": "0190a5c2-7e00-7000-8000-000000000002",
+  "targetPeerId": "0190a5c2-7e00-7000-8000-000000000009",
+  "payload": {
+    "gen": 1,
+    "candidate": ""
+  },
+  "timestamp": 1794825600123
+}

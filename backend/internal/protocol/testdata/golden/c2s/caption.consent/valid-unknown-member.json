@@ -1,0 +1,16 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "caption.consent",
+  "roomId": "progetto-alpha",
+  "targetPeerId": "0190a5c2-7e00-7000-8000-000000000009",
+  "payload": {
+    "unknownMember": {
+      "a": [
+        1,
+        2
+      ]
+    },
+    "accepted": true
+  },
+  "timestamp": 1794825600123
+}

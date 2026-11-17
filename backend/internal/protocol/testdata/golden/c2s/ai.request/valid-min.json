@@ -1,0 +1,20 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "ai.request",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "prompt": "hi",
+    "excerpt": [
+      {
+        "peerId": "0190a5c2-7e00-7000-8000-000000000002",
+        "text": "x",
+        "at": 1
+      }
+    ],
+    "params": {
+      "temperature": 1,
+      "maxTokens": 10
+    }
+  },
+  "timestamp": 1794825600123
+}

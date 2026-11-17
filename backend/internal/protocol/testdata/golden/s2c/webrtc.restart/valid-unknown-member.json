@@ -1,0 +1,18 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "webrtc.restart",
+  "roomId": "progetto-alpha",
+  "senderId": "0190a5c2-7e00-7000-8000-000000000002",
+  "targetPeerId": "0190a5c2-7e00-7000-8000-000000000009",
+  "payload": {
+    "unknownMember": {
+      "a": [
+        1,
+        2
+      ]
+    },
+    "gen": 2,
+    "reason": "ice_failed"
+  },
+  "timestamp": 1794825600123
+}

@@ -1,0 +1,11 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "wb.object.remove",
+  "roomId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~b20-0123456789ab",
+  "senderId": "0190a5c2-7e00-7000-8000-000000000002",
+  "payload": {
+    "objectId": "o:1",
+    "version": 2
+  },
+  "timestamp": 1794825600123
+}

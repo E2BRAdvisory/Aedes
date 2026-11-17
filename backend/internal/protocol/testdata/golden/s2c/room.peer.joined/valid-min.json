@@ -1,0 +1,27 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "room.peer.joined",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "peer": {
+      "peerId": "0190a5c2-7e00-7000-8000-000000000003",
+      "displayName": "Ada",
+      "role": "guest",
+      "media": {
+        "hasAudio": true,
+        "hasVideo": true,
+        "audio": true,
+        "video": true,
+        "screen": true,
+        "hand": true,
+        "rec": true,
+        "privacy": true
+      },
+      "joinedAt": 1794825600000,
+      "connection": "online",
+      "authenticated": false,
+      "nameVerified": false
+    }
+  },
+  "timestamp": 1794825600123
+}

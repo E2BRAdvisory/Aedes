@@ -1,0 +1,32 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "poll.list",
+  "roomId": "progetto-alpha",
+  "senderId": "0190a5c2-7e00-7000-8000-000000000002",
+  "payload": {
+    "polls": [
+      {
+        "id": "0190a5c2-7e00-7000-8000-000000000007",
+        "question": "Q?",
+        "anonymous": true,
+        "open": true,
+        "createdAt": 1794825600000,
+        "creatorName": "Ada",
+        "isMine": false,
+        "myVote": -1,
+        "totalVotes": 0,
+        "options": [
+          {
+            "text": "0",
+            "votes": 0
+          },
+          {
+            "text": "1",
+            "votes": 0
+          }
+        ]
+      }
+    ]
+  },
+  "timestamp": 1794825600123
+}

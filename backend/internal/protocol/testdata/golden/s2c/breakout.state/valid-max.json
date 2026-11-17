@@ -1,0 +1,39 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "breakout.state",
+  "roomId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~b20-0123456789ab",
+  "senderId": "0190a5c2-7e00-7000-8000-000000000002",
+  "payload": {
+    "state": {
+      "active": true,
+      "isManager": true,
+      "now": 1794825600000,
+      "isMain": true,
+      "endsAt": 1794829200000,
+      "allowReturn": true,
+      "helpRequested": false,
+      "mainMembers": [
+        {
+          "peerId": "0190a5c2-7e00-7000-8000-000000000004",
+          "displayName": "Ada",
+          "presenter": false
+        }
+      ],
+      "rooms": [
+        {
+          "index": 0,
+          "name": "A",
+          "members": [
+            {
+              "peerId": "0190a5c2-7e00-7000-8000-000000000004",
+              "displayName": "Ada",
+              "presenter": false
+            }
+          ]
+        }
+      ]
+    },
+    "reason": "opened"
+  },
+  "timestamp": 1794825600123
+}

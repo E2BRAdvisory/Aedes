@@ -1,12 +1,14 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"math"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -430,4 +432,218 @@ func TestPayloadsFuzzTable(t *testing.T) {
 			}
 		}
 	}
+}
+
+// ---- P2-T05: envelope, payload-by-registry and Sealed decoders, seeded from the golden fixtures ----
+
+// goldenSeedLimit is the largest fixture used as a seed: the fuzzer mutates and minimises its
+// inputs, and a megabyte of filler adds nothing the smaller seeds do not cover.
+const goldenSeedLimit = 70 << 10
+
+// fuzzCheckCoded fails unless err is a registry-coded error that does not echo input.
+func fuzzCheckCoded(t *testing.T, what string, err error) {
+	t.Helper()
+	var ce *CodedError
+	if !errors.As(err, &ce) {
+		t.Fatalf("%s: uncoded error %v", what, err)
+	}
+	if !ce.Code.Valid() {
+		t.Fatalf("%s: unregistered code %q", what, ce.Code)
+	}
+	if len(ce.Message) > 200 || len(ce.Field) > 256 || (ce.Field != "" && ce.Field[0] != '/') {
+		t.Fatalf("%s: message %q field %q", what, ce.Message, ce.Field)
+	}
+}
+
+// FuzzDecodeEnvelope: arbitrary bytes through the envelope decoder with the per-type budgets
+// of a direction. It must never panic, every failure is a registry code, an accepted frame is
+// of a registered type, within its budget, with a UUIDv7 id, and re-encodes to a frame that
+// decodes to the same envelope.
+func FuzzDecodeEnvelope(f *testing.F) {
+	for _, fx := range goldenLoad(f) {
+		if len(fx.frame) <= goldenSeedLimit {
+			f.Add(uint8(fx.dir), fx.frame)
+		}
+	}
+	for _, s := range []string{``, `{}`, `[]`, `null`, `{"id":"x"}`, `{"id":"` + goldenFrameID + `","type":"session.ping","type":"session.ping","timestamp":1}`,
+		`{"id":"` + goldenFrameID + `","type":"no.such","timestamp":1}`, `{"id":"` + goldenFrameID + `","type":"session.ping","timestamp":-1}`,
+		`{"id":"` + goldenFrameID + `","type":"session.ping","payload":[],"timestamp":1}`, "\xff\xfe", `{"a":` + strings.Repeat("[", 64)} {
+		f.Add(uint8(C2S), []byte(s))
+		f.Add(uint8(S2C), []byte(s))
+	}
+	f.Fuzz(func(t *testing.T, dirSel uint8, data []byte) {
+		dir := C2S
+		if dirSel%2 == 1 {
+			dir = S2C
+		}
+		budget := TypeLimitsOf(dir)
+		env, err := DecodeEnvelopeFor(data, budget)
+		if err != nil {
+			fuzzCheckCoded(t, "decode", err)
+			return
+		}
+		maxBytes, _, ok := budget(env.Type)
+		if !ok {
+			t.Fatalf("accepted %q, which the %s registry does not know", env.Type, dir)
+		}
+		if maxBytes <= 0 {
+			maxBytes = DefaultMessageMaxBytes
+		}
+		if len(data) > maxBytes {
+			t.Fatalf("accepted a frame of %d bytes over the %d of %s", len(data), maxBytes, env.Type)
+		}
+		if !IsUUIDv7(env.ID) || env.Timestamp < 0 {
+			t.Fatalf("accepted id %q timestamp %d", env.ID, env.Timestamp)
+		}
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(env); err != nil {
+			t.Fatalf("accepted envelope does not re-encode: %v", err)
+		}
+		again, err := DecodeEnvelopeFor(buf.Bytes(), budget)
+		if err != nil {
+			if CodeOf(err) == CodeProtocolTooLarge {
+				return // a re-encoding can be longer than a frame that used raw escapes
+			}
+			t.Fatalf("re-encoded envelope is rejected: %v", err)
+		}
+		if env.ID != again.ID || env.Type != again.Type || env.RoomID != again.RoomID || env.SenderID != again.SenderID ||
+			env.TargetPeerID != again.TargetPeerID || env.Timestamp != again.Timestamp || env.AckOf != again.AckOf {
+			t.Fatalf("envelope changed on re-encode: %+v vs %+v", env, again)
+		}
+		var pa, pb bytes.Buffer
+		if len(env.Payload) > 0 {
+			if json.Compact(&pa, env.Payload) != nil || json.Compact(&pb, again.Payload) != nil || !bytes.Equal(pa.Bytes(), pb.Bytes()) {
+				t.Fatal("payload changed on re-encode")
+			}
+		}
+	})
+}
+
+// fuzzSpecs is every Spec of the registry with a payload decoder, client to server first: the
+// selector of FuzzDecodePayload indexes it, so that every execution reaches a type.
+//
+// It is built on first use: the registry is filled by init, which runs after the variables
+// of the package are initialised.
+var fuzzSpecs = sync.OnceValue(func() []Spec {
+	var out []Spec
+	for _, d := range []Direction{C2S, S2C} {
+		for _, s := range Specs(d) {
+			if s.New != nil {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+})
+
+// FuzzDecodePayload: arbitrary bytes through the one decoder of every registered type in both
+// directions (Spec.DecodePayload, the path of the router and of a receiver). Never a panic,
+// only registry-coded failures, nothing larger than the budget of the type is decoded, and a
+// payload that decoded re-encodes to bytes that decode to the same bytes again (normalisation
+// is a fixed point).
+func FuzzDecodePayload(f *testing.F) {
+	index := map[string]uint16{}
+	for i, s := range fuzzSpecs() {
+		index[s.Dir.String()+"/"+string(s.Type)] = uint16(i) // #nosec G115 -- the registry has about 160 types, far below 65536
+	}
+	for _, fx := range goldenLoad(f) {
+		if len(fx.frame) > goldenSeedLimit {
+			continue
+		}
+		var env struct {
+			Payload json.RawMessage `json:"payload"`
+		}
+		if json.Unmarshal(fx.frame, &env) != nil || env.Payload == nil {
+			continue
+		}
+		if sel, ok := index[fx.dir.String()+"/"+string(fx.typ)]; ok {
+			f.Add(sel, []byte(env.Payload))
+		}
+	}
+	f.Fuzz(func(t *testing.T, sel uint16, raw []byte) {
+		specs := fuzzSpecs()
+		spec := specs[int(sel)%len(specs)]
+		maxBytes, _, _ := TypeLimitsOf(spec.Dir)(spec.Type)
+		if len(raw) > maxBytes {
+			return // the envelope decoder refuses it before the payload is looked at
+		}
+		p, err := spec.DecodePayload(raw, ValidateOptions{})
+		id := spec.Dir.String() + "/" + string(spec.Type)
+		if err != nil {
+			fuzzCheckCoded(t, id, err)
+			return
+		}
+		first, err := json.Marshal(p)
+		if err != nil {
+			t.Fatalf("%s: decoded payload does not re-encode: %v", id, err)
+		}
+		q, err := spec.DecodePayload(first, ValidateOptions{})
+		if err != nil {
+			t.Fatalf("%s: re-encoded payload is rejected: %v\n%s", id, err, first)
+		}
+		second, err := json.Marshal(q)
+		if err != nil || !bytes.Equal(first, second) {
+			t.Fatalf("%s: normalisation is not a fixed point\n%s\n%s", id, first, second)
+		}
+	})
+}
+
+// FuzzSealed: the Sealed decoders on arbitrary bytes. Never a panic, only coded failures; a
+// value accepted as a wrapper is a wrapper by IsSealed, has a valid shape, and re-encodes to a
+// value that decodes to the same wrapper; a value that is not a wrapper is never reported as one.
+func FuzzSealed(f *testing.F) {
+	for _, s := range []string{t03Sealed, registrySealedOfSize(200), `{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"AAAAAAAAAAAAAAAAAAAAAA"}`,
+		`{"enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"AAAAAAAAAAAAAAAAAAAAAA","extra":1}`, `{"enc":"A128GCM","iv":"AAAAAAAAAAAAAAAA","ct":"AAAAAAAAAAAAAAAAAAAAAA"}`,
+		`{"enc":"A256GCM","enc":"A256GCM","iv":"AAAAAAAAAAAAAAAA","ct":"AAAAAAAAAAAAAAAAAAAAAA"}`, `{"enc":5}`, `{"ENC":"A256GCM"}`, `{"text":"plain"}`, `"x"`, `[]`, `null`, ``} {
+		f.Add([]byte(s))
+	}
+	for _, fx := range goldenLoad(f) {
+		if len(fx.frame) <= goldenSeedLimit && strings.Contains(string(fx.frame), `"enc"`) {
+			var env struct {
+				Payload map[string]json.RawMessage `json:"payload"`
+			}
+			if json.Unmarshal(fx.frame, &env) == nil {
+				for _, v := range env.Payload {
+					f.Add([]byte(v))
+				}
+			}
+		}
+	}
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		sealed := IsSealed(raw)
+		var plain map[string]any
+		s, err := DecodeSealable(raw, &plain)
+		d, derr := DecodeSealed(raw)
+		if err != nil {
+			fuzzCheckCoded(t, "DecodeSealable", err)
+		}
+		if derr != nil {
+			fuzzCheckCoded(t, "DecodeSealed", derr)
+		}
+		if (derr == nil) != (err == nil && s != nil) {
+			t.Fatalf("DecodeSealed (%v) and DecodeSealable (%v, %v) disagree", derr, err, s)
+		}
+		if derr != nil {
+			if s != nil {
+				t.Fatal("a wrapper was returned with an error")
+			}
+			return
+		}
+		if !sealed || *s != d {
+			t.Fatalf("a wrapper that DecodeSealed accepts is not one for IsSealed, or differs: %v %+v %+v", sealed, d, s)
+		}
+		if err := d.Validate(NewValidator(), 0); err != nil {
+			t.Fatalf("accepted wrapper does not validate: %v", err)
+		}
+		b, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d2, err := DecodeSealed(b)
+		if err != nil || d2 != d {
+			t.Fatalf("wrapper changed on re-encode: %v %+v %+v", err, d, d2)
+		}
+	})
 }

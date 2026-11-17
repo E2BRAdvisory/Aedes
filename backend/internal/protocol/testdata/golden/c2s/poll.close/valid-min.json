@@ -1,0 +1,9 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "poll.close",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "pollId": "0190a5c2-7e00-7000-8000-000000000003"
+  },
+  "timestamp": 1794825600123
+}

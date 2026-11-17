@@ -1,0 +1,22 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "wb.snapshot",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "meta": {
+      "version": 0,
+      "objectCount": 0,
+      "locked": false,
+      "participantNames": false,
+      "open": false
+    },
+    "objects": [],
+    "part": 1,
+    "parts": 1,
+    "snapshotId": [
+      1
+    ],
+    "version": 1
+  },
+  "timestamp": 1794825600123
+}

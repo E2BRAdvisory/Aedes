@@ -1,0 +1,21 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "room.join",
+  "roomId": "progetto-alpha",
+  "payload": {
+    "unknownMember": {
+      "a": [
+        1,
+        2
+      ]
+    },
+    "displayName": "Zoë",
+    "avatar": "https://example.com/a.png",
+    "clientUuid": "0190a5c2-7e00-7000-8000-000000000003",
+    "password": "pw",
+    "breakoutTicket": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwIn0.c2lnbmF0dXJl",
+    "media": {},
+    "client": {}
+  },
+  "timestamp": 1794825600123
+}

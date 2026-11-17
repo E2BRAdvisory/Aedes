@@ -1,0 +1,4 @@
+{
+  "code": "protocol.invalid_payload",
+  "field": "/payload/object"
+}

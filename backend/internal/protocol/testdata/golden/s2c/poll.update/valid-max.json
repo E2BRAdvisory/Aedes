@@ -1,0 +1,63 @@
+{
+  "id": "0190a5c2-7e00-7000-8000-0000000000a1",
+  "type": "poll.update",
+  "roomId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~b20-0123456789ab",
+  "payload": {
+    "poll": {
+      "id": "0190a5c2-7e00-7000-8000-000000000007",
+      "question": "Q?",
+      "anonymous": true,
+      "open": true,
+      "createdAt": 1794825600000,
+      "creatorName": "Ada",
+      "isMine": false,
+      "myVote": -1,
+      "totalVotes": 0,
+      "options": [
+        {
+          "text": "0",
+          "votes": 0
+        },
+        {
+          "text": "1",
+          "votes": 0
+        },
+        {
+          "text": "2",
+          "votes": 0
+        },
+        {
+          "text": "3",
+          "votes": 0
+        },
+        {
+          "text": "4",
+          "votes": 0
+        },
+        {
+          "text": "5",
+          "votes": 0
+        },
+        {
+          "text": "6",
+          "votes": 0
+        },
+        {
+          "text": "7",
+          "votes": 0
+        },
+        {
+          "text": "8",
+          "votes": 0
+        },
+        {
+          "text": "9",
+          "votes": 0
+        }
+      ]
+    },
+    "createdBy": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "closedBy": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "timestamp": 1794825600123
+}
