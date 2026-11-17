@@ -1,3 +1,3 @@
-module github.com/e22bradvisory/aedes/backend
+module github.com/E2BRAdvisory/aedes/backend
 
 go 1.23

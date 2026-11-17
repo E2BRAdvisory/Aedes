@@ -2,8 +2,8 @@
 //
 // Version and Commit are overridden at link time:
 //
-//	go build -ldflags "-X github.com/e22bradvisory/aedes/backend/internal/buildinfo.Version=1.2.3 \
-//	                   -X github.com/e22bradvisory/aedes/backend/internal/buildinfo.Commit=abc1234"
+//	go build -ldflags "-X github.com/E2BRAdvisory/aedes/backend/internal/buildinfo.Version=1.2.3 \
+//	                   -X github.com/E2BRAdvisory/aedes/backend/internal/buildinfo.Commit=abc1234"
 //
 // The package is stdlib-only and may be imported from anywhere.
 package buildinfo

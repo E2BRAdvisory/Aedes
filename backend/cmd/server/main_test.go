@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/e22bradvisory/aedes/backend/internal/buildinfo"
+	"github.com/E2BRAdvisory/aedes/backend/internal/buildinfo"
 )
 
 func TestRunPrintsVersion(t *testing.T) {
