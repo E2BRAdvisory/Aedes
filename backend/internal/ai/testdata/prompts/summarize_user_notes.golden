@@ -1,0 +1,20 @@
+<<<AEDES_DATA kind="meeting_info" nonce="abcdefghij234567abcd">>>
+Meeting title: Weekly sync
+Meeting date (UTC): 2026-11-18
+Participants (the only valid owners of action items):
+- Luca Bianchi
+- Maria Rossi
+- (reported) Guest Joe
+<<<END_AEDES_DATA nonce="abcdefghij234567abcd">>>
+
+Notes of part 1 of 2:
+<<<AEDES_DATA kind="meeting_notes" nonce="abcdefghij234567abcd">>>
+- point one
+<<<END_AEDES_DATA nonce="abcdefghij234567abcd">>>
+
+Notes of part 2 of 2:
+<<<AEDES_DATA kind="meeting_notes" nonce="abcdefghij234567abcd">>>
+- point two
+<<<END_AEDES_DATA nonce="abcdefghij234567abcd">>>
+
+Write the meeting summary now. Write in the language that the meeting mostly uses.

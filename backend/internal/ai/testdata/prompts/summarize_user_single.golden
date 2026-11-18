@@ -1,0 +1,18 @@
+<<<AEDES_DATA kind="meeting_info" nonce="abcdefghij234567abcd">>>
+Meeting title: Weekly sync
+Meeting date (UTC): 2026-11-18
+Participants (the only valid owners of action items):
+- Luca Bianchi
+- Maria Rossi
+- (reported) Guest Joe
+<<<END_AEDES_DATA nonce="abcdefghij234567abcd">>>
+
+<<<AEDES_DATA kind="meeting_captions" nonce="abcdefghij234567abcd">>>
+[10:05] Maria Rossi: We should ship on Friday.
+<<<END_AEDES_DATA nonce="abcdefghij234567abcd">>>
+
+<<<AEDES_DATA kind="meeting_chat" nonce="abcdefghij234567abcd">>>
+[10:06] (reported) Guest Joe: link in the doc
+<<<END_AEDES_DATA nonce="abcdefghij234567abcd">>>
+
+Write the meeting summary now. Write in the language with the BCP 47 tag "it".
