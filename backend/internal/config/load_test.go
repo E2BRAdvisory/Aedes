@@ -537,6 +537,8 @@ func TestLoadDefaultsFollowSpec(t *testing.T) {
 		{"signaling.ticket_bind_ip", cfg.Signaling.TicketBindIP, true, "[04] connect-token"},
 		{"signaling.compression", cfg.Signaling.Compression, "disabled", "[02] 1.6"},
 		{"signaling.allow_missing_origin", cfg.Signaling.AllowMissingOrigin, false, "[01] 4.5"},
+		{"server.maintenance", cfg.Server.Maintenance, false, "[05] P6-T11 (opt-in maintenance page)"},
+		{"observability.sentry.environment", cfg.Observability.Sentry.Environment, "production", "[05] P6-T11 (Sentry environment tag)"},
 		{"ratelimit.http.login", cfg.RateLimit.HTTP.Login, Rate{5, min(1), 5}, "[01] 4.5 (5/min burst 5)"},
 		{"ratelimit.http.connect_token", cfg.RateLimit.HTTP.ConnectToken, Rate{20, min(1), 10}, "[01] 4.5, [04] (20/min burst 10)"},
 		{"ratelimit.http.service_tokens", cfg.RateLimit.HTTP.ServiceTokens, Rate{10, min(1), 10}, "[01] 4.5 (10/min)"},

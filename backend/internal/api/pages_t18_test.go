@@ -317,17 +317,21 @@ func TestPagesThemes(t *testing.T) {
 	}
 }
 
+const p6t11StatsID = "7d9c2a40-1f7e-4c55-9a51-0d2f4b6e8a13"
+
 func TestPagesStats(t *testing.T) {
 	tests := []struct {
 		name string
 		st   config.StatsConfig
 		want string
 	}{
-		{"disabled hides everything", config.StatsConfig{Src: "https://u.example/s.js", WebsiteID: "id1"}, `{"enabled":false}`},
-		{"enabled", config.StatsConfig{Enabled: true, Src: "https://u.example/s.js", WebsiteID: "id1"}, `{"enabled":true,"src":"https://u.example/s.js","id":"id1"}`},
+		{"disabled hides everything", config.StatsConfig{Src: "https://u.example/s.js", WebsiteID: p6t11StatsID}, `{"enabled":false}`},
+		{"enabled", config.StatsConfig{Enabled: true, Src: "https://u.example/s.js", WebsiteID: p6t11StatsID}, `{"enabled":true,"src":"https://u.example/s.js","id":"` + p6t11StatsID + `"}`},
 		{"no website id", config.StatsConfig{Enabled: true, Src: "https://u.example/s.js"}, `{"enabled":false}`},
-		{"javascript src", config.StatsConfig{Enabled: true, Src: "javascript:alert(1)", WebsiteID: "id1"}, `{"enabled":false}`},
-		{"credentials in src", config.StatsConfig{Enabled: true, Src: "https://a:b@u.example/s.js", WebsiteID: "id1"}, `{"enabled":false}`},
+		{"javascript src", config.StatsConfig{Enabled: true, Src: "javascript:alert(1)", WebsiteID: p6t11StatsID}, `{"enabled":false}`},
+		{"website id is not a uuid", config.StatsConfig{Enabled: true, Src: "https://u.example/s.js", WebsiteID: "id1"}, `{"enabled":false}`}, // P6-T11
+		{"wildcard host", config.StatsConfig{Enabled: true, Src: "https://*.example/s.js", WebsiteID: p6t11StatsID}, `{"enabled":false}`},     // P6-T11
+		{"credentials in src", config.StatsConfig{Enabled: true, Src: "https://a:b@u.example/s.js", WebsiteID: p6t11StatsID}, `{"enabled":false}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

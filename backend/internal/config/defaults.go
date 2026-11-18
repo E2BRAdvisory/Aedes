@@ -35,6 +35,9 @@ func Default() *Config {
 		HTTP: HTTPConfig{
 			Compression: true,
 		},
+		Observability: ObservabilityConfig{
+			Sentry: SentryConfig{Environment: "production"}, // P6-T11: Sentry environment tag
+		},
 		Auth: AuthConfig{
 			JWT:   JWTConfig{Audience: "aedes", TTL: Duration(time.Hour)}, // [01] 4.1, 4.3
 			Token: TokenConfig{MaxTTL: Duration(7 * 24 * time.Hour)},

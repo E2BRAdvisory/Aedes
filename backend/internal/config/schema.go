@@ -51,6 +51,9 @@ type ServerConfig struct {
 	TrustedProxies []string `yaml:"trusted_proxies"`
 	// ShutdownTimeout bounds the graceful shutdown (drain, then close).
 	ShutdownTimeout Duration `yaml:"shutdown_timeout"`
+	// Maintenance answers every application route with a 503 maintenance page (P6-T11);
+	// /healthz, /readyz and /metrics keep working. Read at start-up.
+	Maintenance bool `yaml:"maintenance"`
 }
 
 // TLSConfig is a certificate/key pair on disk.
@@ -448,6 +451,8 @@ type SentryConfig struct {
 	Enabled          bool    `yaml:"enabled"`
 	DSN              Secret  `yaml:"dsn"`
 	TracesSampleRate float64 `yaml:"traces_sample_rate"`
+	// Environment tags the events ("production" when empty after defaults).
+	Environment string `yaml:"environment"`
 }
 
 // StatsConfig is the Umami analytics snippet (P2).
@@ -457,7 +462,12 @@ type StatsConfig struct {
 	WebsiteID string `yaml:"website_id"`
 }
 
-// TunnelConfig is the ngrok tunnel for local demos (P2).
+// TunnelConfig is the ngrok tunnel for local demos (P2). Needs a binary built with -tags ngrok.
+// Tunnel traffic reaches the server from the loopback address: add 127.0.0.1/32 to
+// server.trusted_proxies (otherwise every client shares one address: one rate-limit bucket,
+// ineffective signaling.ticket_bind_ip) and do not admit the loopback in http.ip_allow (it would
+// admit everyone). Start-up warns about both. The public URL is never trusted automatically:
+// set server.public_url by hand.
 type TunnelConfig struct {
 	Enabled   bool   `yaml:"enabled"`
 	AuthToken Secret `yaml:"authtoken"`

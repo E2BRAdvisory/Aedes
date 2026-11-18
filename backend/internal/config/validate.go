@@ -595,6 +595,14 @@ func (v *validator) observability(c *Config) {
 	if s.TracesSampleRate < 0 || s.TracesSampleRate > 1 || math.IsNaN(s.TracesSampleRate) {
 		v.errorf("observability.sentry.traces_sample_rate", "must be between 0 and 1")
 	}
+	if s.DSN != "" {
+		if err := checkSentryDSN(s.DSN.Reveal()); err != nil {
+			v.errorf("observability.sentry.dsn", "%v", err) // never echoes the value: it carries the key
+		}
+	}
+	if s.Environment != "" && !sentryEnvRe.MatchString(s.Environment) {
+		v.errorf("observability.sentry.environment", "must be 1-64 characters of letters, digits, '.', '_' or '-'")
+	}
 }
 
 func (v *validator) links(c *Config) {
@@ -610,9 +618,13 @@ func (v *validator) links(c *Config) {
 	if st := c.Stats; st.Enabled {
 		if err := checkURL(st.Src, "https", "http"); err != nil {
 			v.errorf("stats.src", "%v", err)
+		} else if u, _ := url.Parse(st.Src); strings.Contains(u.Host, "*") {
+			v.errorf("stats.src", "host must not contain a wildcard") // the host becomes a CSP source
 		}
 		if st.WebsiteID == "" {
 			v.errorf("stats.website_id", "required when stats.enabled")
+		} else if !umamiIDRe.MatchString(st.WebsiteID) {
+			v.errorf("stats.website_id", "must be a UUID (the Umami website id)")
 		}
 	}
 	if t := c.Tunnel; t.Enabled && t.AuthToken == "" {
@@ -925,4 +937,24 @@ func validBareHost(h string) bool {
 		}
 	}
 	return true
+}
+
+var (
+	// umamiIDRe is the Umami website id: a UUID.
+	umamiIDRe   = regexp.MustCompile(`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
+	sentryEnvRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	sentryIDRe  = regexp.MustCompile(`^[0-9]+$`)
+)
+
+// checkSentryDSN checks the shape of a Sentry DSN (scheme://publickey[:secret]@host[/path]/projectid).
+// The error text never contains any part of the value.
+func checkSentryDSN(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User == nil || u.User.Username() == "" {
+		return fmt.Errorf("must look like https://<key>@<host>/<project-id>")
+	}
+	if i := strings.LastIndex(u.Path, "/"); i < 0 || !sentryIDRe.MatchString(u.Path[i+1:]) {
+		return fmt.Errorf("must end with the numeric project id")
+	}
+	return nil
 }

@@ -28,7 +28,7 @@ type Options struct {
 	// Config returns the current configuration (config.Live.Config). Rendered pages are cached per returned pointer,
 	// so a reload that swaps the Config is picked up on the next request. Nil means config.Default().
 	Config func() *config.Config
-	// Maintenance, when it returns true, answers every request with a 503 (hook for the maintenance page, P6-T11).
+	// Maintenance, when it returns true, answers every request with a 503 with the static maintenance page (maintenance.go).
 	Maintenance func() bool
 }
 
@@ -119,9 +119,7 @@ func New(opts Options) *Handler {
 // ServeHTTP implements http.Handler.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.maint != nil && h.maint() {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Retry-After", "120")
-		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		h.ServeMaintenance(w, r)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

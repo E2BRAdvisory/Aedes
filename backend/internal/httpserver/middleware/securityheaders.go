@@ -21,6 +21,9 @@ type SecurityHeadersConfig struct {
 	ImgHosts []string
 	// FormActionHosts are extra form-action sources (the OIDC issuer origin).
 	FormActionHosts []string
+	// AnalyticsOrigin is the Umami origin (scheme://host[:port], stats.*): the one extra source of
+	// script-src and connect-src. Empty (integration off) adds nothing.
+	AnalyticsOrigin string
 	// TLS is true when the process terminates TLS itself (HSTS always).
 	TLS bool
 	// TrustedProxies is server.trusted_proxies: X-Forwarded-Proto=https is
@@ -148,9 +151,20 @@ func buildCSP(cfg SecurityHeadersConfig, embed []string, wss string) (string, er
 		ancestors = embed
 	}
 	formAction := []string{"'self'"}
+	scriptSrc := []string{"'self'", "'wasm-unsafe-eval'"}
+	if cfg.AnalyticsOrigin != "" { // Umami: its script and its /api/send beacon, nothing else
+		if err := checkSource(cfg.AnalyticsOrigin); err != nil {
+			return "", fmt.Errorf("analytics origin: %w", err)
+		}
+		if err := checkScriptExtra(cfg.AnalyticsOrigin); err != nil {
+			return "", fmt.Errorf("analytics origin: %w", err)
+		}
+		scriptSrc = append(scriptSrc, cfg.AnalyticsOrigin)
+		connect = append(connect, cfg.AnalyticsOrigin)
+	}
 	dirs := []dir{
 		{name: "default-src", base: []string{"'self'"}},
-		{name: "script-src", base: []string{"'self'", "'wasm-unsafe-eval'"}, extra: cfg.CSP.ExtraScriptSrc},
+		{name: "script-src", base: scriptSrc, extra: cfg.CSP.ExtraScriptSrc},
 		{name: "worker-src", base: []string{"'self'", "blob:"}},
 		{name: "style-src", base: []string{"'self'", "'unsafe-inline'"}, extra: cfg.CSP.ExtraStyleSrc},
 		{name: "img-src", base: append([]string{"'self'", "data:", "blob:"}, cfg.ImgHosts...), extra: cfg.CSP.ExtraImgSrc},

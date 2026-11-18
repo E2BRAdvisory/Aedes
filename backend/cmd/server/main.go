@@ -43,6 +43,7 @@ import (
 	"github.com/E2BRAdvisory/aedes/backend/internal/logging"
 	"github.com/E2BRAdvisory/aedes/backend/internal/observability"
 	"github.com/E2BRAdvisory/aedes/backend/internal/signaling"
+	"github.com/E2BRAdvisory/aedes/backend/internal/tunnel"
 	"github.com/E2BRAdvisory/aedes/backend/internal/turn"
 	"github.com/E2BRAdvisory/aedes/backend/internal/web"
 )
@@ -128,6 +129,8 @@ type hooks struct {
 	BodyReadTimeout time.Duration
 	// After is time.After: the timer of the hard exit.
 	After func(d time.Duration) <-chan time.Time
+	// Tunnel replaces tunnel.Start (P6-T11); tests inject a fake provider.
+	Tunnel tunnel.Starter
 }
 
 func (h hooks) after(d time.Duration) <-chan time.Time {
@@ -196,6 +199,8 @@ func run(ctx context.Context, args, env []string, stdout, stderr io.Writer, h ho
 // serve builds the application, serves until ctx ends and shuts down in order.
 func serve(ctx context.Context, live *config.Live, env []string, logger *slog.Logger, roomKey []byte, h hooks) int {
 	cfg := live.Config()
+	logger, closeSentry := setupSentry(cfg, logger) // P6-T11: error reporting, flushed last
+	defer closeSentry()
 
 	// rctx owns every background resource of the application (the bcrypt pool); it ends
 	// after the HTTP server has stopped, so that a login in flight can still finish.
@@ -242,6 +247,7 @@ func serve(ctx context.Context, live *config.Live, env []string, logger *slog.Lo
 	}
 
 	logger.Info("aedes started", slog.String("version", buildinfo.String()), slog.String("addr", ln.Addr().String()))
+	a.closers = append(a.closers, startTunnel(rctx, cfg, logger, ln.Addr(), h.Tunnel)) // P6-T11
 	if h.Ready != nil {
 		h.Ready(ln.Addr())
 	}
@@ -580,6 +586,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		FormActionHosts: oidcFormAction(cfg.Auth.OIDC),
 		TLS:             cfg.Server.TLS.CertFile != "" && cfg.Server.TLS.KeyFile != "",
 		TrustedProxies:  cfg.Server.TrustedProxies,
+		AnalyticsOrigin: cfg.Stats.AnalyticsOrigin(), // P6-T11: Umami, only while stats.enabled
 	})
 	if err != nil {
 		return nil, fmt.Errorf("http: security headers: %w", err)
@@ -592,7 +599,9 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	if err != nil {
 		return nil, fmt.Errorf("http: cors: %w", err)
 	}
-	opts := []httpserver.Option{httpserver.WithMiddleware(ipAllow, secHeaders, embedHeaders, cors)}
+	chain := append([]func(http.Handler) http.Handler{ipAllow, secHeaders, embedHeaders, cors},
+		maintenanceChain(cfg, logger, webHandler.ServeMaintenance)...) // P6-T11: server.maintenance
+	opts := []httpserver.Option{httpserver.WithMiddleware(chain...)}
 	if h.BodyReadTimeout > 0 {
 		opts = append(opts, httpserver.WithBodyReadTimeout(h.BodyReadTimeout))
 	}

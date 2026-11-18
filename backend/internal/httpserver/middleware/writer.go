@@ -15,6 +15,26 @@ type responseRecorder struct {
 	http.ResponseWriter
 	status int // 0 until the final header is written
 	bytes  int64
+	// expected is set by MarkExpectedStatus: the status is deliberate (maintenance), not a fault.
+	expected bool
+}
+
+// MarkExpectedStatus tells AccessLog that the 5xx this response carries is a deliberate answer
+// (server.maintenance) and not a server fault: the access line is logged at info instead of error
+// (an error line would also become an error report). It is a no-op when w is not backed by the
+// access-log recorder.
+func MarkExpectedStatus(w http.ResponseWriter) {
+	for {
+		if rr, ok := w.(*responseRecorder); ok {
+			rr.expected = true
+			return
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		w = u.Unwrap()
+	}
 }
 
 // wrap returns w as a *responseRecorder, reusing it when an outer middleware

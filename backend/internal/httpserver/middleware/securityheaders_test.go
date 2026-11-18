@@ -179,3 +179,41 @@ func TestSecurityHeadersHTTPPublicURLUsesWS(t *testing.T) {
 		t.Errorf("connect-src = %q", got)
 	}
 }
+
+// P6-T11: the Umami origin is added to script-src and connect-src, only when given, only that
+// origin, and nowhere else.
+func TestP6T11CSPAnalyticsOrigin(t *testing.T) {
+	csp := func(c SecurityHeadersConfig) string {
+		mw, err := SecurityHeaders(c)
+		rec := t05Do(t05Must(t, mw, err)(t05OK()), "GET", "/", nil)
+		return rec.Header().Get("Content-Security-Policy")
+	}
+	off := csp(SecurityHeadersConfig{PublicURL: "https://meet.example.com"})
+	if strings.Contains(off, "umami") {
+		t.Fatalf("origin leaked while off: %s", off)
+	}
+	on := csp(SecurityHeadersConfig{PublicURL: "https://meet.example.com", AnalyticsOrigin: "https://umami.example.org"})
+	if got := t05Directive(on, "script-src"); got != "script-src 'self' 'wasm-unsafe-eval' https://umami.example.org" {
+		t.Errorf("script-src = %q", got)
+	}
+	if got := t05Directive(on, "connect-src"); got != "connect-src 'self' wss://meet.example.com https://umami.example.org" {
+		t.Errorf("connect-src = %q", got)
+	}
+	if strings.Count(on, "umami.example.org") != 2 {
+		t.Errorf("the origin must appear in exactly two directives: %s", on)
+	}
+	if strings.Contains(on, "'unsafe-inline'") && strings.Contains(t05Directive(on, "script-src"), "'unsafe-inline'") {
+		t.Errorf("script-src has unsafe-inline")
+	}
+	// Everything else is unchanged.
+	for _, d := range []string{"default-src", "img-src", "style-src", "frame-src", "form-action"} {
+		if t05Directive(on, d) != t05Directive(off, d) {
+			t.Errorf("%s changed", d)
+		}
+	}
+	for _, bad := range []string{"*", "https:", "https://a.example; script-src *", "https://x y"} {
+		if _, err := SecurityHeaders(SecurityHeadersConfig{AnalyticsOrigin: bad}); err == nil {
+			t.Errorf("origin %q accepted", bad)
+		}
+	}
+}

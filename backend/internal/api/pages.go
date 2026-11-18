@@ -643,9 +643,9 @@ type analyticsView struct {
 // configuration reveals neither the script URL nor the website id.
 func (p *pageHelpers) stats(w http.ResponseWriter, r *http.Request) {
 	out := analyticsView{}
-	if c := p.Config(); c != nil && c.Stats.Enabled && c.Stats.WebsiteID != "" {
-		if u, err := url.Parse(c.Stats.Src); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.User == nil {
-			out = analyticsView{Enabled: true, Src: c.Stats.Src, ID: c.Stats.WebsiteID}
+	if c := p.Config(); c != nil { // P6-T11: the same validation as the CSP origin (config.StatsConfig)
+		if src, id, ok := c.Stats.Analytics(); ok {
+			out = analyticsView{Enabled: true, Src: src, ID: id}
 		}
 	}
 	writeETagJSON(w, r, out)

@@ -58,6 +58,8 @@ func AccessLog(logger *slog.Logger, opts ...LogOption) func(http.Handler) http.H
 				switch {
 				case isProbe(r.URL.Path) && completed:
 					level = slog.LevelDebug // a not-ready /readyz (503) is an answer, not a server fault
+				case rw.expected && completed:
+					level = slog.LevelInfo // deliberate 5xx (maintenance): not a fault
 				case status >= 500:
 					level = slog.LevelError
 				case isProbe(r.URL.Path):
