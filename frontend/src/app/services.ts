@@ -12,6 +12,7 @@ import { isInternalPath, matchRoute, navigate } from './navigation';
 import { setAutoJoin } from './recentRoom';
 import type { DenyReason } from '../core/signaling/protocol.gen';
 import type { EventBus } from '../core/events/EventBus';
+import type { PeerStats, QualityGrade, QualityThresholds } from '../core/webrtc/StatsMonitor';
 import type { CamProcessor } from '../core/media/types';
 import { createBrowserVbgDeps } from '../core/media/vbg/browser';
 import { EffectsController, type EffectsState } from '../core/media/vbg/EffectsController';
@@ -615,3 +616,22 @@ export function registerNoiseSuppression(service: NoiseSuppressionService | null
 export function setNoiseSuppression(enabled: boolean): Promise<void> {
   return noiseSuppressionService.setEnabled(enabled);
 }
+
+// ---- P4-T11 StatsMonitor ---- (wiring by P4-T13: it calls registerNetworkPanel with the StatsMonitor)
+export type { PeerStats, QualityGrade, QualityThresholds };
+
+let networkPanelSink: ((visible: boolean) => void) | null = null;
+let networkPanelVisible = false;
+
+/** Injection point (P4-T13): the StatsMonitor's `setPanelVisible`. Replays the current visibility. */
+export function registerNetworkPanel(sink: ((visible: boolean) => void) | null): void {
+  networkPanelSink = sink;
+  sink?.(networkPanelVisible);
+}
+
+/** Called by the network panel: the full 1 s sampler runs only while it is visible. Inert without a monitor. */
+export function setNetworkPanelVisible(visible: boolean): void {
+  networkPanelVisible = visible;
+  networkPanelSink?.(visible);
+}
+// ---- P4-T11 ---- end

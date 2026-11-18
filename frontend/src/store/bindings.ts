@@ -237,6 +237,9 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
   on('peer.path', (p) => {
     peers.getState().setPeerPath(p.peerId, p.path, p.rttMs, p.bitrateKbps);
   });
+  on('peer.stats', (p) => {
+    peers.getState().setPeerStats(p.peerId, p.stats);
+  });
   on('peer.stream', (p) => {
     peers.getState().setPeerStream(p.peerId, p.role, p.stream);
   });

@@ -18,6 +18,7 @@ import type {
   ServerToClient,
   SpeechBody,
 } from '../signaling/protocol.gen';
+import type { PeerStats } from '../webrtc/StatsMonitor';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Event map
@@ -75,6 +76,13 @@ export interface LocalEvents {
 
   'peer.connection': { peerId: string; ice?: PeerIceState; signaling?: ConnState };
   'peer.path': { peerId: string; path: IcePath; rttMs?: number; bitrateKbps?: number };
+  /**
+   * P4-T11: `qualityLimitationReason` of the outbound video, from the always-on 2 s sampler, emitted only on change.
+   * Hook for `MeshController` (01 section 6.5 bitrate step-down): `bus.on('peer.limitation', …)`. No store binding.
+   */
+  'peer.limitation': { peerId: string; limitation: 'none' | 'cpu' | 'bandwidth' | 'other' };
+  /** P4-T11: full `getStats()` sample (only while the network panel is visible). */
+  'peer.stats': { peerId: string; stats: PeerStats };
   'peer.stream': { peerId: string; role: MediaRole; stream: MediaStream | null };
   'peer.speaking': { peerId: string; speaking: boolean; level: number };
 

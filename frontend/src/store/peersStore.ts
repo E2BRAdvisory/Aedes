@@ -1,5 +1,6 @@
 import { createStore, useStore } from 'zustand';
 
+import type { PeerStats } from '../core/webrtc/StatsMonitor';
 import type { IcePath, MediaRole, PeerIceState } from '../core/events/EventBus';
 import type { ConnState, PeerChanges, PeerInfo, PeerMediaPatch, Role } from '../core/signaling/protocol.gen';
 
@@ -36,6 +37,8 @@ export interface PeerView {
   volumeLevel: number;
   localVolume: number;
   pinned: boolean;
+  /** P4-T11: last full sample; only present while the network panel has been visible. */
+  stats?: PeerStats;
 }
 
 export interface PeersState {
@@ -55,6 +58,8 @@ export interface PeersState {
   setLocalVolume(peerId: string, volume: number): void;
   setPinned(peerId: string | null): void;
   reset(): void;
+  /** P4-T11 */
+  setPeerStats(peerId: string, stats: PeerStats): void;
 }
 
 export function viewOf(info: PeerInfo, previous?: PeerView): PeerView {
@@ -216,6 +221,17 @@ export const peersStore = createStore<PeersState>()((set) => {
     },
     reset: () => {
       set({ self: null, peers: new Map() });
+    },
+    setPeerStats: (peerId, stats) => {
+      set((s) => {
+        const cur = s.peers.get(peerId);
+        if (!cur) return s;
+        const a = cur.stats;
+        if (a !== undefined && (Object.keys(stats) as (keyof PeerStats)[]).every((k) => a[k] === stats[k])) return s;
+        const peers = new Map(s.peers);
+        peers.set(peerId, { ...cur, stats });
+        return { peers };
+      });
     },
   };
 });
