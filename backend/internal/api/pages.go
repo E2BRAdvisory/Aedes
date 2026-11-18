@@ -5,6 +5,8 @@ package api
 // helpers without touching them.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -12,11 +14,16 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
+	"github.com/E2BRAdvisory/aedes/backend/internal/config"
 	"github.com/E2BRAdvisory/aedes/backend/internal/logging"
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 )
@@ -356,3 +363,408 @@ func SafeLocalPath(next string) (string, bool) {
 }
 
 // --- END P1-T11 --------------------------------------------------------------
+
+// --- BEGIN P1-T18: page helpers (room activity, brand, buttons, themes, analytics, join routing) ---
+
+const (
+	// pageBodyMaxBytes bounds the body of POST /isRoomActive and /isWidgetRoomActive.
+	pageBodyMaxBytes int64 = 4 << 10
+	// widgetRoomKey is the key of brand.widget that names the support-widget room.
+	widgetRoomKey = "room_id"
+	// notFoundProbePath is a path web.Handler answers with its real 404 page (it is not a valid room id).
+	notFoundProbePath = "/join/."
+)
+
+// PageHelpersOptions are the collaborators of RegisterPageHelpers.
+type PageHelpersOptions struct {
+	// Config returns the live configuration (read on every request, so a reload
+	// takes effect at once). Required.
+	Config func() *config.Config
+	// Directory answers "does the room have peers". Nil behaves as an empty directory.
+	Directory RoomDirectory
+	// Shell is the web handler (SPA shell and real 404 pages). Required: valid
+	// /join?room=... requests, reserved single-segment paths and the 404 pages
+	// are handed to it.
+	Shell http.Handler
+	// HasAsset reports whether a root-relative name ("tokens.css") is a file the
+	// bundle serves (web.Handler.HasAsset). The room shortcut never redirects such a
+	// path: it goes to Shell. Nil is fail-closed for the app: every segment that
+	// contains a "." is handed to Shell, so a room with a "." in its name stays
+	// reachable only through /join/{roomId} and /join?room=.
+	HasAsset func(name string) bool
+	// ActiveMiddleware wraps POST /isRoomActive and /isWidgetRoomActive. Required and
+	// non-empty: the wiring passes the `is_room_active` rate class (the endpoint is a
+	// room-name oracle without it); RegisterPageHelpers refuses an empty list.
+	ActiveMiddleware []Middleware
+	// ConfigMiddleware wraps GET /brand, /buttons, /themes and /stats.
+	ConfigMiddleware []Middleware
+	// Logger is the redacting logger; nil means slog.Default.
+	Logger *slog.Logger
+}
+
+type pageHelpers struct {
+	PageHelpersOptions
+}
+
+// RegisterPageHelpers registers on rt.Pages: POST /isRoomActive, POST /isWidgetRoomActive,
+// GET /brand, /buttons, /themes, /stats, GET /join (no query -> 302 /, a legacy room name
+// is normalised by a redirect, an invalid or reserved one is a 404 page) and the room
+// shortcut GET /{roomId} -> 302 /join/{roomId}. About content is part of /brand
+// (brand.about); /about itself is an SPA route of web.Handler.
+func RegisterPageHelpers(rt *Router, o PageHelpersOptions) error {
+	if o.Config == nil || o.Shell == nil {
+		return errors.New("api: page helpers: Config and Shell are required")
+	}
+	if len(o.ActiveMiddleware) == 0 {
+		return errors.New("api: page helpers: ActiveMiddleware (is_room_active rate limit) is required")
+	}
+	if o.Logger == nil {
+		o.Logger = slog.Default()
+	}
+	p := &pageHelpers{o}
+	act := rt.Pages.With(o.ActiveMiddleware...)
+	act.Post("/isRoomActive", p.isRoomActive)
+	act.Post("/isWidgetRoomActive", p.isWidgetRoomActive)
+	cfg := rt.Pages.With(o.ConfigMiddleware...)
+	cfg.Get("/brand", p.brand)
+	cfg.Get("/buttons", p.buttons)
+	cfg.Get("/themes", p.themes)
+	cfg.Get("/stats", p.stats)
+	rt.Pages.Get("/join", p.join)
+	rt.Pages.Head("/join", p.join)
+	rt.Pages.Get("/{roomId}", p.roomShortcut)
+	rt.Pages.Head("/{roomId}", p.roomShortcut)
+	return nil
+}
+
+type roomIDBody struct {
+	RoomID string `json:"roomId"`
+}
+
+type boolMessage struct {
+	Message bool `json:"message"`
+}
+
+// readRoomID decodes the body and validates the grammar. The 400 depends only on
+// the grammar, never on whether the room exists.
+func (p *pageHelpers) readRoomID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var b roomIDBody
+	if err := DecodeJSON(w, r, &b, pageBodyMaxBytes); err != nil {
+		WriteErrorFrom(w, r, p.Logger, err)
+		return "", false
+	}
+	if !protocol.IsMainRoomID(b.RoomID) {
+		WriteError(w, r, protocol.CodeRoomInvalidID, "Invalid room id.", nil)
+		return "", false
+	}
+	return b.RoomID, true
+}
+
+func (p *pageHelpers) active(r *http.Request, id string) bool {
+	return p.Directory != nil && p.Directory.IsActive(r.Context(), id)
+}
+
+// isRoomActive answers only when creating a room needs authentication (host
+// protection, user auth or OIDC): otherwise the waiting room does not exist and a
+// public endpoint would only be a room-name oracle.
+func (p *pageHelpers) isRoomActive(w http.ResponseWriter, r *http.Request) {
+	c := p.Config()
+	if c == nil || (!c.Access.HostProtected && !c.Access.UserAuth && !c.Auth.OIDC.Enabled) {
+		WriteError(w, r, protocol.CodeAPIEndpointDisabled, endpointDisabledMessage, nil)
+		return
+	}
+	id, ok := p.readRoomID(w, r)
+	if !ok {
+		return
+	}
+	writePageJSON(w, boolMessage{Message: p.active(r, id)})
+}
+
+// isWidgetRoomActive is true only for the room named by brand.widget.room_id.
+func (p *pageHelpers) isWidgetRoomActive(w http.ResponseWriter, r *http.Request) {
+	id, ok := p.readRoomID(w, r)
+	if !ok {
+		return
+	}
+	c := p.Config()
+	want := ""
+	if c != nil {
+		want = c.Brand.Widget[widgetRoomKey]
+	}
+	writePageJSON(w, boolMessage{Message: want != "" && id == want && p.active(r, id)})
+}
+
+// brandView is the public projection of brand.* ([04] BrandResponse).
+type brandView struct {
+	DefaultLanguage     string            `json:"defaultLanguage"`
+	TranslationFallback string            `json:"translationFallback"`
+	App                 brandAppView      `json:"app"`
+	OG                  map[string]string `json:"og"`
+	Site                map[string]string `json:"site"`
+	HTML                brandHTMLView     `json:"html"`
+	About               map[string]string `json:"about"`
+	AppSwitcher         map[string]string `json:"appSwitcher"`
+	Widget              map[string]string `json:"widget"`
+	Pages               brandPagesView    `json:"pages"`
+}
+
+type brandAppView struct {
+	Name            string `json:"name"`
+	Title           string `json:"title"`
+	Description     string `json:"description"`
+	JoinDescription string `json:"joinDescription"`
+}
+
+type brandHTMLView struct {
+	Injection bool `json:"injection"`
+}
+
+type brandPagesView struct {
+	WaitingRoom struct {
+		MusicURL string `json:"musicUrl"`
+	} `json:"waitingRoom"`
+	WhoAreYou map[string]string `json:"whoAreYou"`
+}
+
+// isZeroBrand is structural, so a field added to BrandConfig cannot be forgotten.
+func isZeroBrand(b config.BrandConfig) bool { return reflect.ValueOf(b).IsZero() }
+
+func copyStrings(m config.StringMap) map[string]string {
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func (p *pageHelpers) brand(w http.ResponseWriter, r *http.Request) {
+	c := p.Config()
+	if c == nil || isZeroBrand(c.Brand) {
+		writeETagJSON(w, r, map[string]any{"message": false})
+		return
+	}
+	b := c.Brand
+	v := brandView{
+		DefaultLanguage: b.DefaultLanguage, TranslationFallback: b.TranslationFallback,
+		App: brandAppView{Name: b.App.Name, Title: b.App.Title, Description: b.App.Description, JoinDescription: b.App.JoinDescription},
+		OG:  copyStrings(b.OG), Site: copyStrings(b.Site), HTML: brandHTMLView{Injection: b.HTML.Injection},
+		About: copyStrings(b.About), AppSwitcher: copyStrings(b.AppSwitcher), Widget: copyStrings(b.Widget),
+		Pages: brandPagesView{WhoAreYou: copyStrings(b.Pages.WhoAreYou)},
+	}
+	v.Pages.WaitingRoom.MusicURL = b.Pages.WaitingRoom.MusicURL
+	writeETagJSON(w, r, map[string]any{"message": v})
+}
+
+// ButtonFlags returns a copy of the UI feature flags by group, or nil when no
+// flag is configured. GET /buttons and session.welcome.features take the same values.
+func ButtonFlags(b config.ButtonsConfig) map[string]map[string]bool {
+	groups := map[string]map[string]bool{
+		"main": b.Main, "chat": b.Chat, "caption": b.Caption, "settings": b.Settings,
+		"remote": b.Remote, "local": b.Local, "whiteboard": b.Whiteboard, "ai": b.AI,
+	}
+	out := make(map[string]map[string]bool, len(groups))
+	n := 0
+	for name, flags := range groups {
+		cp := make(map[string]bool, len(flags))
+		for k, v := range flags {
+			cp[k] = v
+		}
+		n += len(cp)
+		out[name] = cp
+	}
+	if n == 0 {
+		return nil
+	}
+	return out
+}
+
+func (p *pageHelpers) buttons(w http.ResponseWriter, r *http.Request) {
+	var msg any = false
+	if c := p.Config(); c != nil {
+		if f := ButtonFlags(c.Buttons); f != nil {
+			msg = f
+		}
+	}
+	writeETagJSON(w, r, map[string]any{"message": msg})
+}
+
+var (
+	themeTokenRe   = regexp.MustCompile(`^--[A-Za-z0-9_-]{1,64}$`)
+	themeNameRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+	themeValueRe   = regexp.MustCompile(`^[A-Za-z0-9#%.,()/_+ -]{1,128}$`)
+	themeForbidden = []string{"url(", "expression(", "image-set(", "src("}
+)
+
+// cleanTokens keeps only well-formed design-token overrides: a theme can change
+// custom properties and nothing else (no url(), no CSS syntax that could break out).
+func cleanTokens(m config.StringMap) map[string]string {
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		lv := strings.ToLower(v)
+		bad := !themeTokenRe.MatchString(k) || !themeValueRe.MatchString(v)
+		for _, f := range themeForbidden {
+			bad = bad || strings.Contains(lv, f)
+		}
+		if !bad {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+type themesView struct {
+	Default string                       `json:"default"`
+	Presets map[string]map[string]string `json:"presets"`
+	Custom  map[string]string            `json:"custom"`
+}
+
+func (p *pageHelpers) themes(w http.ResponseWriter, r *http.Request) {
+	var msg any = false
+	if c := p.Config(); c != nil && (len(c.Themes.Presets) > 0 || len(c.Themes.Custom) > 0) {
+		v := themesView{Default: c.Themes.Default, Presets: map[string]map[string]string{}, Custom: cleanTokens(c.Themes.Custom)}
+		for name, tokens := range c.Themes.Presets {
+			if themeNameRe.MatchString(name) {
+				v.Presets[name] = cleanTokens(tokens)
+			}
+		}
+		msg = v
+	}
+	writeETagJSON(w, r, map[string]any{"message": msg})
+}
+
+type analyticsView struct {
+	Enabled bool   `json:"enabled"`
+	Src     string `json:"src,omitempty"`
+	ID      string `json:"id,omitempty"`
+}
+
+// stats serves the Umami snippet configuration; disabled (or incomplete)
+// configuration reveals neither the script URL nor the website id.
+func (p *pageHelpers) stats(w http.ResponseWriter, r *http.Request) {
+	out := analyticsView{}
+	if c := p.Config(); c != nil && c.Stats.Enabled && c.Stats.WebsiteID != "" {
+		if u, err := url.Parse(c.Stats.Src); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.User == nil {
+			out = analyticsView{Enabled: true, Src: c.Stats.Src, ID: c.Stats.WebsiteID}
+		}
+	}
+	writeETagJSON(w, r, out)
+}
+
+// writePageJSON answers 200 with v, never cached (activity flags).
+func writePageJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeHostJSON(w, http.StatusOK, v)
+}
+
+// writeETagJSON answers a public configuration document: revalidated on every
+// use (Cache-Control: no-cache) with a strong ETag of the body, 304 on a match.
+func writeETagJSON(w http.ResponseWriter, r *http.Request, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	sum := sha256.Sum256(raw)
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	h := w.Header()
+	h.Set("Cache-Control", "no-cache")
+	h.Set("ETag", etag)
+	if inm := r.Header.Get("If-None-Match"); inm != "" && etagMatches(inm, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(append(raw, '\n')) // a failed write means the client is gone
+	}
+}
+
+func etagMatches(header, etag string) bool {
+	for _, t := range strings.Split(header, ",") {
+		t = strings.TrimPrefix(strings.TrimSpace(t), "W/")
+		if t == "*" || t == etag {
+			return true
+		}
+	}
+	return false
+}
+
+func redirectLocal(w http.ResponseWriter, r *http.Request, location string) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, location, http.StatusFound)
+}
+
+// notFoundPage answers the real 404 page of the web handler.
+func (p *pageHelpers) notFoundPage(w http.ResponseWriter, r *http.Request) {
+	r2 := r.Clone(r.Context())
+	u := *r.URL
+	u.Path, u.RawPath, u.RawQuery = notFoundProbePath, "", ""
+	r2.URL = &u
+	p.Shell.ServeHTTP(w, r2)
+}
+
+// roomShortcut is GET /{roomId}: a valid, non-reserved id redirects to
+// /join/{roomId}; reserved segments belong to their own page (the shell decides,
+// real 404 included); anything else is a 404. A valid id the bundle does not serve as
+// an asset is redirected, so /index.html (not served as a file) goes to /join/index.html.
+func (p *pageHelpers) roomShortcut(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "roomId")
+	if !protocol.IsMainRoomID(id) ||
+		(p.HasAsset == nil && strings.Contains(id, ".")) || (p.HasAsset != nil && p.HasAsset(id)) {
+		p.Shell.ServeHTTP(w, r)
+		return
+	}
+	redirectLocal(w, r, "/join/"+id)
+}
+
+// join is GET /join. Without a query: 302 /. With a room: a legacy name (spaces,
+// surrounding blanks) is normalised by a redirect that keeps every other
+// parameter, token included, untouched; an invalid or reserved id, or a repeated
+// room parameter, is a 404 page; a valid one is served by the shell with the query intact.
+func (p *pageHelpers) join(w http.ResponseWriter, r *http.Request) {
+	raw := r.URL.RawQuery
+	if raw == "" {
+		redirectLocal(w, r, "/")
+		return
+	}
+	var (
+		parts   = strings.Split(raw, "&")
+		roomAt  = -1
+		roomVal string
+	)
+	for i, part := range parts {
+		k, v, _ := strings.Cut(part, "=")
+		if dk, err := url.QueryUnescape(k); err != nil || dk != "room" {
+			continue
+		}
+		if roomAt >= 0 {
+			p.notFoundPage(w, r) // two room parameters: ambiguous
+			return
+		}
+		dv, err := url.QueryUnescape(v)
+		if err != nil {
+			p.notFoundPage(w, r)
+			return
+		}
+		roomAt, roomVal = i, dv
+	}
+	if roomAt < 0 {
+		redirectLocal(w, r, "/")
+		return
+	}
+	norm := strings.ReplaceAll(strings.TrimSpace(roomVal), " ", "-")
+	if !protocol.IsMainRoomID(norm) {
+		p.notFoundPage(w, r)
+		return
+	}
+	if norm != roomVal {
+		parts[roomAt] = "room=" + norm // grammar-valid: nothing to escape
+		redirectLocal(w, r, "/join?"+strings.Join(parts, "&"))
+		return
+	}
+	p.Shell.ServeHTTP(w, r)
+}
+
+// --- END P1-T18 --------------------------------------------------------------

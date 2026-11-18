@@ -431,3 +431,17 @@ func isCompressible(ctype string) bool {
 	return strings.HasPrefix(ctype, "text/") || strings.Contains(ctype, "json") ||
 		strings.Contains(ctype, "xml") || strings.Contains(ctype, "javascript") || ctype == "application/wasm"
 }
+
+// HasAsset reports whether name (a root-relative file name such as "tokens.css", no leading slash) is a bundle file
+// that the handler serves as is. api uses it so that the room shortcut never captures a real asset.
+func (h *Handler) HasAsset(name string) bool {
+	if name == "" || name == "index.html" || !cleanPath("/"+name) {
+		return false
+	}
+	base := path.Base(name)
+	if strings.HasSuffix(base, ".br") || strings.HasSuffix(base, ".gz") {
+		return false
+	}
+	_, ok := h.load(name)
+	return ok
+}
