@@ -71,13 +71,14 @@ references already exist so that they get promoted.
 
 | ID | Requirement | Verified by | Task | Status |
 |---|---|---|---|---|
-| S4.4-01 | Username `<expiryUnix>:<peerId>`, credential `base64(HMAC-SHA1(turn.secret, username))`, checked against golden vectors of the coturn `use-auth-secret` algorithm. | `backend/internal/turn/credentials_test.go::TestTurnCredentials` | P1-T15 TURN credentials | pending P1-T15 |
+| S4.4-01 | Username `<expiryUnix>:<peerId>`, credential `base64(HMAC-SHA1(turn.secret, username))`, checked against golden vectors of the coturn `use-auth-secret` algorithm. | `backend/internal/turn/credentials_test.go::TestTurnCredentials` | P1-T15 TURN credentials | covered |
 | S4.4-02 | The credential lifetime is bounded between 5 minutes and 24 hours. | `backend/internal/config/validate_test.go::TestValidateRules` | P1-T02 configuration | covered |
 | S4.4-03 | Static TURN username/password carried over from a legacy configuration are refused. | `backend/internal/config/legacy_test.go::TestLegacyStaticTURNCredentialsAreRefused` | P1-T02 configuration | covered |
-| S4.4-04 | The TURN secret never reaches the browser: responses carry only the derived credential. | `backend/internal/turn/credentials_test.go::TestTurnEndpointNeverReturnsSecret` | P1-T15 TURN credentials | pending P1-T15 |
-| S4.4-05 | The `/icetest` credentials endpoint is authenticated by the room-scoped API token, anonymous only with `turn.icetest_public`, with the lifetime clamped to 600 seconds and an IP rate limit. | `backend/internal/api/v1_session_test.go::TestTurnEndpoint` | P1-T15 TURN credentials | pending P1-T15 |
+| S4.4-04 | The TURN secret never reaches the browser: responses carry only the derived credential. | `backend/internal/turn/credentials_test.go::TestTurnEndpointNeverReturnsSecret` | P1-T15 TURN credentials | covered |
+| S4.4-05 | The credentials endpoint is reachable only with the host session cookie or, anonymously, with `turn.icetest_public` and an injected per-IP limiter (closed when none is injected), with the lifetime clamped to 600 seconds; a Bearer credential is refused until the room-session hook exists. | `backend/internal/api/v1_session_test.go::TestTurnEndpoint` | P1-T15 TURN credentials | covered |
 | S4.4-06 | coturn is hardened: `denied-peer-ip` for private ranges, `no-multicast-peers`, quotas, no loopback peers. | `docker/coturn/turnserver.conf::denied-peer-ip` | P6-T02 docker compose | pending P6-T02 |
-| S4.4-07 | Fresh credentials are delivered with every join and resume and refreshed before they expire; `turn.force_relay` selects the relay-only transport policy. | `backend/internal/turn/iceservers_test.go::TestICEServers` | P1-T15 TURN credentials | pending P1-T15 |
+| S4.4-07 | The ICE list is built from one configuration snapshot with the configured TTL; `turn.force_relay` selects the relay-only transport policy and is rejected without TURN. | `backend/internal/turn/iceservers_test.go::TestICEServers` | P1-T15 TURN credentials | covered |
+| S4.4-08 | Fresh credentials are delivered with every join and resume and refreshed before they expire (`session.welcome`, `room.joined`, `session.ice_refresh`). | `backend/internal/signaling/router_test.go::TestICERefresh` | P2-T09 router pipeline | pending P2-T09 |
 
 ## Section 4.5 Network edge controls
 
