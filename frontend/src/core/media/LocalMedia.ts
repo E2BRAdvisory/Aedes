@@ -16,7 +16,7 @@ import { candidateOrder, classifyMediaError, DeviceWatcher, emptyDeviceLists, is
 import { ScreenShare } from './screenShare';
 import type { SinkController} from './sinkId';
 import { type SinkElement } from './sinkId';
-import type { AcquireResult, MediaDevicesLike, MediaFailureCode, PlatformInfo, TrackChangePort, TransceiverRole, UserActivationLike } from './types';
+import type { AcquireResult, CamProcessor, MediaDevicesLike, MediaFailureCode, PlatformInfo, TrackChangePort, TransceiverRole, UserActivationLike } from './types';
 import { DESKTOP_PLATFORM } from './types';
 import { VolumeMeter } from './VolumeMeter';
 import { createAudioContext } from './audioMix';
@@ -47,6 +47,8 @@ export interface LocalMediaOptions {
   firefox?: boolean;
   video?: Partial<VideoOptions>;
   audio?: Partial<AudioOptions>;
+  /** Optional camera processor (virtual background); can also be set later with `setCamProcessor`. */
+  camProcessor?: CamProcessor;
 }
 
 interface SlotState {
@@ -110,6 +112,7 @@ export class LocalMedia {
   private ptt = { enabled: false, pressed: false };
   private readonly warnedBluetooth = new Set<string>();
   private screenActive = false;
+  private camProcessor: CamProcessor | null = null;
   private disposedFlag = false;
   /** Read through a method so that TypeScript does not narrow it across `await`s. */
   private isDisposed(): boolean {
@@ -146,6 +149,7 @@ export class LocalMedia {
         timers: this.timers,
       });
     this.sink = opts.sink;
+    this.camProcessor = opts.camProcessor ?? null;
   }
 
   private newSlot(): SlotState {
@@ -254,8 +258,46 @@ export class LocalMedia {
   }
 
   private publish(slot: Slot, track: MediaStreamTrack | null, stream: MediaStream | null): void {
-    this.opts.onTrackChange(ROLE[slot], track);
+    // an effect that is configured keeps the raw camera off the senders until its first processed frame (or its failure)
+    const held = slot === 'cam' && track !== null && this.camProcessor?.holdsRaw?.() === true;
+    if (!held) this.opts.onTrackChange(ROLE[slot], track);
     this.bus.emit('media.local', { role: ROLE[slot], stream, enabled: track !== null && track.enabled });
+    // the processor sees the raw track only after it was published (its own output replaces it later, on its schedule)
+    if (slot === 'cam') {
+      if (track === null) this.camProcessor?.detach();
+      else this.camProcessor?.attach(track, (out) => { this.onCamProcessed(track, out); });
+    }
+  }
+
+  /** The processor swapped its output (or reverted with `null`). Stale calls (the raw track was replaced) are ignored. */
+  private onCamProcessed(raw: MediaStreamTrack, out: MediaStreamTrack | null): void {
+    const s = this.slots.cam;
+    if (this.isDisposed() || s.track !== raw) return;
+    this.opts.onTrackChange('cam', out ?? raw);
+    const stream = out !== null && typeof MediaStream !== 'undefined' ? new MediaStream([out]) : s.stream;
+    this.bus.emit('media.local', { role: 'cam', stream, enabled: raw.enabled });
+  }
+
+  /**
+   * Install, replace or remove (`null`) the camera processor. With a live camera the raw track is re-published first and
+   * the previous processor detached afterwards; the new one attaches to the raw track.
+   */
+  setCamProcessor(processor: CamProcessor | null): void {
+    const previous = this.camProcessor;
+    if (previous === processor) return;
+    this.camProcessor = processor;
+    const s = this.slots.cam;
+    if (!this.isDisposed() && s.track !== null) {
+      // same rule as `publish`: a processor that holds the raw camera back (effect configured) must not see the real
+      // background republished; the previous processor's output is stopped by its `detach` below, never replaced by the raw track
+      if (processor?.holdsRaw?.() !== true) this.opts.onTrackChange('cam', s.track);
+      this.bus.emit('media.local', { role: 'cam', stream: s.stream, enabled: s.track.enabled });
+    }
+    previous?.detach();
+    if (!this.isDisposed() && s.track !== null) {
+      const raw = s.track;
+      processor?.attach(raw, (out) => { this.onCamProcessed(raw, out); });
+    }
   }
 
   // ------------------------------------------------------------------------------------------------ selection

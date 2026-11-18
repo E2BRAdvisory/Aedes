@@ -66,6 +66,8 @@ export const ASSETS_MARKER = '<!--aedes:assets-->';
 /** Extensions worth precompressing; already compressed formats (woff2, webp, png, mp3, ...) are skipped. */
 const COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.wasm', '.txt', '.xml', '.map', '.webmanifest']);
 const MIN_COMPRESS_BYTES = 512;
+/** Brotli quality 11 takes ~40 s on the 14 MB MediaPipe wasm: files above this size use quality 9 (still deterministic). */
+const LARGE_FILE_BYTES = 2 * 1024 * 1024;
 /** Rendered per request by the Go `web` package (placeholders): a precompressed copy would serve the raw template. */
 const NEVER_PRECOMPRESS = new Set(['index.html']);
 
@@ -205,7 +207,7 @@ export async function precompress(dir) {
 
     const br = brotliCompressSync(data, {
       params: {
-        [zc.BROTLI_PARAM_QUALITY]: 11,
+        [zc.BROTLI_PARAM_QUALITY]: data.length > LARGE_FILE_BYTES ? 9 : 11,
         [zc.BROTLI_PARAM_SIZE_HINT]: data.length,
         [zc.BROTLI_PARAM_MODE]: zc.BROTLI_MODE_TEXT,
       },
@@ -225,6 +227,27 @@ export async function precompress(dir) {
     }
   }
   return written;
+}
+
+/** Files of the MediaPipe wasm runtime served from `/vbg/wasm/` (classic worker: the non-module variant only). */
+export const VBG_RUNTIME_FILES = ['vision_wasm_internal.js', 'vision_wasm_internal.wasm'];
+
+/**
+ * Copy the MediaPipe wasm runtime from the installed npm package into `<outDir>/vbg/wasm/` (self-hosted: the CSP has no CDN).
+ * The model (`public/vbg/selfie_segmenter.tflite`, provenance in `third_party/vbg/README.md`) is committed and copied with `public/`; a project without `public/vbg/`
+ * (test fixtures) has no virtual background and needs no runtime.
+ * @param {string} root @param {string} outDir
+ */
+export async function copyVbgRuntime(root, outDir) {
+  if (!existsSync(path.join(root, 'public', 'vbg'))) return;
+  const from = path.join(root, 'node_modules', '@mediapipe', 'tasks-vision', 'wasm');
+  const to = path.join(outDir, 'vbg', 'wasm');
+  await mkdir(to, { recursive: true });
+  for (const name of VBG_RUNTIME_FILES) {
+    const src = path.join(from, name);
+    if (!existsSync(src)) throw new Error(`build: ${src} is missing (run yarn install: @mediapipe/tasks-vision provides the wasm runtime)`);
+    await cp(src, path.join(to, name));
+  }
 }
 
 /** Marker written by every build; its presence proves that a directory is ours to wipe. */
@@ -315,6 +338,7 @@ export async function build(options = {}) {
   await writeFile(path.join(outDir, BUILD_MARKER), `${JSON.stringify({ version: 1, entries: {} })}\n`);
   const publicDir = path.join(root, 'public');
   if (existsSync(publicDir)) await cp(publicDir, outDir, { recursive: true });
+  await copyVbgRuntime(root, outDir);
 
   /** @type {import('esbuild').BuildOptions} */
   const base = {
@@ -432,6 +456,7 @@ export async function createDevBuild(options = {}) {
   await rm(outDir, { recursive: true, force: true });
   await mkdir(outDir, { recursive: true });
   await writeFile(path.join(outDir, BUILD_MARKER), `${JSON.stringify({ version: 1, entries: {} })}\n`);
+  await copyVbgRuntime(root, outDir);
 
   /** @type {import('esbuild').Plugin} */
   const manifestPlugin = {

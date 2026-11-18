@@ -1,0 +1,32 @@
+@import '../../ui/base.css';
+
+.fxp {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.fxp__frame {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+}
+
+.fxp__video {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.fxp__empty {
+  margin: 0;
+  padding: 1rem;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  text-align: center;
+}

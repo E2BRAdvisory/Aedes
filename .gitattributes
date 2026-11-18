@@ -3,3 +3,5 @@ backend/internal/ai/testdata/sse/*.txt -text
 backend/internal/**/testdata/fuzz/** -text
 backend/internal/protocol/testdata/golden/** -text
 backend/internal/api/docsui/*.gz binary
+# Virtual background model: a binary, never normalised or diffed
+frontend/public/vbg/*.tflite binary

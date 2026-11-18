@@ -33,6 +33,7 @@
   "Remove everyone…": "Remove everyone…",
   "Remove from room…": "Remove from room…",
   "Remove lock": "Remove lock",
+  "Remove {{name}}": "Remove {{name}}",
   "Rename me": "Rename me",
   "Room lock…": "Room lock…",
   "Save": "Save",
@@ -48,6 +49,7 @@
   "Turn off camera": "Turn off camera",
   "Turn off every camera": "Turn off every camera",
   "Unpin": "Unpin",
+  "Upload an image": "Upload an image",
   "Use Gravatar": "Use Gravatar",
   "Use here": "Use here",
   "Use image": "Use image"

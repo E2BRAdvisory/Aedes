@@ -1,0 +1,198 @@
+@import '../../ui/base.css';
+
+/*
+ * Video effects (background): tokens only. Preset swatches reproduce the generated presets of core/media/vbg/presets.ts
+ * with the same palette (tokens.css); hairline borders, no shadows.
+ */
+.fx {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+.fx__group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.fx__legend {
+  padding: 0;
+  margin-block-end: 0.5rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.fx__modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.fx__mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.375rem;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface);
+  cursor: pointer;
+}
+
+.fx__mode:has(input:checked) {
+  border-color: var(--border-active);
+  background-color: var(--accent-primary-bg);
+}
+
+.fx__mode:has(input:focus-visible),
+.fx__tile:has(input:focus-visible) {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+
+.fx__mode input,
+.fx__tile input {
+  accent-color: var(--accent-primary);
+}
+
+.fx__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  gap: 0.5rem;
+}
+
+.fx[data-compact='true'] .fx__grid {
+  grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr));
+}
+
+.fx__tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.375rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  cursor: pointer;
+}
+
+.fx__tile[data-active='true'] {
+  border-color: var(--border-active);
+}
+
+.fx__pick {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  cursor: pointer;
+}
+
+.fx__tile input {
+  position: absolute;
+  inset-block-start: 0.5rem;
+  inset-inline-start: 0.5rem;
+  margin: 0;
+}
+
+.fx__swatch {
+  display: block;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface-hover);
+}
+
+.fx__swatch[data-preset='slate'] {
+  background-image: linear-gradient(135deg, var(--bg-canvas), var(--bg-surface));
+}
+.fx__swatch[data-preset='obsidian'] {
+  background-image: linear-gradient(135deg, var(--bg-canvas), var(--accent-primary));
+}
+.fx__swatch[data-preset='ochre'] {
+  background-image: linear-gradient(135deg, var(--bg-surface), var(--accent-warn));
+}
+.fx__swatch[data-preset='terracotta'] {
+  background-image: linear-gradient(135deg, var(--bg-canvas), var(--accent-danger));
+}
+.fx__swatch[data-preset='travertine'] {
+  background-image: linear-gradient(135deg, var(--text-primary), var(--text-secondary));
+}
+.fx__swatch[data-preset='lattice'] {
+  background-image:
+    linear-gradient(var(--border-subtle) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border-subtle) 1px, transparent 1px);
+  background-size: 12px 12px;
+  background-color: var(--bg-surface);
+}
+.fx__swatch[data-preset='custom'] {
+  background-image: linear-gradient(135deg, var(--bg-surface-hover), var(--bg-surface));
+}
+
+.fx__name {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx__remove {
+  position: absolute;
+  inset-block-start: 0.25rem;
+  inset-inline-end: 0.25rem;
+  inline-size: var(--ae-control-sm);
+  block-size: var(--ae-control-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-overlay);
+  color: var(--accent-danger);
+  cursor: pointer;
+}
+
+.fx__remove:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+
+.fx__upload {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.375rem;
+  margin-block-start: 0.5rem;
+}
+
+.fx__file {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
+}
+
+.fx__hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.fx__error {
+  margin: 0;
+  color: var(--accent-danger);
+  font-size: 0.8125rem;
+}
+
+.fx__status {
+  min-block-size: 1.25rem;
+  margin: 0;
+  color: var(--accent-primary);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}

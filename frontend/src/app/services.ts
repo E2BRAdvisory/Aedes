@@ -11,6 +11,14 @@ import type { JoinParams } from './joinParams';
 import { isInternalPath, matchRoute, navigate } from './navigation';
 import { setAutoJoin } from './recentRoom';
 import type { DenyReason } from '../core/signaling/protocol.gen';
+import type { EventBus } from '../core/events/EventBus';
+import type { CamProcessor } from '../core/media/types';
+import { createBrowserVbgDeps } from '../core/media/vbg/browser';
+import { EffectsController, type EffectsState } from '../core/media/vbg/EffectsController';
+import { createBrowserImageCodec, VbgImageStore, type AddResult, type ImageSummary } from '../core/media/vbg/imageStore';
+import { paintPreset, findPreset, PRESET_SIZE } from '../core/media/vbg/presets';
+import { VbgPipeline, type VbgMode } from '../core/media/vbg/VbgPipeline';
+import { settingsStore } from '../store/settingsStore';
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -432,4 +440,114 @@ export function disposeMediaTools(): void {
 /** Builds a Document PiP controller (tests inject a fake window; the app uses the default tools). */
 export function createDocumentPip(options?: ConstructorParameters<typeof DocumentPip>[0]): DocumentPip {
   return new DocumentPip(options);
+}
+
+// ---- P5-T16: virtual background ------------------------------------------------------------------------------------
+
+/** What the UI (`features/settings/VideoEffects`, `features/prejoin/EffectPreview`) may do with the background effect. */
+export interface EffectsApi {
+  getState: () => EffectsState;
+  subscribe: (listener: () => void) => () => void;
+  /** Ids of the built-in presets (`preset:*`). */
+  listPresets: () => readonly string[];
+  /** Select the effect; `imageId` is an asset id (`preset:*` or `custom:*`). Never throws. */
+  setVirtualBackground: (mode: VbgMode, imageId?: string | null) => Promise<void>;
+  /** Validate and store a user file (never uploaded). Does not select it. */
+  saveCustomImage: (file: File) => Promise<AddResult>;
+  deleteCustomImage: (id: string) => Promise<void>;
+  refreshImages: () => Promise<void>;
+}
+export type { EffectsState, AddResult, ImageSummary };
+
+const INERT_EFFECTS_STATE: EffectsState = { mode: 'off', imageId: null, status: 'off', holdingVideo: false, busy: false, images: [] };
+const inertEffects: EffectsApi = {
+  getState: () => INERT_EFFECTS_STATE,
+  subscribe: () => () => undefined,
+  listPresets: () => [],
+  setVirtualBackground: () => Promise.resolve(),
+  saveCustomImage: () => Promise.resolve({ ok: false, code: 'storage' }),
+  deleteCustomImage: () => Promise.resolve(),
+  refreshImages: () => Promise.resolve(),
+};
+
+let effects: EffectsApi = inertEffects;
+
+/** The effects facade; inert (everything off, nothing happens) until the media wiring registers the real one. */
+export function getEffects(): EffectsApi {
+  return effects;
+}
+
+/** Injection point (media wiring and tests). `null` restores the inert default. Returns the previous one. */
+export function setEffects(api: EffectsApi | null): EffectsApi {
+  const previous = effects;
+  effects = api ?? inertEffects;
+  return previous;
+}
+
+export interface EffectsService {
+  api: EffectsApi;
+  /** Pass to `LocalMedia` (`camProcessor` option or `setCamProcessor`). */
+  processor: CamProcessor;
+  /** Feed `qualityLimitationReason` of the camera sender (RK-1). */
+  reportQualityLimitation(reason: string | null | undefined): void;
+  /** Apply the saved selection (`settingsStore.vbgMode` / `vbgImageId`). */
+  restore(): Promise<void>;
+  dispose(): void;
+}
+
+/** Real wiring of the virtual background (browser APIs). Notices go on the bus as `media.notice` (`notice.media.vbg_*`). */
+export function createEffectsService(options: { bus: Pick<EventBus, 'emit'>; ios?: boolean }): EffectsService {
+  const codec = createBrowserImageCodec();
+  const store = new VbgImageStore({ idb: typeof indexedDB === 'undefined' ? undefined : indexedDB, codec, newId: () => crypto.randomUUID(), now: () => Date.now() });
+  const deps = createBrowserVbgDeps();
+  // eslint-disable-next-line prefer-const -- the pipeline callbacks need the controller, the controller needs the pipeline
+  let controller: EffectsController;
+  const pipeline = new VbgPipeline({
+    deps,
+    ios: options.ios === true,
+    onRevert: (reason) => { controller.onRevert(reason); },
+    onStatus: (status) => { controller.onPipelineStatus(status); },
+    onHolding: (holding) => { controller.onHolding(holding); },
+  });
+  controller = new EffectsController({
+    pipeline,
+    store,
+    closeBitmap: (b) => { deps.closeBitmap(b); },
+    renderPreset: async (id) => {
+      const preset = findPreset(id);
+      if (preset === undefined || typeof OffscreenCanvas === 'undefined') return null;
+      const canvas = paintPreset(preset, new OffscreenCanvas(PRESET_SIZE.width, PRESET_SIZE.height));
+      if (canvas === null) return null;
+      const bitmap = await createImageBitmap(canvas);
+      return { bitmap, width: bitmap.width, height: bitmap.height };
+    },
+    notify: (level, code, message) => { options.bus.emit('media.notice', { level, code, source: 'video', message }); },
+    persist: (mode, imageId) => {
+      settingsStore.getState().set('vbgMode', mode);
+      settingsStore.getState().set('vbgImageId', imageId);
+    },
+  });
+  const api: EffectsApi = {
+    getState: controller.getState,
+    subscribe: controller.subscribe,
+    listPresets: () => controller.listPresets(),
+    setVirtualBackground: (mode, imageId) => controller.setVirtualBackground(mode, imageId),
+    saveCustomImage: (file) => controller.saveCustomImage(file),
+    deleteCustomImage: (id) => controller.deleteCustomImage(id),
+    refreshImages: () => controller.refreshImages(),
+  };
+  return {
+    api,
+    processor: pipeline,
+    reportQualityLimitation: (reason) => { controller.reportQualityLimitation(reason); },
+    restore: async () => {
+      await controller.refreshImages();
+      const { vbgMode, vbgImageId } = settingsStore.getState();
+      await controller.setVirtualBackground(vbgMode, vbgImageId);
+    },
+    dispose: () => {
+      controller.dispose();
+      void store.close();
+    },
+  };
 }

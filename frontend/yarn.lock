@@ -619,6 +619,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@mediapipe/tasks-vision@npm:1.2.3":
+  version: 1.2.3
+  resolution: "@mediapipe/tasks-vision@npm:1.2.3"
+  checksum: 10c0/e289ec74bc0f291ceefb250dbca4fc9443bdd6b54bd9c96ac2d1099b60c2e2398950c107a1a0dfb2d23b52b34f77667bb69745bbe3f759e1a7d746867b1e130c
+  languageName: node
+  linkType: hard
+
 "@napi-rs/wasm-runtime@npm:1.2.6":
   version: 1.2.6
   resolution: "@napi-rs/wasm-runtime@npm:1.2.6"
@@ -1109,6 +1116,7 @@ __metadata:
   dependencies:
     "@eslint/css": "npm:^1.4.0"
     "@eslint/js": "npm:^9.39.5"
+    "@mediapipe/tasks-vision": "npm:1.2.3"
     "@playwright/test": "npm:^1.65.1"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/react": "npm:^16.3.3"
@@ -1120,6 +1128,7 @@ __metadata:
     eslint: "npm:^9.39.5"
     eslint-plugin-react: "npm:^7.37.5"
     eslint-plugin-react-hooks: "npm:^7.1.1"
+    fake-indexeddb: "npm:6.2.8"
     globals: "npm:^17.14.0"
     happy-dom: "npm:^21.0.4"
     i18next: "npm:^27.1.3"
@@ -2078,6 +2087,13 @@ __metadata:
   version: 3.1.3
   resolution: "exponential-backoff@npm:3.1.3"
   checksum: 10c0/77e3ae682b7b1f4972f563c6dbcd2b0d54ac679e62d5d32f3e5085feba20483cf28bd505543f520e287a56d4d55a28d7874299941faf637e779a1aa5994d1267
+  languageName: node
+  linkType: hard
+
+"fake-indexeddb@npm:6.2.8":
+  version: 6.2.8
+  resolution: "fake-indexeddb@npm:6.2.8"
+  checksum: 10c0/69a85018a3a714e81ae88d9294ab54ed73f83a23dd28b926d41dabf892a939dd029207e8f2dca1238ed5ebde75f1971a7a8ab14f773d5fad396923e117b6e8fe
   languageName: node
   linkType: hard
 

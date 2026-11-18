@@ -105,5 +105,7 @@ describe('the whole site build with the new public/ assets', () => {
     } finally {
       await rm(base, { recursive: true, force: true });
     }
-  });
+    // two full builds, each copying and precompressing the 14 MB MediaPipe wasm runtime (P5-T16): about 4 s in total,
+    // the 5 s default left no margin on a loaded CI machine
+  }, 20_000);
 });
