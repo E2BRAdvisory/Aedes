@@ -140,6 +140,9 @@ func (h hooks) after(d time.Duration) <-chan time.Time {
 // run is the whole program behind main, so that it can be tested. It returns the process
 // exit code. Cancelling ctx starts the graceful shutdown (the first SIGTERM).
 func run(ctx context.Context, args, env []string, stdout, stderr io.Writer, h hooks) int {
+	if len(args) > 0 && args[0] == "healthcheck" {
+		return runHealthcheck(ctx, args[1:], env, stdout, stderr)
+	}
 	fs := flag.NewFlagSet("aedes", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "path to the YAML configuration file (default $AEDES_CONFIG, then ./config.yaml)")

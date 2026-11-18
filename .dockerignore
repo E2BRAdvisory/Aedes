@@ -1,0 +1,37 @@
+# Build context = repository root. Keep only what the build needs.
+.git
+.gitignore
+.github
+.claude
+.zap
+.DS_Store
+**/.DS_Store
+Context
+docs
+# Dependencies and build outputs are produced inside the image.
+**/node_modules
+frontend/dist
+frontend/.yarn/cache
+frontend/.yarn/install-state.gz
+frontend/test-results
+frontend/playwright-report
+frontend/coverage
+frontend/tests
+backend/bin
+backend/*.out
+backend/coverage.*
+backend/**/*.test
+# The embedded bundle comes from the frontend stage; only .keep is kept.
+backend/internal/web/dist/*
+!backend/internal/web/dist/.keep
+# Local files and secrets.
+**/*.env
+**/.env*
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/*.log
+docker/docker-compose*.yml
+docker/Dockerfile
+.dockerignore
