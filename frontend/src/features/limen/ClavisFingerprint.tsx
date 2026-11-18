@@ -2,6 +2,7 @@ import { useId, useState, useSyncExternalStore } from 'react';
 
 import { clavisService, type ClavisSnapshot } from '../../app/services';
 import { useI18n } from '../../i18n/react';
+import { CircleAlertIcon, ShieldCheckIcon, TriangleAlertIcon } from '../../ui/icons';
 import './Limen.css';
 
 type ClavisUiState = 'verified' | 'different_key' | 'mismatch';
@@ -74,6 +75,7 @@ export function ClavisFingerprint() {
             setOpen((o) => !o);
           }}
         >
+          {state === 'mismatch' ? <CircleAlertIcon /> : state === 'different_key' ? <TriangleAlertIcon /> : <ShieldCheckIcon />}
           <span className="ae-clavis__digits">{snap.fingerprint}</span>
           <span className="ae-clavis__state">{label}</span>
         </button>
@@ -86,7 +88,7 @@ export function ClavisFingerprint() {
             <p>{t('The key protects chat, captions, whiteboard, annotations, file details and shared position that travel through the server, and authenticates the media connections.')}</p>
             <p>{t('Participants with the same digits use the same key. This does not verify who they are.')}</p>
             {snap.persisted ? null : <p className="ae-clavis__warning">{t('The key could not be saved in this tab: after a reload or a sign-in this room opens without encryption.')}</p>}
-            <p className="ae-clavis__warning">{t('Messages to @ai are readable by the server and the AI provider: the room key does not protect them.')}</p>
+            <p className="ae-clavis__note">{t('Messages to @ai are readable by the server and the AI provider: the room key does not protect them.')}</p>
           </div>
         ) : null}
       </span>

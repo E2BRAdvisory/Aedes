@@ -1,6 +1,7 @@
 {
   "Choose audio devices": "Choose audio devices",
   "Choose camera": "Choose camera",
+  "Copy invite link": "Copy invite link",
   "Leave room": "Leave room",
   "Lower hand": "Lower hand",
   "More": "More",
@@ -17,5 +18,6 @@
   "Turn microphone on": "Turn microphone on",
   "Turn off camera": "Turn off camera",
   "Turn on camera": "Turn on camera",
-  "Unmute microphone": "Unmute microphone"
+  "Unmute microphone": "Unmute microphone",
+  "{{k}} of {{n}} connections go through the TURN relay.": "{{k}} of {{n}} connections go through the TURN relay."
 }

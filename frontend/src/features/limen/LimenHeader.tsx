@@ -1,0 +1,45 @@
+import type { ReactNode } from 'react';
+
+import { useI18n } from '../../i18n/react';
+import { useRoomStore } from '../../store/roomStore';
+import { ClavisFingerprint } from './ClavisFingerprint';
+import { ConnectionBanner } from './ConnectionBanner';
+import { IceStatus } from './IceStatus';
+import { Monogram } from './Monogram';
+import { RoomSlugPill } from './RoomSlugPill';
+import './Limen.css';
+
+export interface LimenHeaderProps {
+  /** Room name used until the store knows it (the one in the URL). */
+  slug: string;
+  /** Existing controls of the header (moderation), after the status items. */
+  children?: ReactNode;
+}
+
+/**
+ * Limen: the room header (56 px). Tab order: slug (copy link), ICE status, room key, then the slot controls.
+ * The signaling badge says "Reconnecting" in `--text-secondary`, apart from the ICE status; it is visual only (the banner is the live region).
+ */
+export function LimenHeader({ slug, children }: LimenHeaderProps) {
+  const { t } = useI18n();
+  const roomId = useRoomStore((s) => s.roomId);
+  const mainRoomId = useRoomStore((s) => s.mainRoomId);
+  const signalingLost = useRoomStore((s) => s.connection === 'resuming');
+  const shown = roomId ?? slug;
+  return (
+    <header className="ae-limen" aria-label={t('Room header', { ns: 'labels' })}>
+      <Monogram />
+      <RoomSlugPill slug={shown} inviteSlug={mainRoomId ?? shown} />
+      <IceStatus />
+      {signalingLost ? (
+        <span className="ae-limen__signaling">
+          {t('Reconnecting')}
+        </span>
+      ) : null}
+      <span className="ae-limen__spacer" />
+      <ClavisFingerprint />
+      {children}
+      <ConnectionBanner />
+    </header>
+  );
+}

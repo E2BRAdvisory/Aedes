@@ -58,6 +58,10 @@ export interface RoomState {
   selfPeerId: string | null;
   role: Role | null;
   connection: RoomConnection;
+  /** P4-T13: why the connection is `resuming` (`shutdown` = announced server restart, null = network loss). Cleared when the connection leaves `resuming`. */
+  resumeCause: 'shutdown' | null;
+  /** P4-T13: the server's `reconnectAfterMs` hint of a shutdown (finite, 0..RECONNECT_HINT_MAX_MS); null otherwise. */
+  reconnectAfterMs: number | null;
   deniedReason: DenyReason | LobbyRejectReason | null;
   endedReason: KickKind | 'room_closed' | 'superseded' | 'shutdown' | null;
   locked: boolean;
@@ -75,6 +79,8 @@ export interface RoomState {
 
   setSession(selfPeerId: string, serverInfo: ServerInfo, clockOffsetMs: number): void;
   setConnection(connection: RoomConnection): void;
+  /** P4-T13: marks the pending reconnection as an announced server shutdown (the hint is clamped). */
+  setShutdown(reconnectAfterMs: number): void;
   setJoined(snapshot: JoinedSnapshot): void;
   setDenied(reason: DenyReason | LobbyRejectReason, connection?: 'denied' | 'lobby'): void;
   setEnded(reason: NonNullable<RoomState['endedReason']>): void;
@@ -88,6 +94,8 @@ export interface RoomState {
   resetRoom(): void;
 }
 
+export const RECONNECT_HINT_MAX_MS = 60_000;
+
 const emptyBreakout = (): BreakoutView => ({ state: null, clockOffset: 0, myRoom: null });
 
 const roomInitial = () => ({
@@ -95,6 +103,8 @@ const roomInitial = () => ({
   mainRoomId: null,
   role: null,
   connection: 'idle' as RoomConnection,
+  resumeCause: null as RoomState['resumeCause'],
+  reconnectAfterMs: null as number | null,
   deniedReason: null,
   endedReason: null,
   locked: false,
@@ -118,7 +128,11 @@ export const roomStore = createStore<RoomState>()((set) => ({
     set({ selfPeerId, serverInfo, clockOffsetMs });
   },
   setConnection: (connection) => {
-    set({ connection });
+    set(connection === 'resuming' ? { connection } : { connection, resumeCause: null, reconnectAfterMs: null });
+  },
+  setShutdown: (reconnectAfterMs) => {
+    const ms = Number.isFinite(reconnectAfterMs) ? Math.min(RECONNECT_HINT_MAX_MS, Math.max(0, reconnectAfterMs)) : null;
+    set((s) => (s.connection === 'resuming' ? { resumeCause: 'shutdown', reconnectAfterMs: ms } : s));
   },
   setJoined: (s) => {
     set({
@@ -127,6 +141,8 @@ export const roomStore = createStore<RoomState>()((set) => ({
       selfPeerId: s.selfPeerId,
       role: s.role,
       connection: 'joined',
+      resumeCause: null,
+      reconnectAfterMs: null,
       deniedReason: null,
       endedReason: null,
       locked: s.locked,

@@ -357,3 +357,45 @@ describe('collaboration, AI and media', () => {
     off();
   });
 });
+
+// ---- P4-T13: announced server shutdown ----
+describe('session.shutdown (P4-T13)', () => {
+  const shutdown = (reconnectAfterMs: number): void => {
+    bus.emit('session.shutdown', srv('session.shutdown', { reason: 'restart', message: 'x', reconnectAfterMs }));
+  };
+
+  it('moves a joined room to resuming with cause shutdown and a clamped hint', () => {
+    join('r1');
+    shutdown(3000);
+    expect(roomStore.getState()).toMatchObject({ connection: 'resuming', resumeCause: 'shutdown', reconnectAfterMs: 3000 });
+  });
+
+  it('clamps a hostile hint and keeps the cause when the socket then drops', () => {
+    join('r1');
+    shutdown(Number.MAX_SAFE_INTEGER);
+    expect(roomStore.getState().reconnectAfterMs).toBe(60_000);
+    bus.emit('signaling.state', { state: 'reconnecting' });
+    expect(roomStore.getState().resumeCause).toBe('shutdown');
+    shutdown(-5);
+    expect(roomStore.getState().reconnectAfterMs).toBe(0);
+    shutdown(Number.NaN);
+    expect(roomStore.getState().reconnectAfterMs).toBeNull();
+  });
+
+  it('is cleared by a resumed join, a fresh join and room.exit; a plain network loss has no cause', () => {
+    join('r1');
+    bus.emit('signaling.state', { state: 'reconnecting' });
+    expect(roomStore.getState()).toMatchObject({ connection: 'resuming', resumeCause: null, reconnectAfterMs: null });
+    shutdown(2000);
+    join('r1', ['p1'], { resumed: true });
+    expect(roomStore.getState()).toMatchObject({ connection: 'joined', resumeCause: null, reconnectAfterMs: null });
+    shutdown(2000);
+    bus.emit('room.exit', { reason: 'user' });
+    expect(roomStore.getState()).toMatchObject({ resumeCause: null, reconnectAfterMs: null });
+  });
+
+  it('is ignored outside a room', () => {
+    shutdown(2000);
+    expect(roomStore.getState()).toMatchObject({ connection: 'idle', resumeCause: null });
+  });
+});

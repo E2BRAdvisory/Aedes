@@ -136,8 +136,11 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
     if (state === 'reconnecting' && c === 'joined') room.getState().setConnection('resuming');
     else if (state === 'closed' && (c === 'joined' || c === 'resuming')) room.getState().setEnded('shutdown');
   });
-  on('session.shutdown', () => {
-    if (room.getState().connection === 'joined') room.getState().setConnection('resuming');
+  on('session.shutdown', ({ payload: p }) => {
+    const c = room.getState().connection;
+    if (c === 'joined') room.getState().setConnection('resuming');
+    // P4-T13: the banner says "server restarting" and counts down (the hint is clamped by the store)
+    if (c === 'joined' || c === 'resuming') room.getState().setShutdown(p.reconnectAfterMs);
   });
   on('session.kicked', ({ payload: p }) => {
     resetRoomScopedStores({ keepRoom: true });

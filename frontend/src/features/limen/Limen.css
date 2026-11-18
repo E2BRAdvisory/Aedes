@@ -41,11 +41,11 @@
 }
 
 .ae-clavis[data-state='different_key'] .ae-clavis__chip {
-  border-color: var(--accent-warn);
+  border-color: var(--accent-danger);
 }
 
 .ae-clavis[data-state='different_key'] .ae-clavis__state {
-  color: var(--accent-warn);
+  color: var(--accent-danger);
 }
 
 .ae-clavis[data-state='mismatch'] .ae-clavis__chip {
@@ -82,7 +82,17 @@
 }
 
 .ae-clavis__warning {
-  color: var(--accent-warn);
+  color: var(--accent-danger);
+}
+
+.ae-clavis__note {
+  color: var(--text-primary);
+}
+
+.ae-clavis__chip svg {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
 }
 
 .ae-clavis__notice {
@@ -105,3 +115,296 @@
 .ae-clavis__notice--error {
   color: var(--accent-danger);
 }
+
+/* ---- P4-T13: Limen header --------------------------------------------------------------------------------------- */
+.ae-limen {
+  grid-area: limen;
+  position: relative;
+  container: limen / inline-size;
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  min-inline-size: 0;
+  block-size: var(--header-height);
+  padding-inline: 1rem;
+  border-block-end: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  overflow-x: clip;
+}
+
+.ae-limen__spacer {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.ae-limen__brand {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ae-limen__seal {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  color: var(--accent-primary);
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  line-height: 1;
+}
+
+.ae-limen__wordmark {
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.ae-limen__slugwrap {
+  position: relative;
+  display: inline-flex;
+  min-inline-size: 0;
+}
+
+.ae-limen__slug {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: var(--ae-control-sm);
+  min-inline-size: 0;
+  max-inline-size: 14rem;
+  padding-inline: 0.625rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.ae-limen__slug:hover {
+  background-color: var(--bg-surface-hover);
+}
+
+.ae-limen__slug:focus-visible,
+.ae-ice__chip:focus-visible,
+.ae-ice__retry:focus-visible,
+.ae-limen__popover-close:focus-visible,
+.ae-limen__popover-field:focus-visible,
+.ae-limen__banner-close:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+
+.ae-limen__slugtext {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ae-limen__popover {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  z-index: var(--ae-z-popover);
+  display: grid;
+  gap: 0.5rem;
+  inline-size: 24rem;
+  max-inline-size: 90vw;
+  margin-block-start: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.ae-limen__popover-label {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.ae-limen__popover-field {
+  inline-size: 100%;
+  box-sizing: border-box;
+  min-block-size: var(--ae-control-sm);
+  padding-inline: 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.ae-limen__popover-close,
+.ae-ice__retry {
+  min-block-size: var(--ae-control-sm);
+  padding-inline: 0.625rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.ae-limen__popover-close {
+  justify-self: end;
+}
+
+/* ICE status: colour plus an icon and the written state. Ocra appears in the relay rule below and nowhere else. */
+.ae-ice {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ae-ice__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.ae-ice__num {
+  font-family: var(--font-mono);
+}
+
+.ae-ice[data-kind='direct'] .ae-ice__chip {
+  color: var(--accent-primary);
+}
+
+.ae-ice[data-kind='relayed'] .ae-ice__chip {
+  color: var(--accent-warn);
+}
+
+.ae-ice[data-kind='failed'] .ae-ice__chip {
+  color: var(--accent-danger);
+}
+
+.ae-ice[data-kind='failed'] .ae-ice__retry {
+  border-color: var(--accent-danger);
+}
+
+/* Signaling "reconnecting" badge: neutral, distinct from the ICE status. */
+.ae-limen__signaling {
+  flex: none;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.ae-limen__banner {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline: 0;
+  z-index: var(--ae-z-popover);
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-inline: auto;
+  margin-block-start: 0.5rem;
+  inline-size: fit-content;
+  max-inline-size: calc(100% - 2rem);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+}
+
+.ae-limen__banner[data-kind='shutdown'] {
+  border-color: var(--accent-danger);
+  background-color: var(--accent-danger-bg);
+}
+
+.ae-limen__banner-count {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.ae-limen__banner-close {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--ae-control-sm);
+  block-size: var(--ae-control-sm);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* Narrow header: words fold into icons (the full text stays in the accessible name and the tooltip); no horizontal scroll. */
+@container limen (max-width: 640px) {
+  .ae-limen {
+    gap: 0.5rem;
+    padding-inline: 0.5rem;
+  }
+
+  .ae-limen__wordmark,
+  .ae-ice__text,
+  .ae-clavis__state,
+  .ae-limen__signaling {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .ae-limen__slug {
+    max-inline-size: 7rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .ae-limen__slug,
+  .ae-ice__retry,
+  .ae-limen__popover-close {
+    min-block-size: var(--ae-control-md);
+  }
+
+  .ae-limen__banner-close {
+    inline-size: var(--ae-control-md);
+    block-size: var(--ae-control-md);
+  }
+}
+
+@container limen (max-width: 420px) {
+  .ae-limen__seal {
+    display: none;
+  }
+
+  .ae-limen__slug {
+    max-inline-size: 5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ae-limen *,
+  .ae-ice * {
+    transition: none;
+    animation: none;
+  }
+}
+/* ---- end P4-T13 ---------------------------------------------------------------------------------------------- */
