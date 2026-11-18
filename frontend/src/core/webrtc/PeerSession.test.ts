@@ -1111,3 +1111,71 @@ describe('rebuildAfterAbuse (P4-T10)', () => {
     expect(pair.a.session.rebuildAfterAbuse()).toBe('ignored');
   });
 });
+
+describe('realignment of a pair after a restart that is not ahead (02 section 8.3 rule 4)', () => {
+  const sessionsAt = (gen: number, extraA: Record<string, unknown> = {}): Pair => makePair({ extra: (self) => ({ initialGen: gen, ...(self === 'a' ? extraA : {}) }) });
+
+  it('a peer that starts over with a low generation is answered with max(local, known) + 1 and follows, even when we look connected', async () => {
+    const pair = sessionsAt(4);
+    await pair.connect();
+    pcOf(pair, 'b').setIceState('connected');
+    expect(pair.b.session.gen).toBe(4);
+    pair.b.session.handleSignal(inbound('webrtc.restart', ID_A, { gen: 2, reason: 'resync' }));
+    await pair.link.drain();
+    expect(pair.b.session.gen).toBe(5);
+    expect(pair.a.session.gen).toBe(5);
+    expect(pair.sent(ID_B, 'webrtc.restart').pop()?.payload).toMatchObject({ gen: 5, reason: 'resync' });
+    expect(pcOf(pair, 'a').signalingState).toBe('stable');
+    expect(pcOf(pair, 'b').signalingState).toBe('stable');
+    expect(pair.b.session.snapshot().rebuilds).toBe(1); // counted
+  });
+
+  it('a `rebuild` below our generation realigns too; `no_offer` below it does not', async () => {
+    const pair = sessionsAt(4);
+    await pair.connect();
+    pair.b.session.handleSignal(inbound('webrtc.restart', ID_A, { gen: 3, reason: 'no_offer' }));
+    await pair.link.drain();
+    expect(pair.b.session.gen).toBe(4);
+    pair.b.session.handleSignal(inbound('webrtc.restart', ID_A, { gen: 3, reason: 'rebuild' }));
+    await pair.link.drain();
+    expect(pair.b.session.gen).toBe(5);
+    expect(pair.a.session.gen).toBe(5);
+  });
+
+  it('a side that resumed without state follows a remote far ahead once (gen 20), counted; a normal session would drop that jump', async () => {
+    const pair = makePair({ extra: (self) => (self === 'a' ? { initialGen: 2, resumed: true } : { initialGen: 20 }) });
+    pair.a.session.start();
+    pair.b.session.start();
+    pair.b.session.handleSignal(inbound('webrtc.restart', ID_A, { gen: 2, reason: 'resync' }));
+    await pair.link.drain();
+    expect(pair.b.session.gen).toBe(21);
+    expect(pair.a.session.gen).toBe(21);
+    expect(pcOf(pair, 'a').signalingState).toBe('stable');
+    expect(pcOf(pair, 'b').signalingState).toBe('stable');
+    // the allowance is spent: a second far jump is refused
+    pair.a.session.handleSignal(inbound('webrtc.restart', ID_B, { gen: 21 + 40, reason: 'resync' }));
+    await pair.link.drain();
+    expect(pair.a.session.gen).toBe(21);
+    // an ordinary session never takes a jump beyond MAX_GEN_RESYNC_JUMP
+    const plain = makePair();
+    await plain.connect();
+    plain.b.session.handleSignal(inbound('webrtc.restart', ID_A, { gen: 1 + 40, reason: 'resync' }));
+    await plain.link.drain();
+    expect(plain.b.session.gen).toBe(1);
+  });
+
+  it('a hostile peer repeating low-generation restarts is bounded by the 5 minute quota', async () => {
+    const pair = sessionsAt(4);
+    await pair.connect();
+    for (let i = 0; i < 6; i++) {
+      pcOf(pair, 'b').setIceState('connected');
+      pair.b.session.handleSignal(inbound('webrtc.restart', ID_A, { gen: 1, reason: 'resync' }));
+      await pair.link.drain();
+    }
+    const snap = pair.b.session.snapshot();
+    expect(snap.rebuilds).toBeLessThanOrEqual(2);
+    expect(pair.b.session.gen).toBeLessThanOrEqual(6);
+    expect(snap.suppressedRebuilds).toBeGreaterThan(0);
+    expect(pair.b.session.status).not.toBe('failed'); // the connected pair keeps its media
+  });
+});

@@ -229,9 +229,10 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
     }
   });
   on('peer.connection', (p) => {
-    const patch: { ice?: NonNullable<typeof p.ice>; signaling?: NonNullable<typeof p.signaling> } = {};
+    const patch: { ice?: NonNullable<typeof p.ice>; signaling?: NonNullable<typeof p.signaling>; failed?: boolean } = {};
     if (p.ice !== undefined) patch.ice = p.ice;
     if (p.signaling !== undefined) patch.signaling = p.signaling;
+    if (p.failed !== undefined) patch.failed = p.failed;
     peers.getState().setPeerConnection(p.peerId, patch);
   });
   on('peer.path', (p) => {

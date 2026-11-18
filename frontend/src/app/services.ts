@@ -25,6 +25,8 @@ import { createFingerprintAuth, type FingerprintAuth } from '../core/crypto/fing
 import { createSealingRelayCodec, type RelayCodec } from '../core/signaling/codec';
 import type { FieldSealer } from '../core/signaling/sealedFields';
 import { roomStore } from '../store/roomStore';
+import type { TrackChangePort } from '../core/media/types';
+import { createMeshEngine, type MeshEngine, type MeshEngineOptions } from '../core/webrtc/MeshController';
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -944,3 +946,63 @@ export class ClavisService {
 
 export const clavisService = new ClavisService();
 // ---- end P4-T18 ----------------------------------------------------------------------------------------------------
+
+// ---- P4-T09: mesh engine (PeerManager, MeshController, ICE refresh) ------------------------------------------------
+
+export type { MeshEngine, MeshEngineOptions } from '../core/webrtc/MeshController';
+export type { PeerSnapshot, TeardownReport } from '../core/webrtc/PeerManager';
+
+/**
+ * Commands of the mesh as the features need them. The room wiring (P4-T13) builds the engine with `buildMeshEngine`
+ * once per room visit, registers `meshCommandsOf(engine)` here and disposes the engine on exit.
+ */
+export interface MeshCommands {
+  /** "Connection failed" tile: reopens the pair with `peerId` (offered on both sides after a give-up). */
+  retryPeer(peerId: string): void;
+  /** Rebuilds the pairs that are not connected (after a resume with a truncated replay). */
+  resyncAll(): void;
+  /** `LocalMedia({ onTrackChange })` port: `replaceTrack` on every session, never throws. */
+  readonly trackPort: TrackChangePort;
+}
+
+const INERT_MESH: MeshCommands = {
+  retryPeer: () => undefined,
+  resyncAll: () => undefined,
+  trackPort: () => undefined,
+};
+
+let meshCommands: MeshCommands = INERT_MESH;
+
+export function getMeshCommands(): MeshCommands {
+  return meshCommands;
+}
+
+/** Injection point (and test seam). Returns the previous implementation; `null` restores the inert one. */
+export function setMeshCommands(commands: MeshCommands | null): MeshCommands {
+  const previous = meshCommands;
+  meshCommands = commands ?? INERT_MESH;
+  return previous;
+}
+
+/** Builds the mesh engine (subscribes to the bus; `engine.dispose()` releases every PC, timer and listener). */
+export function buildMeshEngine(options: MeshEngineOptions): MeshEngine {
+  return createMeshEngine(options);
+}
+
+export function meshCommandsOf(engine: MeshEngine): MeshCommands {
+  return {
+    retryPeer: (peerId) => {
+      engine.manager.retry(peerId);
+    },
+    resyncAll: () => {
+      engine.manager.resyncAll();
+    },
+    trackPort: engine.trackPort,
+  };
+}
+
+/** Retry of a failed pair from a component (no-op until the room wiring registers the commands). */
+export function retryPeerConnection(peerId: string): void {
+  meshCommands.retryPeer(peerId);
+}
+// ---- end P4-T09 ----------------------------------------------------------------------------------------------------

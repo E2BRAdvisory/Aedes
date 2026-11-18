@@ -27,6 +27,8 @@ export interface PeerView {
   connection: {
     signaling: ConnState;
     ice: PeerIceState;
+    /** The pair gave up recovering (manual retry offered); cleared by the next ICE state other than `failed`. */
+    failed: boolean;
     path: IcePath;
     rttMs: number | null;
     bitrateKbps: number | null;
@@ -53,7 +55,7 @@ export interface PeersState {
   setPeerStatus(peerId: string, patch: PeerMediaPatch): void;
   setPeerStream(peerId: string, role: MediaRole, stream: MediaStream | null): void;
   setPeerPath(peerId: string, path: IcePath, rttMs?: number, bitrateKbps?: number): void;
-  setPeerConnection(peerId: string, patch: { ice?: PeerIceState; signaling?: ConnState }): void;
+  setPeerConnection(peerId: string, patch: { ice?: PeerIceState; signaling?: ConnState; failed?: boolean }): void;
   setSpeaking(peerId: string, speaking: boolean, level?: number): void;
   setLocalVolume(peerId: string, volume: number): void;
   setPinned(peerId: string | null): void;
@@ -84,6 +86,7 @@ export function viewOf(info: PeerInfo, previous?: PeerView): PeerView {
     connection: {
       signaling: info.connection,
       ice: previous?.connection.ice ?? 'new',
+      failed: previous?.connection.failed ?? false,
       path: previous?.connection.path ?? 'unknown',
       rttMs: previous?.connection.rttMs ?? null,
       bitrateKbps: previous?.connection.bitrateKbps ?? null,
@@ -195,6 +198,7 @@ export const peersStore = createStore<PeersState>()((set) => {
           ...p.connection,
           ice: patch.ice ?? p.connection.ice,
           signaling: patch.signaling ?? p.connection.signaling,
+          failed: patch.failed ?? (patch.ice !== undefined && patch.ice !== 'failed' ? false : p.connection.failed),
         },
       }));
     },

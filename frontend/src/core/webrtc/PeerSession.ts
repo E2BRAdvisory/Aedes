@@ -156,6 +156,11 @@ export interface PeerSessionOptions {
   logger?: PeerLogger;
   /** First generation (default 1). */
   initialGen?: number;
+  /**
+   * The session starts after a resume without local state (02 section 8.3 rule 4): the remote may be far ahead, so until
+   * the first remote-driven rebuild it accepts one explicit restart up to `MAX_GEN_RESUME_JUMP` generations ahead.
+   */
+  resumed?: boolean;
   /** `getStats()` polling period for `peer.path` while connected; 0 disables it (default 5000). */
   statsIntervalMs?: number;
 }
@@ -191,6 +196,8 @@ export const OP_TIMEOUT_MS = 10_000;
  * `MAX_GEN`; anything farther than this is dropped and never recorded, so it cannot poison `knownGen` either.
  */
 export const MAX_GEN_RESYNC_JUMP = 16;
+/** Jump a session that resumed without state accepts once (see `PeerSessionOptions.resumed`); still counted in the quota. */
+export const MAX_GEN_RESUME_JUMP = 1 << 16;
 /**
  * An offer that gets no answer for this long escalates (restart, rebuild, then `failed`/`gave_up` with the usual
  * thresholds). 02 section 8 prescribes no answer timeout; this is longer than `NO_OFFER_TIMEOUT_MS` (10 s) so the
@@ -367,6 +374,8 @@ export class PeerSession {
   private ignoredOffers = 0;
   private suppressedRebuilds = 0;
   private knownGen = 0;
+  /** `resumed` session that has not yet followed a remote restart: allowed the large one-off jump. */
+  private resumeJump: boolean;
   /** True while a generation is being torn down and replaced: re-entrant calls (from listeners) wait for the end. */
   private transitioning = false;
   private deferred: (() => void)[] = [];
@@ -387,6 +396,7 @@ export class PeerSession {
     this.log = options.logger ?? { warn: (message, ...args) => { console.warn(message, ...args); } };
     this.localTrackOf = options.localTrack;
     this.genNumber = Math.max(1, Math.floor(options.initialGen ?? 1));
+    this.resumeJump = options.resumed === true;
     this.statsIntervalMs = options.statsIntervalMs ?? STATS_INTERVAL_MS;
   }
 
@@ -1195,19 +1205,43 @@ export class PeerSession {
         if (m.gen > this.genNumber) {
           // an explicit, counted restart may jump up to MAX_GEN_RESYNC_JUMP (a diverged pair); never farther
           this.noteRemoteGen(m.gen);
-          if (m.gen > this.genNumber + MAX_GEN_RESYNC_JUMP) {
+          if (m.gen > this.genNumber + (this.resumeJump ? MAX_GEN_RESUME_JUMP : MAX_GEN_RESYNC_JUMP)) {
             this.report('generation out of range dropped', undefined, this.cur);
           } else if (this.admitRemoteRebuild()) {
+            this.resumeJump = false;
             this.rebuild(m.gen, false);
           }
         } else if (m.gen === this.genNumber && this.initiatedGen === m.gen && this.polite) {
           if (this.admitRemoteRebuild()) this.rebuild(m.gen, false); // simultaneous restarts: the impolite side wins
+        } else if (m.reason !== 'no_offer' && (m.gen < this.genNumber || (m.reason === 'resync' && this.initiatedGen !== m.gen))) {
+          this.realign(m.gen);
         }
         return;
       case 'fp_mismatch':
         if (m.gen >= this.genNumber && this.cur !== null) this.abort(this.cur, false);
         return;
     }
+  }
+
+  /**
+   * 02 section 8.3 rule 4. An explicit `webrtc.restart{resync|rebuild}` whose `gen` is not ahead of ours comes from a peer
+   * that starts over (it resumed without local state, or its counter fell behind): it cannot know our generation, and
+   * dropping the message would leave the pair broken until ICE fails. We therefore rebuild at `max(local, known, gen) + 1`
+   * and announce it with `webrtc.restart{resync}`, so the lagging side follows (an explicit jump of up to
+   * `MAX_GEN_RESYNC_JUMP` is accepted). This applies even when our PC looks `connected`: the peer's PC for it is gone.
+   * The rebuild is counted in the 5 minute window like every remote-provoked one, so a hostile peer repeating low-gen
+   * restarts is bounded by `MAX_REBUILDS` (a connected pair then ignores the surplus, a disconnected one gives up).
+   * Realigned: `gen` below ours (`rebuild` or `resync`), or equal to ours for a `resync` we did not initiate (the peer has
+   * no PC for that generation). A restart equal to the generation WE initiated is the simultaneous-restart case
+   * (handled above, impolite side wins); `no_offer` is never realigned (it always targets the live generation + 1).
+   */
+  private realign(gen: number): void {
+    if (this.cur === null) return;
+    if (!this.admitRemoteRebuild()) return;
+    const next = Math.max(this.genNumber, this.knownGen, gen) + 1;
+    if (next >= MAX_GEN) return;
+    this.signal('webrtc.restart', { gen: next, reason: 'resync' });
+    this.rebuild(next, true);
   }
 
   /** Remembers the highest remote generation seen, if it is valid and not absurdly far (never poisons `knownGen`). */

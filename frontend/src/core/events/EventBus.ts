@@ -74,7 +74,8 @@ export interface LocalEvents {
   'room.exit': { reason: RoomExitReason };
   'clavis.state': { enabled: boolean; fingerprint: string | null };
 
-  'peer.connection': { peerId: string; ice?: PeerIceState; signaling?: ConnState };
+  /** `failed: true` = the pair gave up (tile "connection failed", retry offered); any later `ice` other than `failed` clears it. */
+  'peer.connection': { peerId: string; ice?: PeerIceState; signaling?: ConnState; failed?: boolean };
   'peer.path': { peerId: string; path: IcePath; rttMs?: number; bitrateKbps?: number };
   /**
    * P4-T11: `qualityLimitationReason` of the outbound video, from the always-on 2 s sampler, emitted only on change.

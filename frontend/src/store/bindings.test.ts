@@ -181,6 +181,18 @@ describe('peers', () => {
     expect(peersStore.getState().self?.role).toBe('presenter');
   });
 
+  it('keeps `failed` (give-up tile) until the next ICE state other than `failed`; a transient `failed` does not set it', () => {
+    const conn = (): { ice: string; failed: boolean } | undefined => peersStore.getState().peers.get('p1')?.connection;
+    bus.emit('peer.connection', { peerId: 'p1', ice: 'failed' });
+    expect(conn()?.failed).toBe(false);
+    bus.emit('peer.connection', { peerId: 'p1', ice: 'failed', failed: true });
+    expect(conn()).toMatchObject({ ice: 'failed', failed: true });
+    bus.emit('peer.connection', { peerId: 'p1', signaling: 'reconnecting' });
+    expect(conn()?.failed).toBe(true); // a signaling-only update does not clear it
+    bus.emit('peer.connection', { peerId: 'p1', ice: 'new' }); // retry: a new generation
+    expect(conn()).toMatchObject({ ice: 'new', failed: false });
+  });
+
   it('routes local transport events and ignores ones for departed peers', () => {
     const stream = {} as MediaStream;
     bus.emit('peer.stream', { peerId: 'p1', role: 'cam', stream });
