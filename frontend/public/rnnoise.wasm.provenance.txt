@@ -1,0 +1,41 @@
+rnnoise.wasm - provenance and licence
+
+File         frontend/public/rnnoise.wasm (served at /rnnoise.wasm, loaded by the RNNoise AudioWorklet)
+SHA-256      b3b67c9eae8f0791aad468c708659e0850bb37b0fb9c8a8666f2d7b0b6869bc4
+Size         3600944 bytes
+Package      @shiguredo/rnnoise-wasm@2025.1.5 (npm, pinned in frontend/package.json as a devDependency; the npm
+             registry publishes a SLSA provenance attestation for this version; gitHead 318dfdecdc2ddf3b33fe01a89ed8273ba0374ddc)
+Source       https://github.com/shiguredo/rnnoise-wasm (Emscripten build of https://github.com/xiph/rnnoise)
+Extraction   The package embeds the module as a base64 string in dist/rnnoise.js. The bytes are decoded unchanged by
+             frontend/scripts/extract-rnnoise-wasm.mjs (`node scripts/extract-rnnoise-wasm.mjs`, `--check` verifies); a unit
+             test compares the committed file with the installed package and with the SHA-256 above.
+Not from      MiroTalk or any derivative of it (Aedes is a clean-room, MIT-licensed project).
+
+Licences
+  - Wrapper/build of the WebAssembly module: Apache-2.0, (c) Shiguredo Inc. Full text: LICENSE-rnnoise-wasm-apache-2.0.txt
+  - RNNoise (the compiled library and its default model): BSD-3-Clause, (c) Jean-Marc Valin, Amazon, Mozilla, Xiph.Org
+    Foundation, Mark Borgerding. Exact text of COPYING at xiph/rnnoise commit 70f1d256acd4b34a572f999a05c87bf00b67730d (the
+    commit pinned by build-rnnoise.sh of the package, Emscripten 4.0.8): LICENSE-rnnoise-bsd-3-clause.txt
+    (SHA-256 45d37ca1cdb278c088e1aa85e0e65ca3a534ed86a28dcc96ca16810248a61d35, fetched from
+    https://raw.githubusercontent.com/xiph/rnnoise/70f1d256acd4b34a572f999a05c87bf00b67730d/COPYING).
+  - Emscripten runtime pieces linked into the module (emmalloc allocator, musl libc stubs such as strerror/fflush):
+    LICENSE-emscripten-runtime.txt = exact LICENSE of emscripten-core/emscripten tag 4.0.8 (commit
+    70404efec4458b60b953bc8f1529f2fa112cdfd1; MIT and University of Illinois/NCSA; SHA-256 of the source file
+    620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86, from
+    https://raw.githubusercontent.com/emscripten-core/emscripten/4.0.8/LICENSE) followed by the exact musl COPYRIGHT shipped in
+    that release (SHA-256 f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af, from
+    https://raw.githubusercontent.com/emscripten-core/emscripten/4.0.8/system/lib/libc/musl/COPYRIGHT).
+    SHA-256 of LICENSE-emscripten-runtime.txt: b50cd0370e59a09eda56d83745dacff513791aa7bdbc051259ffc961ea4d498e
+
+How the RNNoise commit above was established (NOT verifiable from the installed npm package, which ships only dist/):
+  build-rnnoise.sh is not in the npm tarball. It was read from the package's GitHub repository at the package's gitHead:
+  https://raw.githubusercontent.com/shiguredo/rnnoise-wasm/318dfdecdc2ddf3b33fe01a89ed8273ba0374ddc/build-rnnoise.sh
+  (RNNOISE_VERSION=70f1d256acd4b34a572f999a05c87bf00b67730d, EMSCRIPTEN_VERSION=4.0.8). The link between that commit and
+  the published tarball rests on the npm gitHead and the registry's SLSA attestation, not on a local check.
+
+ABI used by Aedes (frontend/src/core/media/noise/rnnoiseCore.ts)
+  imports   env.__assert_fail, env.emscripten_resize_heap, wasi_snapshot_preview1.fd_write (minimal stubs supplied by Aedes,
+            no Emscripten glue, no fetch/DOM in the worklet)
+  exports   memory, malloc, free, emscripten_stack_init, __wasm_call_ctors, rnnoise_get_frame_size (= 480),
+            rnnoise_create(0), rnnoise_process_frame(state, out_ptr, in_ptr) -> VAD 0..1, rnnoise_destroy(state)
+  audio     mono, 48 kHz, 480 float32 samples per frame, 16-bit PCM scale (+-32768).

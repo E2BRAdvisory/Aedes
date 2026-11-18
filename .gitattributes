@@ -5,3 +5,6 @@ backend/internal/protocol/testdata/golden/** -text
 backend/internal/api/docsui/*.gz binary
 # Virtual background model: a binary, never normalised or diffed
 frontend/public/vbg/*.tflite binary
+
+# Binary assets with a recorded SHA-256 (frontend/public/rnnoise.wasm.provenance.txt).
+frontend/public/rnnoise.wasm binary

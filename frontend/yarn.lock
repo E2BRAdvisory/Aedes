@@ -779,6 +779,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@shiguredo/rnnoise-wasm@npm:2025.1.5":
+  version: 2025.1.5
+  resolution: "@shiguredo/rnnoise-wasm@npm:2025.1.5"
+  checksum: 10c0/ae705d49c1865619a2b5e861d6a3cecdc4a9925f7aa3efa12a8456bee637970d93bba1c49199409e6070c51ed8446f410bff32f76c1eb0cf9a8ce66ba973d9de
+  languageName: node
+  linkType: hard
+
 "@testing-library/dom@npm:^10.4.2":
   version: 10.4.2
   resolution: "@testing-library/dom@npm:10.4.2"
@@ -1118,6 +1125,7 @@ __metadata:
     "@eslint/js": "npm:^9.39.5"
     "@mediapipe/tasks-vision": "npm:1.2.3"
     "@playwright/test": "npm:^1.65.1"
+    "@shiguredo/rnnoise-wasm": "npm:2025.1.5"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/react": "npm:^16.3.3"
     "@testing-library/user-event": "npm:^14.6.12"

@@ -577,3 +577,41 @@ export function setViewCommands(commands: ViewCommands | null): ViewCommands {
   return previous;
 }
 // ---- end P5-T21 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T17: RNNoise noise suppression -----------------------------------------------------------------------------
+
+export type { NoiseMode, NoiseSuppressorOptions } from '../core/media/noise/NoiseSuppressor';
+
+/**
+ * Microphone noise suppression as the features and the moderation receiver need it; the wiring registers a
+ * `NoiseSuppressor` (wrapped around the `LocalMedia` track port: `suppressor.port(meshPort)`). Methods never reject.
+ */
+export interface NoiseSuppressionService {
+  /** User setting or `moderation.noise_suppression{enabled}`: on = RNNoise (native filter when it cannot run), off = raw mic. */
+  setEnabled(enabled: boolean): Promise<void>;
+  /** `noiseSuppression` join parameter: a boolean decides, `undefined` keeps the current wish. */
+  applyJoinDefault(value: boolean | undefined): Promise<void>;
+}
+
+const INERT_NOISE: NoiseSuppressionService = {
+  setEnabled: () => Promise.resolve(),
+  applyJoinDefault: () => Promise.resolve(),
+};
+
+let noiseSuppressionService: NoiseSuppressionService = INERT_NOISE;
+
+export function getNoiseSuppression(): NoiseSuppressionService {
+  return noiseSuppressionService;
+}
+
+/** Injection point (and test seam). Returns the previous implementation. */
+export function registerNoiseSuppression(service: NoiseSuppressionService | null): NoiseSuppressionService {
+  const previous = noiseSuppressionService;
+  noiseSuppressionService = service ?? INERT_NOISE;
+  return previous;
+}
+
+/** Ready for the moderation receiver (P4-T17 `ModerationMedia.setNoiseSuppression`) and for the audio settings. */
+export function setNoiseSuppression(enabled: boolean): Promise<void> {
+  return noiseSuppressionService.setEnabled(enabled);
+}
