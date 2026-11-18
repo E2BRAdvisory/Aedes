@@ -127,6 +127,16 @@ func bearer(r *http.Request) string {
 // done, then shuts the server down. wrap are middleware (IP allow-list, request id), outermost
 // first. The only route is /metrics; everything else is 404. It returns nil on a clean stop.
 func (m *Metrics) Serve(ctx context.Context, addr string, token config.Secret, logger *slog.Logger, wrap ...func(http.Handler) http.Handler) error {
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return err //nolint:wrapcheck // caller logs it
+	}
+	return m.ServeListener(ctx, ln, token, logger, wrap...)
+}
+
+// ServeListener is Serve on a listener the caller has already bound (so that a busy port is
+// found before anything else is served). It closes ln.
+func (m *Metrics) ServeListener(ctx context.Context, ln net.Listener, token config.Secret, logger *slog.Logger, wrap ...func(http.Handler) http.Handler) error {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", m.Handler(token))
 	var h http.Handler = mux
@@ -134,7 +144,6 @@ func (m *Metrics) Serve(ctx context.Context, addr string, token config.Secret, l
 		h = wrap[i](h)
 	}
 	srv := &http.Server{
-		Addr:              addr,
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -144,7 +153,7 @@ func (m *Metrics) Serve(ctx context.Context, addr string, token config.Secret, l
 		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
 	}
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
+	go func() { errc <- srv.Serve(ln) }()
 	select {
 	case err := <-errc:
 		return err //nolint:wrapcheck // caller logs it

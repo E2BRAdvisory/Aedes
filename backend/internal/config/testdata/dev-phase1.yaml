@@ -1,0 +1,37 @@
+# Phase 1 exit-criteria configuration ([05] 9.1): like dev.yaml, plus what the checks need
+#   - POST /api/v1/token with the API key (api.disabled is empty),
+#   - GET /api/v1/turn/credentials with a host session (turn_urls + secret),
+#   - POST /login for the host user "dev" (password "dev-phase1-pass") that sets the session cookie,
+#   - /metrics with the bearer token below.
+# Every value is a throwaway fixture for local development; never reuse them.
+server:
+  listen: 127.0.0.1:3000
+  public_url: http://127.0.0.1:3000
+
+log:
+  level: debug
+  format: text
+
+auth:
+  secret: 0d6f2b7c91a34e58b3c0a7d2e41f96858d3b7a10c5e24f69a8b1d70e3c52f4a9
+  host_users: "dev:dev-phase1-pass:Dev Host"
+
+api:
+  disabled: []
+  keys:
+    - name: dev
+      key: test-key
+
+turn:
+  stun_urls: ["stun:127.0.0.1:3478"]
+  turn_urls: ["turn:127.0.0.1:3478?transport=udp"]
+  secret: 7e1c5a93d0b84f26a9e3c70d5b18f2446a0d9c3e71b5a8f204d6c9e13b7a50f8
+
+observability:
+  metrics:
+    enabled: true
+    listen: 127.0.0.1:9100
+    token: dev-metrics-token-0123456789abcdef
+
+room:
+  idle_ttl: 30s

@@ -603,3 +603,31 @@ func TestMetricsSSRFReasonsClosed(t *testing.T) {
 		t.Errorf("zero series dns = %v", got)
 	}
 }
+
+// ServeListener serves on a listener bound by the caller and stops with the context.
+func TestServeListenerUsesBoundListener(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- New().ServeListener(ctx, ln, "", slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/metrics", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("ServeListener: %v", err)
+	}
+	if _, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
+		t.Fatal("listener still open after the context ended")
+	}
+}

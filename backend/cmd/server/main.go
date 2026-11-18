@@ -1,28 +1,134 @@
-// Command server is the Aedes control-plane binary. At this stage it only loads and
-// validates the configuration and reports the build version; the server wiring
-// (listeners, hub, graceful shutdown) arrives with P1-T21.
+// Command server is the Aedes control-plane binary: it loads the configuration, builds the
+// logger, the key ring, the authentication and TURN services, the REST API and the embedded
+// web bundle, and serves them until SIGINT or SIGTERM, when it drains and stops within
+// server.shutdown_timeout ([01] 3.9).
+//
+// This file is the only place where concrete types are wired together ([01] 2.5). The start
+// order is the contract of P1-T21: config -> logger -> keyring -> auth -> turn -> api -> web
+// -> http. The room manager and the WebSocket signaling are wired by P2-T26; until then
+// /ws is not registered (a plain 404) and the REST ports towards the rooms are left empty
+// (fail closed).
 package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
 
+	"github.com/E2BRAdvisory/aedes/backend/internal/api"
+	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
 	"github.com/E2BRAdvisory/aedes/backend/internal/buildinfo"
 	"github.com/E2BRAdvisory/aedes/backend/internal/config"
+	"github.com/E2BRAdvisory/aedes/backend/internal/httpserver"
+	"github.com/E2BRAdvisory/aedes/backend/internal/httpserver/middleware"
+	"github.com/E2BRAdvisory/aedes/backend/internal/logging"
+	"github.com/E2BRAdvisory/aedes/backend/internal/observability"
+	"github.com/E2BRAdvisory/aedes/backend/internal/signaling"
+	"github.com/E2BRAdvisory/aedes/backend/internal/turn"
+	"github.com/E2BRAdvisory/aedes/backend/internal/web"
+)
+
+// Exit codes of the process.
+const (
+	exitOK    = 0
+	exitError = 1 // invalid configuration, startup failure, port in use, hard exit, forced exit
+	exitUsage = 2 // bad command-line flags
+)
+
+// The HTTP drain may use httpShutdownNum/httpShutdownDen of server.shutdown_timeout ([01] 3.9:
+// HTTP drain at most 9 s of the 10 s of the hard exit); the rest is for closing the pieces
+// that do not stop by themselves.
+const (
+	httpShutdownNum = 9
+	httpShutdownDen = 10
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Environ(), os.Stdout, os.Stderr))
+	// Registered before anything else, with room for two: a second signal that follows the
+	// first closely is buffered here and can never be lost.
+	sigc := make(chan os.Signal, 2)
+	signal.Notify(sigc, syscall.SIGINT, syscall.SIGTERM)
+	ctx, cancel := context.WithCancel(context.Background())
+	force := make(chan struct{})
+	go watchSignals(sigc, cancel, force)
+	reload := make(chan os.Signal, 1)
+	signal.Notify(reload, syscall.SIGHUP)
+
+	code := run(ctx, os.Args[1:], os.Environ(), os.Stdout, os.Stderr, hooks{Force: force, Reload: reload})
+	cancel()
+	os.Exit(code)
 }
 
-// run is separate from main so it can be tested. It returns the process exit code:
-// 0 on success, 1 for an invalid configuration or runtime failure, 2 for bad flags.
-func run(args, env []string, stdout, stderr io.Writer) int {
+// watchSignals counts the termination signals: the first starts the graceful shutdown
+// (cancel), the second closes force and the process leaves at once. It returns after the
+// second.
+func watchSignals(sigc <-chan os.Signal, cancel context.CancelFunc, force chan<- struct{}) {
+	<-sigc
+	cancel()
+	<-sigc
+	close(force)
+}
+
+// httpDrainBudget is the share of server.shutdown_timeout the HTTP drain may use ([01] 3.9).
+func httpDrainBudget(total time.Duration) time.Duration {
+	return total * httpShutdownNum / httpShutdownDen
+}
+
+// hooks are the process-level inputs that tests replace. The zero value is a plain run
+// with no extra signals and the real clock.
+type hooks struct {
+	// Force receives (or is closed) on the second termination signal: the shutdown is
+	// abandoned and run returns at once.
+	Force <-chan struct{}
+	// Reload delivers SIGHUP: the configuration is re-read (only ai.* is hot-reloadable).
+	Reload <-chan os.Signal
+	// Ready is called once the main listener is bound, before the first request is served.
+	Ready func(addr net.Addr)
+	// OnDraining runs in the shutdown goroutine right after the draining flag is raised
+	// and before the listeners are closed. Tests hold the window open here to look at the
+	// draining answers.
+	OnDraining func()
+	// PasswordCost is the bcrypt cost of the hashes the process makes at start (the dummy
+	// hash of the host-user check, hashing of plaintext host passwords) and of the room
+	// password pool. 0 is the production default (auth.DefaultBcryptCost); tests lower it.
+	PasswordCost int
+	// Closers are extra cleanup functions registered before the application is built (tests
+	// check the order and the number of calls); AfterBuild runs at the end of newApp and an
+	// error aborts the start-up as if a step had failed.
+	Closers    []func()
+	AfterBuild func() error
+	// After is time.After: the timer of the hard exit.
+	After func(d time.Duration) <-chan time.Time
+}
+
+func (h hooks) after(d time.Duration) <-chan time.Time {
+	if h.After != nil {
+		return h.After(d)
+	}
+	return time.After(d)
+}
+
+// run is the whole program behind main, so that it can be tested. It returns the process
+// exit code. Cancelling ctx starts the graceful shutdown (the first SIGTERM).
+func run(ctx context.Context, args, env []string, stdout, stderr io.Writer, h hooks) int {
 	fs := flag.NewFlagSet("aedes", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "path to the YAML configuration file (default $AEDES_CONFIG, then ./config.yaml)")
@@ -31,34 +137,498 @@ func run(args, env []string, stdout, stderr io.Writer) int {
 	version := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return 0
+			return exitOK
 		}
-		return 2
+		return exitUsage
 	}
-
 	if *version {
-		return printVersion(stdout, stderr)
+		if _, err := fmt.Fprintln(stdout, buildinfo.String()); err != nil {
+			_, _ = fmt.Fprintln(stderr, "aedes: print version:", err)
+			return exitError
+		}
+		return exitOK
 	}
 
-	_, warnings, err := config.LoadWithFlags(*cfgPath, env, config.Flags{Listen: *listen, LogLevel: *logLevel})
-	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	config.LogWarnings(context.Background(), logger, warnings)
+	// 1. config.
+	live, warnings, err := config.NewLive(*cfgPath, env, config.Flags{Listen: *listen, LogLevel: *logLevel})
 	if err != nil {
+		// The logger needs the configuration: report on stderr with the plain handler.
+		fallback := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		config.LogWarnings(ctx, fallback, warnings)
 		var cerr *config.Error
 		if errors.As(err, &cerr) {
 			_, _ = fmt.Fprintln(stderr, "aedes: "+cerr.Error())
 		} else {
 			_, _ = fmt.Fprintln(stderr, "aedes:", err)
 		}
-		return 1
+		return exitError
 	}
-	return printVersion(stdout, stderr)
+	cfg := live.Config()
+
+	// 2. logger (stdout stays reserved for --version). The room-hash key is a process
+	// key: hashed room ids correlate within one run and cannot be confirmed by a
+	// dictionary of slugs.
+	roomKey := make([]byte, 32)
+	if _, err := rand.Read(roomKey); err != nil {
+		_, _ = fmt.Fprintln(stderr, "aedes: random key:", err)
+		return exitError
+	}
+	logger := logging.New(cfg.Log, stderr, logging.WithRoomHashKey(roomKey))
+	config.LogWarnings(ctx, logger, warnings)
+
+	return serve(ctx, live, env, logger, roomKey, h)
 }
 
-func printVersion(stdout, stderr io.Writer) int {
-	if _, err := fmt.Fprintln(stdout, buildinfo.String()); err != nil {
-		_, _ = fmt.Fprintln(stderr, "aedes: print version:", err)
-		return 1
+// serve builds the application, serves until ctx ends and shuts down in order.
+func serve(ctx context.Context, live *config.Live, env []string, logger *slog.Logger, roomKey []byte, h hooks) int {
+	cfg := live.Config()
+
+	// rctx owns every background resource of the application (the bcrypt pool); it ends
+	// after the HTTP server has stopped, so that a login in flight can still finish.
+	rctx, rcancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer rcancel()
+
+	a, err := newApp(rctx, live, env, logger, roomKey, h)
+	if err != nil {
+		logger.Error("startup failed", slog.String("error", err.Error()))
+		return exitError
 	}
-	return 0
+	defer a.close()
+
+	// 8. http: bind first, so that a port in use is reported before anything is served.
+	ln, err := (&net.ListenConfig{}).Listen(context.WithoutCancel(ctx), "tcp", cfg.Server.Listen)
+	if err != nil {
+		logger.Error("cannot listen", slog.String("addr", cfg.Server.Listen), slog.String("error", err.Error()))
+		return exitError
+	}
+
+	// The dedicated /metrics listener, when configured, is bound now too: nothing is served
+	// and nothing is reported as started unless both addresses are ours.
+	var mln net.Listener
+	if m := cfg.Observability.Metrics; m.Enabled && m.Listen != "" {
+		if mln, err = (&net.ListenConfig{}).Listen(context.WithoutCancel(ctx), "tcp", m.Listen); err != nil {
+			_ = ln.Close()
+			logger.Error("cannot listen for metrics", slog.String("addr", m.Listen), slog.String("error", err.Error()))
+			return exitError
+		}
+	}
+
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- a.server.Serve(ln) }() // ends with a.server.Shutdown
+
+	// The metrics server has the same owner: it ends with mctx.
+	metricsDone := make(chan error, 1)
+	mctx, mcancel := context.WithCancel(rctx)
+	defer mcancel()
+	metricsRunning := mln != nil
+	if metricsRunning {
+		go func() {
+			metricsDone <- a.metrics.ServeListener(mctx, mln, cfg.Observability.Metrics.Token, logger, a.metricsWrap...)
+		}()
+	}
+
+	logger.Info("aedes started", slog.String("version", buildinfo.String()), slog.String("addr", ln.Addr().String()))
+	if h.Ready != nil {
+		h.Ready(ln.Addr())
+	}
+
+	// Serve until a signal, or until a listener fails. A failure of either one is fatal:
+	// a half-working server that still answers /healthz is worse than a crash.
+	var fatal bool
+run:
+	for {
+		select {
+		case <-ctx.Done():
+			break run
+		case <-h.Reload:
+			reloadConfig(ctx, live, logger)
+		case err := <-serveDone:
+			logger.Error("http server stopped", slog.String("error", errText(err)))
+			serveDone = nil // already collected: the drain below must not wait for it
+			fatal = true
+			break run
+		case err := <-metricsDone:
+			logger.Error("metrics listener stopped", slog.String("error", errText(err)))
+			metricsRunning = false
+			fatal = true
+			break run
+		}
+	}
+
+	// Shutdown ([01] 3.9). The deadline of the whole sequence is server.shutdown_timeout:
+	// past it, or on a second signal, run returns without waiting for what is left.
+	a.draining.Store(true)
+	total := cfg.Server.ShutdownTimeout.Std()
+	logger.Info("shutting down", slog.Duration("timeout", total))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if h.OnDraining != nil {
+			h.OnDraining()
+		}
+		// P2-T26: the room manager is told to shut down here (hubs notify their peers
+		// and close the sockets) before the HTTP drain, with its own 6 s budget.
+		// The metrics listener stops in parallel with the HTTP drain, so that the two
+		// budgets do not add up beyond server.shutdown_timeout.
+		mcancel()
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), httpDrainBudget(total))
+		defer cancel()
+		if err := a.server.Shutdown(sctx); err != nil {
+			logger.Warn("http drain incomplete: connections were closed", slog.String("error", err.Error()))
+		}
+		if serveDone != nil {
+			<-serveDone
+		}
+		if metricsRunning {
+			if err := <-metricsDone; err != nil {
+				logger.Warn("metrics listener shutdown", slog.String("error", err.Error()))
+			}
+		}
+	}()
+	select {
+	case <-done:
+		logger.Info("stopped")
+		if fatal {
+			return exitError
+		}
+		return exitOK
+	case <-h.after(total):
+		logger.Error("shutdown deadline reached: exiting with work still running")
+		return exitError
+	case <-h.Force:
+		logger.Error("second termination signal: exiting now")
+		return exitError
+	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return "closed"
+	}
+	return err.Error()
+}
+
+// reloadConfig is the SIGHUP handler. Only ai.* is hot-reloadable (config.Live); a failed
+// reload keeps the running configuration and /readyz reports it.
+func reloadConfig(ctx context.Context, live *config.Live, logger *slog.Logger) {
+	snap, err := live.Reload(ctx)
+	if err != nil {
+		logger.Error("configuration reload failed: keeping the running configuration", slog.String("error", err.Error()))
+		return
+	}
+	logger.Info("configuration reloaded",
+		slog.Uint64("generation", snap.Generation), slog.Bool("ai_changed", snap.AIChanged),
+		slog.String("restart_required", strings.Join(snap.RestartRequired, ",")))
+}
+
+// app is the wired application.
+type app struct {
+	server *httpserver.Server
+	// draining is raised when the shutdown starts. It is read by /readyz and by the
+	// connect-token mint, and will be by the /ws upgrade (P2-T26).
+	draining atomic.Bool
+
+	metrics     *observability.Metrics
+	metricsWrap []func(http.Handler) http.Handler // middleware of the dedicated metrics listener
+
+	// events is the fan-out handed to the room manager in P2-T26.
+	events *fanoutSink
+
+	closers []func()
+	once    sync.Once
+}
+
+// close releases what the application owns, in reverse order of creation. Idempotent.
+func (a *app) close() {
+	a.once.Do(func() {
+		for i := len(a.closers) - 1; i >= 0; i-- {
+			a.closers[i]()
+		}
+	})
+}
+
+// newApp builds every component in the contract order and returns the HTTP server, not yet
+// listening. rctx owns the background resources.
+func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.Logger, roomKey []byte, h hooks) (_ *app, err error) {
+	passwordCost := h.PasswordCost
+	cfg := live.Config()
+	a := &app{metrics: observability.New()}
+	a.closers = append(a.closers, h.Closers...)
+	defer func() {
+		if err != nil {
+			a.close() // release what was built before the failing step
+		}
+	}()
+	a.events = newEventSinks(func(name string, recovered any) {
+		a.metrics.EventSinkDropped(name)
+		logger.Error("event sink panicked: event dropped", slog.String("sink", name), slog.Any("panic", recovered))
+	})
+
+	// 3. keyring.
+	kr, err := auth.NewKeyring(cfg.Auth.Secret)
+	if err != nil {
+		return nil, fmt.Errorf("keyring: %w", err)
+	}
+
+	// 4. auth.
+	var hashOpts []auth.PasswordOption
+	poolOpts := []auth.PoolOption{}
+	if passwordCost > 0 {
+		hashOpts = append(hashOpts, auth.WithHashCost(passwordCost))
+		poolOpts = append(poolOpts, auth.WithPoolCost(passwordCost))
+	}
+	users, err := auth.ParseHostUsers(cfg.Auth.HostUsers, hashOpts...)
+	if err != nil {
+		return nil, fmt.Errorf("auth: host users: %w", err)
+	}
+	hostUsers, err := auth.NewHostUsers(users, hashOpts...)
+	if err != nil {
+		return nil, fmt.Errorf("auth: host users: %w", err)
+	}
+	pool := auth.NewBcryptWorkerPool(rctx, poolOpts...)
+	a.closers = append(a.closers, pool.Close)
+	sessions, err := auth.NewSessionManager(kr)
+	if err != nil {
+		return nil, fmt.Errorf("auth: sessions: %w", err)
+	}
+	peerJWT, err := auth.NewPeerJWT(cfg.Auth, kr, auth.WithJWTLogger(logger))
+	if err != nil {
+		return nil, fmt.Errorf("auth: peer jwt: %w", err)
+	}
+	svcTokens, err := auth.NewServiceTokens(kr)
+	if err != nil {
+		return nil, fmt.Errorf("auth: service tokens: %w", err)
+	}
+	// One limiter for every password guess (POST /login and POST /api/v1/token): the two
+	// doors to the same host accounts share the budget of an address and user name.
+	attempts := auth.NewAttemptLimiter()
+	icetestAllow := newIcetestAllow(kr)
+
+	// 5. turn.
+	ice := turn.NewIssuer(turn.LiveSource(live), turn.WithOnIssued(a.metrics.TURNCredentialsIssued))
+
+	// 6. web. Built before the router: it is the catch-all and the shell of the pages.
+	webHandler := web.New(web.Options{Config: live.Config, DevDir: web.DevDirFromEnv(envLookup(env))})
+	a.closers = append(a.closers, func() { _ = webHandler.Close() })
+
+	// 7. api.
+	rates := cfg.RateLimit.HTTP
+	limiter := middleware.NewRateLimiter(
+		middleware.WithRateLogger(logger),
+		middleware.WithRateRejectHook(a.metrics.RateRejectHook("http")),
+	)
+	var (
+		loginMW   = limiter.Class("login", rates.Login)
+		connectMW = limiter.Class("connect_token", rates.ConnectToken)
+		activeMW  = limiter.Class("is_room_active", rates.IsRoomActive)
+		serviceMW = limiter.Class("service_tokens", rates.ServiceTokens)
+		apiMW     = limiter.Class("api", rates.API, middleware.WithKeyName(api.KeyNameOf))
+		// Slack/Mattermost: one shared per-IP table. Slack calls from a handful of addresses, so
+		// the bucket is in effect shared by all the Slack traffic: to be revisited with a key
+		// per team (P2-T25) when it matters.
+		integrationsMW = limiter.Class("integrations", rates.API)
+	)
+	guard := api.NewGuard(cfg.API, logger)
+	rt := api.NewRouter(api.Options{
+		Guard:    guard,
+		Groups:   api.Groups{Legacy: []api.Middleware{apiMW}},
+		Fallback: webHandler,
+	})
+
+	api.RegisterHealth(rt, api.NewHealth(api.HealthOptions{
+		Draining:     a.draining.Load,
+		ConfigStatus: live.Status,
+		Warnings:     func() []string { return securityWarnings(live.Current().Warnings) },
+		// OIDCPending (P1-T13): set to the discovery state of the OIDC client once it exists.
+	}))
+	if m := cfg.Observability.Metrics; m.Enabled && m.Listen == "" {
+		api.RegisterMetrics(rt, a.metrics.Handler(m.Token))
+	}
+
+	hostAuth, err := api.RegisterHostAuth(rt, api.HostAuthOptions{
+		Users: hostUsers, Pool: pool, Limiter: attempts, Sessions: sessions, JWT: peerJWT,
+		ClientIP: clientIP, PublicURL: cfg.Server.PublicURL,
+		LoginMiddleware: []api.Middleware{loginMW}, IdentityMiddleware: []api.Middleware{serviceMW},
+		Shell: webHandler, Logger: logger,
+		// LogoutRedirect (P1-T13): the OIDC end-session redirect plugs in here.
+	})
+	if err != nil {
+		return nil, fmt.Errorf("api: host auth: %w", err)
+	}
+	hasSession := func(r *http.Request) bool { _, ok := hostAuth.Session(nil, r); return ok }
+
+	turnEndpoint := &api.TurnEndpoint{
+		ICE:           ice,
+		HostSession:   hasSession,
+		IcetestPublic: func() bool { return live.Config().TURN.IceTestPublic },
+		AnonAllow:     icetestAllow,
+		// RoomSession (P2-T27): the room-scoped apiToken with live membership.
+	}
+	// The spec has no dedicated rate class for the authenticated TURN credentials: until it
+	// has one (orchestrator decision) they share the `api` class, per client address.
+	rt.Session.With(apiMW).Get(api.TurnPath, turnEndpoint.ServeHTTP)
+
+	grants := api.NewJoinGrants(nil)
+	(&api.ConnectTokenEndpoint{
+		Tickets:  signaling.NewTicketRegistry(cfg.Signaling.TicketBindIP),
+		PeerJWT:  peerJWT,
+		Service:  svcTokens,
+		ClientIP: clientIP, JoinGrants: grants, Draining: a.draining.Load, Logger: logger,
+		HostSession: func(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+			s, ok := hostAuth.Session(w, r)
+			return s.Principal, ok
+		},
+		ExtraOrigins: func() []string {
+			c := live.Config()
+			return append([]string{publicOrigin(c.Server.PublicURL)}, c.HTTP.Embed.Origins...)
+		},
+	}).Register(rt, connectMW)
+
+	api.RegisterLegacyV1(rt, api.LegacyDeps{
+		// Directory (P2-T27): the live view of the rooms; nil is an empty directory.
+		Settings: func() api.LegacySettings { return api.LegacySettingsFrom(live.Config()) },
+		JWT:      peerJWT, Hosts: hostUsers, Pool: pool, SessionAuth: hasSession,
+		Limiter: attempts, ClientIP: clientIP, Logger: logger,
+	})
+	integrations := api.IntegrationOptions{
+		Config:    func() config.IntegrationsConfig { return live.Config().Integrations },
+		PublicURL: func() string { return live.Config().Server.PublicURL },
+		RateLimit: integrationsMW, Logger: logger,
+	}
+	api.RegisterSlack(rt, integrations)
+	// Registered on the router, which runs before the SPA fallback: web treats /mattermost/
+	// as a static alias and would swallow the join route.
+	api.RegisterMattermost(rt, api.MattermostOptions{IntegrationOptions: integrations, Tokens: svcTokens, Grants: grants})
+	if err := api.RegisterPageHelpers(rt, api.PageHelpersOptions{
+		Config: live.Config, Shell: webHandler, HasAsset: webHandler.HasAsset,
+		ActiveMiddleware: []api.Middleware{activeMW}, Logger: logger,
+		// Directory (P2-T27): nil is an empty directory.
+	}); err != nil {
+		return nil, fmt.Errorf("api: page helpers: %w", err)
+	}
+	// /ws (P2-T26): the signaling handler is mounted here, outside the rate classes of
+	// the REST groups and behind the same draining flag.
+
+	// 8. http: the global chain ([01] 4.5, 4.6). RequestID, RealIP, AccessLog and Recover are
+	// built by httpserver.New; these come inside them, IP allow-list first.
+	ipAllow, err := middleware.IPAllow(cfg.HTTP.IPAllow)
+	if err != nil {
+		return nil, fmt.Errorf("http: ip allow-list: %w", err)
+	}
+	secHeaders, err := middleware.SecurityHeaders(middleware.SecurityHeadersConfig{
+		PublicURL: cfg.Server.PublicURL, EmbedOrigins: cfg.HTTP.Embed.Origins, CSP: cfg.HTTP.CSP,
+		ImgHosts:        []string{"https://www.gravatar.com"}, // GIF media hosts are added with the GIF proxy
+		FormActionHosts: oidcFormAction(cfg.Auth.OIDC),
+		TLS:             cfg.Server.TLS.CertFile != "" && cfg.Server.TLS.KeyFile != "",
+		TrustedProxies:  cfg.Server.TrustedProxies,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("http: security headers: %w", err)
+	}
+	embedHeaders, err := middleware.EmbedHeaders(cfg.HTTP.Embed.Origins)
+	if err != nil {
+		return nil, fmt.Errorf("http: embed headers: %w", err)
+	}
+	cors, err := middleware.CORS(cfg.HTTP.CORS.Origins)
+	if err != nil {
+		return nil, fmt.Errorf("http: cors: %w", err)
+	}
+	opts := []httpserver.Option{httpserver.WithMiddleware(ipAllow, secHeaders, embedHeaders, cors)}
+	if cfg.Log.HashRoomIDs {
+		opts = append(opts, httpserver.WithAccessLogPathRedactor(middleware.RoomPathRedactor(
+			func(id string) string { return logging.HashRoomIDWithKey(roomKey, id) })))
+	}
+	// The metrics middleware wraps the router from outside: it reads the matched pattern.
+	a.server = httpserver.New(cfg.Server, logger, a.metrics.HTTPMiddleware()(rt.Handler()), opts...) //nolint:contextcheck // the server owns its request context and cancels it in Shutdown
+
+	// The dedicated /metrics listener has its own, shorter chain: client address, then the
+	// same IP allow-list.
+	realIP, err := middleware.RealIP(cfg.Server.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("http: trusted proxies: %w", err)
+	}
+	a.metricsWrap = []func(http.Handler) http.Handler{realIP, ipAllow}
+	if h.AfterBuild != nil {
+		if err = h.AfterBuild(); err != nil {
+			return nil, fmt.Errorf("after build: %w", err)
+		}
+	}
+	return a, nil
+}
+
+// clientIP adapts the RealIP middleware for the handlers of api: the client address, and
+// false when it is missing or degraded (the resolved address is a trusted proxy, which
+// must never count as a client).
+func clientIP(r *http.Request) (netip.Addr, bool) {
+	ip, ok := middleware.ClientIP(r.Context())
+	if !ok || middleware.ClientIPDegraded(r.Context()) {
+		return netip.Addr{}, false
+	}
+	return ip, true
+}
+
+// newIcetestAllow is the per-address limiter of the anonymous TURN path (turn.icetest_public):
+// 30 credentials per minute and address, keyed by an HMAC under the icetest subkey so that
+// the table holds no address. It is false for a request without a usable address.
+func newIcetestAllow(kr *auth.Keyring) func(*http.Request) bool {
+	salt := kr.Key(auth.PurposeICETest)
+	lim := auth.NewAttemptLimiter(auth.WithLimiterPolicy(30, time.Minute, time.Minute))
+	return func(r *http.Request) bool {
+		ip, ok := clientIP(r)
+		if !ok {
+			return false
+		}
+		mac := hmac.New(sha256.New, salt)
+		_, _ = mac.Write([]byte(auth.LimiterIPKey(ip))) // hash.Hash.Write never fails
+		_, allowed := lim.Attempt(hex.EncodeToString(mac.Sum(nil)))
+		return allowed
+	}
+}
+
+// publicOrigin is scheme://host of server.public_url ("" when unset or unusable): the origin
+// HostAuth trusts for POST /login, and the one the connect-token mint accepts besides the
+// request host.
+func publicOrigin(publicURL string) string {
+	u, err := url.Parse(publicURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// oidcFormAction is the form-action source of the OIDC issuer (the login form posts there).
+func oidcFormAction(o config.OIDCConfig) []string {
+	if !o.Enabled {
+		return nil
+	}
+	if origin := publicOrigin(o.Issuer); origin != "" {
+		return []string{origin}
+	}
+	return nil
+}
+
+// securityWarnings keeps the load warnings that /readyz may show: the BYOK insecure-settings
+// banner. Every other warning is about deprecated keys and the like: not for an anonymous
+// reader of a health endpoint.
+func securityWarnings(ws []config.Warning) []string {
+	var out []string
+	for _, w := range ws {
+		if strings.HasPrefix(w.Key, "ai.byok") {
+			out = append(out, w.String())
+		}
+	}
+	return out
+}
+
+// envLookup returns a getenv over an environment slice ("KEY=value"), so that the dev
+// bundle directory follows the environment given to run and not the process one.
+func envLookup(env []string) func(string) string {
+	return func(key string) string {
+		for i := len(env) - 1; i >= 0; i-- {
+			if k, v, ok := strings.Cut(env[i], "="); ok && k == key {
+				return v
+			}
+		}
+		return ""
+	}
 }
