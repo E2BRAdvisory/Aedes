@@ -163,6 +163,7 @@ func TestLoadInvalidFixtures(t *testing.T) {
 		{"bad_duration.yaml", []string{"room.idle_ttl", "invalid duration", "line 4"}},
 		{"default_host_user.yaml", []string{"auth.host_users[0]", "default host credentials"}},
 		{"not_a_mapping.yaml", []string{"top level must be a mapping"}},
+		{"oidc_lists.yaml", []string{"auth.oidc.required_groups[1]", "duplicate entry", "auth.oidc.required_groups[2]", "non-empty", "auth.oidc.groups_claim", "auth.oidc.allowed_endpoint_hosts[0]", "auth.oidc.allowed_endpoint_hosts[1]", "bare host name"}},
 		{"multiple.yaml", []string{"auth.secret", "server.listen", "log.level", "turn.secret", "webhook.url", "webhook.secret", "auth.host_users[0]"}},
 	}
 	for _, tc := range cases {
@@ -492,6 +493,9 @@ func TestLoadDefaultsFollowSpec(t *testing.T) {
 		{"auth.jwt.audience", cfg.Auth.JWT.Audience, "aedes", "[01] 4.1"},
 		{"auth.token.max_ttl", cfg.Auth.Token.MaxTTL, Duration(7 * 24 * time.Hour), "[01] 4.3"},
 		{"auth.oidc.scopes", cfg.Auth.OIDC.Scopes, []string{"openid", "profile", "email"}, "[01] 4.1"},
+		{"auth.oidc.required_groups", len(cfg.Auth.OIDC.RequiredGroups), 0, "no group check unless configured"},
+		{"auth.oidc.groups_claim", cfg.Auth.OIDC.GroupsClaim, "", "empty means the \"groups\" claim (applied by auth.NewOIDC)"},
+		{"auth.oidc.allowed_endpoint_hosts", len(cfg.Auth.OIDC.AllowedEndpointHosts), 0, "IdP endpoints must share the issuer host unless listed"},
 		{"access.default.mode", cfg.Access.Default.Mode, []string{"open"}, "[01] 4.2"},
 		{"access.allow_create_for_auth_users", cfg.Access.AllowCreateForAuthUsers, true, "[01] 4.2 (Source oidc may create a host-protected room)"},
 		{"turn.credential_ttl", cfg.TURN.CredentialTTL, Duration(12 * time.Hour), "[01] 4.4"},

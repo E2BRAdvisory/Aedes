@@ -59,7 +59,12 @@ type Options struct {
 // Registering straight on Legacy is for the deliberately public routes only
 // (activeRooms per [04]); apitest.RequireLegacyAuth fails any other.
 type Router struct {
-	mux   *chi.Mux
+	mux *chi.Mux
+	// pre wrap the whole mux, outermost first, for rules that must see the
+	// request before chi routes it (chi matches RawPath when a client
+	// percent-encodes a path, which the web fallback does not). Set only by
+	// Register* before serving starts.
+	pre   []Middleware
 	guard *Guard
 	// Public: unauthenticated machine/human documentation and similar.
 	Public chi.Router
@@ -137,7 +142,15 @@ func isAPIPath(path string) bool { return path == "/api" || strings.HasPrefix(pa
 
 // Handler is the http.Handler to hand to the server (wrapped by cmd/server's
 // global chain).
-func (rt *Router) Handler() http.Handler { return rt.mux }
+func (rt *Router) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var h http.Handler = rt.mux
+		for i := len(rt.pre) - 1; i >= 0; i-- {
+			h = rt.pre[i](h)
+		}
+		h.ServeHTTP(w, r)
+	})
+}
 
 // allowedMethods lists the methods the router has a handler for at path.
 func allowedMethods(mux *chi.Mux, path string) string {

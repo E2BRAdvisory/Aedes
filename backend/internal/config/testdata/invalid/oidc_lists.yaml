@@ -1,0 +1,6 @@
+auth:
+  secret: b49ea6e2964187be1304358f49de46d3581c4a1692c247a159e4db3eb2a834c9
+  oidc:
+    required_groups: [staff, staff, " "]
+    groups_claim: "bad claim!"
+    allowed_endpoint_hosts: ["https://evil.example/x", "169.254.169.254:80"]

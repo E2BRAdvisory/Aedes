@@ -233,6 +233,7 @@ func (v *validator) auth(c *Config) {
 		}
 	}
 	o := &a.OIDC
+	v.oidcLists(o)
 	if o.Enabled {
 		if o.Issuer == "" {
 			v.errorf("auth.oidc.issuer", "required when auth.oidc.enabled")
@@ -844,3 +845,65 @@ func isLoopbackListen(listen string) bool {
 }
 
 func contains(list []string, s string) bool { return slices.Contains(list, s) }
+
+const (
+	oidcListMax      = 64
+	oidcListEntryMax = 256
+)
+
+var oidcClaimNameRe = regexp.MustCompile(`^[A-Za-z0-9_:./-]{1,64}$`)
+
+// oidcLists validates required_groups, groups_claim and allowed_endpoint_hosts.
+func (v *validator) oidcLists(o *OIDCConfig) {
+	if len(o.RequiredGroups) > oidcListMax {
+		v.errorf("auth.oidc.required_groups", "at most %d entries", oidcListMax)
+	}
+	seen := map[string]bool{}
+	for i, g := range o.RequiredGroups {
+		p := fmt.Sprintf("auth.oidc.required_groups[%d]", i)
+		switch {
+		case strings.TrimSpace(g) == "" || g != strings.TrimSpace(g):
+			v.errorf(p, "must be non-empty and without surrounding blanks")
+		case len(g) > oidcListEntryMax:
+			v.errorf(p, "at most %d bytes", oidcListEntryMax)
+		case seen[g]:
+			v.errorf(p, "duplicate entry")
+		}
+		seen[g] = true
+	}
+	if o.GroupsClaim != "" && !oidcClaimNameRe.MatchString(o.GroupsClaim) {
+		v.errorf("auth.oidc.groups_claim", "must be a claim name (letters, digits and _:./-, up to 64)")
+	}
+	if len(o.AllowedEndpointHosts) > oidcListMax {
+		v.errorf("auth.oidc.allowed_endpoint_hosts", "at most %d entries", oidcListMax)
+	}
+	hosts := map[string]bool{}
+	for i, h := range o.AllowedEndpointHosts {
+		p := fmt.Sprintf("auth.oidc.allowed_endpoint_hosts[%d]", i)
+		if !validBareHost(h) {
+			v.errorf(p, "must be a bare host name (no scheme, path, port or credentials)")
+			continue
+		}
+		if hosts[strings.ToLower(h)] {
+			v.errorf(p, "duplicate entry")
+		}
+		hosts[strings.ToLower(h)] = true
+	}
+}
+
+func validBareHost(h string) bool {
+	if h == "" || len(h) > 253 || strings.ContainsAny(h, "/\\@:?#% *") {
+		return false
+	}
+	for _, label := range strings.Split(h, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}

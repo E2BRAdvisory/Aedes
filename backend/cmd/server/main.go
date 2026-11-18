@@ -115,6 +115,9 @@ type hooks struct {
 	// error aborts the start-up as if a step had failed.
 	Closers    []func()
 	AfterBuild func() error
+	// OnTickets receives the connect-ticket registry (tests consume a ticket to read the
+	// identity the mint captured).
+	OnTickets func(*signaling.TicketRegistry)
 	// After is time.After: the timer of the hard exit.
 	After func(d time.Duration) <-chan time.Time
 }
@@ -435,25 +438,58 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		Fallback: webHandler,
 	})
 
-	api.RegisterHealth(rt, api.NewHealth(api.HealthOptions{
+	// OIDC relying party (P1-T13): only when auth.oidc.enabled. Discovery runs in the
+	// background under rctx and is retried with backoff: an unreachable IdP is not fatal,
+	// it only keeps /readyz at 503 until it answers.
+	var oidcRP *auth.OIDC
+	if cfg.Auth.OIDC.Enabled {
+		oidcRP, err = auth.NewOIDC(cfg.Auth.OIDC, cfg.Auth.Presenters, kr, auth.WithOIDCLogger(logger))
+		if err != nil {
+			return nil, fmt.Errorf("auth: oidc: %w", err)
+		}
+		oidcRP.Start(rctx)
+		a.closers = append(a.closers, oidcRP.Close)
+	}
+
+	healthOpts := api.HealthOptions{
 		Draining:     a.draining.Load,
 		ConfigStatus: live.Status,
 		Warnings:     func() []string { return securityWarnings(live.Current().Warnings) },
-		// OIDCPending (P1-T13): set to the discovery state of the OIDC client once it exists.
-	}))
+	}
+	if oidcRP != nil {
+		healthOpts.OIDCPending = func() bool { return !oidcRP.Ready() }
+	}
+	api.RegisterHealth(rt, api.NewHealth(healthOpts))
 	if m := cfg.Observability.Metrics; m.Enabled && m.Listen == "" {
 		api.RegisterMetrics(rt, a.metrics.Handler(m.Token))
 	}
 
+	var oidcPages *api.OIDCPages // set below; /logout asks it where to go (circular, hence the closure)
 	hostAuth, err := api.RegisterHostAuth(rt, api.HostAuthOptions{
 		Users: hostUsers, Pool: pool, Limiter: attempts, Sessions: sessions, JWT: peerJWT,
 		ClientIP: clientIP, PublicURL: cfg.Server.PublicURL,
 		LoginMiddleware: []api.Middleware{loginMW}, IdentityMiddleware: []api.Middleware{serviceMW},
 		Shell: webHandler, Logger: logger,
-		// LogoutRedirect (P1-T13): the OIDC end-session redirect plugs in here.
+		LogoutRedirect: func(w http.ResponseWriter, r *http.Request, s auth.Session) (string, bool) {
+			if oidcPages == nil {
+				return "", false
+			}
+			return oidcPages.LogoutRedirect(w, r, s)
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api: host auth: %w", err)
+	}
+	// P1-T13: /auth/login, /auth/callback, /profile, the service-token endpoints and the
+	// guards of the landing pages. The same SessionManager as the host login; with OIDC off
+	// oidcRP is nil, so /auth/* is not registered and the guards never redirect.
+	oidcPages, err = api.RegisterOIDCPages(rt, api.OIDCPagesOptions{
+		OIDC: oidcRP, Sessions: sessions, Tokens: svcTokens, Config: live.Config, Shell: webHandler,
+		ServiceTokenMiddleware: []api.Middleware{serviceMW}, FlowMiddleware: []api.Middleware{loginMW},
+		PublicURL: cfg.Server.PublicURL, Logger: logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("api: oidc pages: %w", err)
 	}
 	hasSession := func(r *http.Request) bool { _, ok := hostAuth.Session(nil, r); return ok }
 
@@ -469,8 +505,12 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	rt.Session.With(apiMW).Get(api.TurnPath, turnEndpoint.ServeHTTP)
 
 	grants := api.NewJoinGrants(nil)
+	tickets := signaling.NewTicketRegistry(cfg.Signaling.TicketBindIP)
+	if h.OnTickets != nil {
+		h.OnTickets(tickets)
+	}
 	(&api.ConnectTokenEndpoint{
-		Tickets:  signaling.NewTicketRegistry(cfg.Signaling.TicketBindIP),
+		Tickets:  tickets,
 		PeerJWT:  peerJWT,
 		Service:  svcTokens,
 		ClientIP: clientIP, JoinGrants: grants, Draining: a.draining.Load, Logger: logger,
@@ -596,7 +636,9 @@ func publicOrigin(publicURL string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-// oidcFormAction is the form-action source of the OIDC issuer (the login form posts there).
+// oidcFormAction is the form-action source of the OIDC issuer. The login itself needs
+// none: /auth/login answers a 302 to the authorization endpoint, a navigation that
+// form-action does not govern, so the CSP is not widened for endpoints on allowed_endpoint_hosts.
 func oidcFormAction(o config.OIDCConfig) []string {
 	if !o.Enabled {
 		return nil

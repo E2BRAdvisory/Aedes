@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -768,3 +769,447 @@ func (p *pageHelpers) join(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- END P1-T18 --------------------------------------------------------------
+
+// --- BEGIN P1-T13: OIDC login, guarded pages, profile and service-token endpoints ---
+
+const (
+	// oidcLoginPath starts the OIDC code flow ("auth" is a reserved first segment).
+	oidcLoginPath = "/auth/login"
+	// oidcCallbackPath is the registered redirect URI path ([04] /auth/callback).
+	oidcCallbackPath = "/auth/callback"
+	// oidcErrorParam carries a registry error code back to the SPA after a failed login.
+	oidcErrorParam = "auth_error"
+)
+
+// oidcGuardedPaths are the pages behind auth.oidc.required.
+var oidcGuardedPaths = []string{"/", "/newcall", "/activeRooms", "/customizeRoom"}
+
+// OIDCPagesOptions are the collaborators of RegisterOIDCPages.
+type OIDCPagesOptions struct {
+	// OIDC is the relying party; nil when OIDC is off (then /auth/* is not
+	// registered, the guards never redirect and /oidcIdentity answers locked:false).
+	// RegisterOIDCPages refuses a nil value while auth.oidc.enabled is true.
+	OIDC *auth.OIDC
+	// Sessions seals and opens the session cookie (required; the manager of HostAuth).
+	Sessions *auth.SessionManager
+	// Tokens issues the createRoom, identity and presenter service tokens (required).
+	Tokens *auth.ServiceTokens
+	// Config returns the live configuration (required).
+	Config func() *config.Config
+	// Shell serves a guarded page once the guard let the request through: the
+	// web handler (required).
+	Shell http.Handler
+	// ServiceTokenMiddleware wraps /createRoomToken, /oidcPresenterToken and
+	// /oidcIdentity: the `service_tokens` rate class. Required and non-empty.
+	ServiceTokenMiddleware []Middleware
+	// FlowMiddleware wraps /auth/login and /auth/callback: the `login` rate
+	// class, which also bounds the single-use state memory of the callback.
+	// Required and non-empty when OIDC is set.
+	FlowMiddleware []Middleware
+	// PublicURL is server.public_url: its origin is a trusted Origin besides the request host.
+	PublicURL string
+	// Logger is the redacting logger; nil means slog.Default.
+	Logger *slog.Logger
+}
+
+// OIDCPages is the registered set of OIDC endpoints.
+type OIDCPages struct {
+	o            OIDCPagesOptions
+	publicOrigin string
+}
+
+// RegisterOIDCPages registers on rt.Pages: GET /auth/login and GET /auth/callback
+// (when o.OIDC is set), GET /profile, GET /createRoomToken, /oidcPresenterToken and
+// /oidcIdentity, and the guards of "/", "/newcall", "/activeRooms" and
+// "/customizeRoom" (GET and HEAD), which hand the request to o.Shell. Pass
+// (*OIDCPages).LogoutRedirect as HostAuthOptions.LogoutRedirect to get the
+// end-session redirect on /logout.
+func RegisterOIDCPages(rt *Router, o OIDCPagesOptions) (*OIDCPages, error) {
+	if o.Sessions == nil || o.Tokens == nil || o.Config == nil || o.Shell == nil {
+		return nil, errors.New("api: oidc pages: Sessions, Tokens, Config and Shell are required")
+	}
+	if len(o.ServiceTokenMiddleware) == 0 {
+		return nil, errors.New("api: oidc pages: ServiceTokenMiddleware (service_tokens rate limit) is required")
+	}
+	if o.OIDC != nil && len(o.FlowMiddleware) == 0 {
+		return nil, errors.New("api: oidc pages: FlowMiddleware (login rate limit) is required")
+	}
+	if c := o.Config(); c != nil && c.Auth.OIDC.Enabled && o.OIDC == nil {
+		return nil, errors.New("api: oidc pages: auth.oidc.enabled needs an OIDC relying party")
+	}
+	if o.Logger == nil {
+		o.Logger = slog.Default()
+	}
+	p := &OIDCPages{o: o}
+	if u, err := url.Parse(o.PublicURL); err == nil && u.Scheme != "" && u.Host != "" {
+		p.publicOrigin = u.Scheme + "://" + u.Host
+	}
+	if o.OIDC != nil {
+		flow := rt.Pages.With(o.FlowMiddleware...)
+		flow.Get(oidcLoginPath, p.login)
+		flow.Get(oidcCallbackPath, p.callback)
+	}
+	rt.Pages.Get("/profile", p.profile)
+	tok := rt.Pages.With(o.ServiceTokenMiddleware...)
+	tok.Get("/createRoomToken", p.createRoomToken)
+	tok.Get("/oidcPresenterToken", p.presenterToken)
+	tok.Get("/oidcIdentity", p.identity)
+	for _, path := range oidcGuardedPaths {
+		rt.Pages.Get(path, p.guard)
+		rt.Pages.Head(path, p.guard)
+	}
+	// The guard also runs before routing, on the decoded path, because the web
+	// fallback serves spellings chi does not route to the guarded handlers
+	// (a trailing slash, a percent-encoded path).
+	rt.pre = append(rt.pre, p.preRoute)
+	return p, nil
+}
+
+// session returns the session of the request, sliding its cookie into w.
+func (p *OIDCPages) session(w http.ResponseWriter, r *http.Request) (auth.Session, bool) {
+	s, ok := p.o.Sessions.FromRequest(r)
+	if !ok {
+		return auth.Session{}, false
+	}
+	if n, v, renewed := p.o.Sessions.Renew(s); renewed {
+		http.SetCookie(w, p.o.Sessions.Cookie(v, n))
+		s = n
+	}
+	return s, true
+}
+
+// sameOrigin is the gate of the session-reading endpoints, the one of /logout: a
+// request a browser marks cross-site or same-site, or whose Origin is neither the
+// request's own nor server.public_url, is refused. No header at all (curl, typed
+// URL) passes. None of the endpoints here is a POST; they are GETs that read the
+// session cookie, so the check keeps a cross-site page from using it.
+func (p *OIDCPages) sameOrigin(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "cross-site", "same-site":
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" || origin == p.publicOrigin {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host != "" && u.Host == r.Host
+}
+
+// guard serves the guarded pages: with auth.oidc.required and no OIDC session the
+// browser is sent to the login with the page as return target. It is a
+// navigation guard: the bundle itself is public, the APIs stay protected by the
+// session and the connect token. The paths are matched as web.Handler serves
+// them (exact and with one trailing slash; it is case-sensitive, refuses a
+// double slash and does not serve /index.html).
+//
+// A request that carries exactly one auth_error parameter whose value is a
+// registry error code passes: it is where a refused login lands, and sending it
+// back to the login would loop (login -> IdP SSO -> refusal -> page -> login).
+// It only lets the SPA shell show the error; no other value is a pass.
+func (p *OIDCPages) guard(w http.ResponseWriter, r *http.Request) {
+	if p.allow(w, r) {
+		p.o.Shell.ServeHTTP(w, r)
+	}
+}
+
+// preRoute applies the guard to every spelling of a guarded page, whichever
+// handler would have served it.
+func (p *OIDCPages) preRoute(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && isGuardedPath(r.URL.Path) && !p.allow(w, r) {
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isGuardedPath(path string) bool {
+	if len(path) > 1 {
+		path = strings.TrimSuffix(path, "/")
+	}
+	return slices.Contains(oidcGuardedPaths, path)
+}
+
+// allow reports whether the request may reach the page; when it may not, the
+// response (redirect or 503) has been written.
+func (p *OIDCPages) allow(w http.ResponseWriter, r *http.Request) bool {
+	c := p.o.Config()
+	if c == nil || !c.Auth.OIDC.Enabled || !c.Auth.OIDC.Required {
+		return true
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Add("Vary", "Cookie")
+	if p.o.OIDC == nil {
+		WriteError(w, r, protocol.CodeServerUnavailable, "Login is unavailable.", nil)
+		return false
+	}
+	if oidcLoginFailureLanding(r) {
+		return true
+	}
+	if s, ok := p.session(w, r); !ok || s.Principal.Source != auth.SourceOIDC {
+		redirectLocal(w, r, oidcLoginPath+"?returnTo="+url.QueryEscape(r.URL.RequestURI()))
+		return false
+	}
+	return true
+}
+
+func oidcLoginFailureLanding(r *http.Request) bool {
+	if r.URL.Path != "/" { // the only landing of loginFailed; the other pages stay guarded
+		return false
+	}
+	v := r.URL.Query()[oidcErrorParam]
+	return len(v) == 1 && protocol.ErrorCode(v[0]).Valid()
+}
+
+// stripAuthError removes the auth_error parameter from a local return target, so
+// that a refused login never returns to a landing page that would repeat it.
+func stripAuthError(dest string) string {
+	u, err := url.Parse(dest)
+	if err != nil {
+		return "/"
+	}
+	q := u.Query()
+	if _, has := q[oidcErrorParam]; !has {
+		return dest
+	}
+	q.Del(oidcErrorParam)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// login starts the code flow: the state cookie is set and the browser goes to the IdP.
+func (p *OIDCPages) login(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	dest, _ := SafeLocalPath(r.URL.Query().Get("returnTo"))
+	dest = stripAuthError(dest)
+	authURL, cookie, err := p.o.OIDC.Begin(dest)
+	switch {
+	case errors.Is(err, auth.ErrOIDCNotReady):
+		WriteError(w, r, protocol.CodeServerUnavailable, "Login is unavailable. Try again shortly.", nil, WithRetryAfter(5*time.Second))
+		return
+	case err != nil:
+		WriteErrorFrom(w, r, p.o.Logger, err)
+		return
+	}
+	http.SetCookie(w, cookie)
+	http.Redirect(w, r, authURL, http.StatusFound)
+}
+
+func oidcFailureCode(err error) protocol.ErrorCode {
+	switch {
+	case errors.Is(err, auth.ErrOIDCForbidden):
+		return protocol.CodeAuthForbidden
+	case errors.Is(err, auth.ErrOIDCNotReady):
+		return protocol.CodeServerUnavailable
+	}
+	return protocol.CodeAuthUnauthorized
+}
+
+// callback is the redirect URI. The state cookie is cleared whatever happens (it
+// is single-use); a failure goes to "/" with a registry code and never reflects
+// anything the provider sent.
+func (p *OIDCPages) callback(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	log := logging.FromContext(r.Context(), p.o.Logger)
+	res, err := p.o.OIDC.Complete(r.Context(), r)
+	http.SetCookie(w, p.o.OIDC.ClearStateCookie())
+	if err != nil {
+		p.loginFailed(w, r, oidcFailureCode(err), err.Error())
+		return
+	}
+	// Build the session first: a principal that does not fit in a cookie must not
+	// look logged in.
+	sess, val, err := p.o.Sessions.New(res.Principal)
+	if err != nil {
+		p.loginFailed(w, r, protocol.CodeAuthForbidden, "session")
+		return
+	}
+	if old, had := p.o.Sessions.FromRequest(r); had {
+		p.o.Sessions.Revoke(old) // rotate: the id above is new
+	}
+	http.SetCookie(w, p.o.Sessions.Cookie(val, sess))
+	dest, _ := SafeLocalPath(res.ReturnTo) // the cookie is sealed, but the redirect target is checked again
+	log.InfoContext(r.Context(), "oidc login succeeded", slog.Any("principal", res.Principal))
+	http.Redirect(w, r, dest, http.StatusFound)
+}
+
+// loginFailed sends the browser home with the registry code of the failure.
+func (p *OIDCPages) loginFailed(w http.ResponseWriter, r *http.Request, code protocol.ErrorCode, reason string) {
+	logging.FromContext(r.Context(), p.o.Logger).InfoContext(r.Context(), "oidc login failed",
+		logging.ErrCode(code), slog.String("reason", reason))
+	http.Redirect(w, r, "/?"+oidcErrorParam+"="+url.QueryEscape(string(code)), http.StatusFound)
+}
+
+// LogoutRedirect is HostAuthOptions.LogoutRedirect: an OIDC session goes to the
+// provider's end-session endpoint when it has one (the local session is already
+// revoked by /logout); anything else goes to "/".
+func (p *OIDCPages) LogoutRedirect(_ http.ResponseWriter, _ *http.Request, s auth.Session) (string, bool) {
+	c := p.o.Config()
+	if p.o.OIDC == nil || c == nil || s.Principal.Source != auth.SourceOIDC {
+		return "", false
+	}
+	u, err := url.Parse(c.Auth.OIDC.RedirectURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", false
+	}
+	return p.o.OIDC.EndSessionURL(u.Scheme + "://" + u.Host + "/")
+}
+
+type oidcProfileResponse struct {
+	Name   string `json:"name,omitempty"`
+	Email  string `json:"email,omitempty"`
+	Source string `json:"source"`
+}
+
+// profile answers the identity of the session: the display name and the verified
+// email (never the subject, tokens or room lists).
+func (p *OIDCPages) profile(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !p.sameOrigin(r) {
+		WriteError(w, r, protocol.CodeAuthForbidden, "Cross-origin request refused.", nil)
+		return
+	}
+	s, ok := p.session(w, r)
+	if !ok {
+		WriteError(w, r, protocol.CodeAuthUnauthorized, "Not logged in.", nil)
+		return
+	}
+	writeHostJSON(w, http.StatusOK, oidcProfileResponse{Name: s.Principal.Name, Email: s.Principal.Email, Source: string(s.Principal.Source)})
+}
+
+// tokenRequest runs the checks every service-token endpoint shares and returns
+// the live config. It has already answered when ok is false.
+func (p *OIDCPages) tokenRequest(w http.ResponseWriter, r *http.Request) (*config.Config, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !p.sameOrigin(r) {
+		WriteError(w, r, protocol.CodeAuthForbidden, "Cross-origin request refused.", nil)
+		return nil, false
+	}
+	c := p.o.Config()
+	if c == nil {
+		WriteError(w, r, protocol.CodeServerUnavailable, "", nil)
+		return nil, false
+	}
+	return c, true
+}
+
+// roomParam reads and validates the `room` query parameter (main room ids only).
+func oidcRoomParam(w http.ResponseWriter, r *http.Request) (string, bool) {
+	q := r.URL.Query()
+	room := q.Get("room")
+	if len(q["room"]) != 1 || !protocol.IsMainRoomID(room) {
+		WriteError(w, r, protocol.CodeRoomInvalidID, "Invalid room id.", nil)
+		return "", false
+	}
+	return room, true
+}
+
+type createRoomTokenResponse struct {
+	Required bool    `json:"required"`
+	Token    *string `json:"token"`
+}
+
+type nullableTokenResponse struct {
+	Token *string `json:"token"`
+}
+
+type oidcIdentityResponse struct {
+	Locked bool   `json:"locked"`
+	Name   string `json:"name,omitempty"`
+	Token  string `json:"token,omitempty"`
+}
+
+// createRoomToken issues the room-bound createRoom token when the session may
+// create the room under access.host_protected; required:false when creation is
+// not restricted; 403 with the same body shape otherwise ([04]).
+func (p *OIDCPages) createRoomToken(w http.ResponseWriter, r *http.Request) {
+	c, ok := p.tokenRequest(w, r)
+	if !ok {
+		return
+	}
+	room, ok := oidcRoomParam(w, r)
+	if !ok {
+		return
+	}
+	if !c.Access.HostProtected {
+		writeHostJSON(w, http.StatusOK, createRoomTokenResponse{})
+		return
+	}
+	s, has := p.session(w, r)
+	if !has || !p.mayCreate(s.Principal, room, c) {
+		writeHostJSON(w, http.StatusForbidden, createRoomTokenResponse{Required: true})
+		return
+	}
+	tok, _, err := p.o.Tokens.IssueCreateRoom(room)
+	if err != nil {
+		WriteErrorFrom(w, r, p.o.Logger, err)
+		return
+	}
+	writeHostJSON(w, http.StatusOK, createRoomTokenResponse{Required: true, Token: &tok})
+}
+
+// mayCreate applies the room-creation policy to a session principal; the
+// presenter flag of an OIDC identity is re-evaluated against the live list.
+func (p *OIDCPages) mayCreate(pr auth.Principal, room string, c *config.Config) bool {
+	switch pr.Source {
+	case auth.SourceOIDC:
+		if p.o.OIDC != nil {
+			pr.Presenter = p.o.OIDC.IsPresenter(pr)
+		}
+	case auth.SourceHostUser:
+		if !pr.AllowsRoom(room) {
+			return false
+		}
+	}
+	return auth.CanCreateRoom(pr, auth.RoomPolicy{Room: room, HostProtected: true, AllowCreateForAuthUsers: c.Access.AllowCreateForAuthUsers})
+}
+
+// presenterToken issues the room-bound presenter token to an OIDC session listed
+// in auth.presenters (verified email, sub or "*"); {token:null} otherwise.
+func (p *OIDCPages) presenterToken(w http.ResponseWriter, r *http.Request) {
+	if _, ok := p.tokenRequest(w, r); !ok {
+		return
+	}
+	room, ok := oidcRoomParam(w, r)
+	if !ok {
+		return
+	}
+	s, has := p.session(w, r)
+	if !has || p.o.OIDC == nil || !p.o.OIDC.IsPresenter(s.Principal) {
+		writeHostJSON(w, http.StatusOK, nullableTokenResponse{})
+		return
+	}
+	tok, _, err := p.o.Tokens.IssuePresenter(room, s.Principal)
+	if err != nil {
+		WriteErrorFrom(w, r, p.o.Logger, err)
+		return
+	}
+	writeHostJSON(w, http.StatusOK, nullableTokenResponse{Token: &tok})
+}
+
+// identity returns the verified name and its identity token when auth.oidc.lock_name
+// is on and the session is an OIDC session with a name.
+func (p *OIDCPages) identity(w http.ResponseWriter, r *http.Request) {
+	c, ok := p.tokenRequest(w, r)
+	if !ok {
+		return
+	}
+	s, has := p.session(w, r)
+	if !has || !c.Auth.OIDC.LockName || s.Principal.Source != auth.SourceOIDC || s.Principal.Name == "" {
+		writeHostJSON(w, http.StatusOK, oidcIdentityResponse{})
+		return
+	}
+	pr := s.Principal
+	pr.LockName = true
+	tok, _, err := p.o.Tokens.IssueIdentity(pr)
+	if err != nil {
+		WriteErrorFrom(w, r, p.o.Logger, err)
+		return
+	}
+	writeHostJSON(w, http.StatusOK, oidcIdentityResponse{Locked: true, Name: pr.Name, Token: tok})
+}
+
+// --- END P1-T13 --------------------------------------------------------------

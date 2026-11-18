@@ -113,6 +113,7 @@ type AuthConfig struct {
 	// HostUsers are the accounts allowed to host when access.host_protected is on.
 	HostUsers HostUsers `yaml:"host_users"`
 	// Presenters are the verified identities (email or subject, "*" = anyone) that join as presenter.
+	// The list is read when the OIDC client is built: a SIGHUP does not reload it, a restart does.
 	Presenters []string    `yaml:"presenters"`
 	JWT        JWTConfig   `yaml:"jwt"`
 	Token      TokenConfig `yaml:"token"`
@@ -151,6 +152,18 @@ type OIDCConfig struct {
 	Required bool `yaml:"required"`
 	// AllowedRedirectHosts are extra hosts accepted for the callback when the base URL is dynamic.
 	AllowedRedirectHosts []string `yaml:"allowed_redirect_hosts"`
+	// RequiredGroups restricts logins to identities whose groups claim holds at
+	// least one of these values (empty = no group check).
+	RequiredGroups []string `yaml:"required_groups"`
+	// GroupsClaim names the ID-token claim that lists the groups (empty = "groups").
+	GroupsClaim string `yaml:"groups_claim"`
+	// AllowedEndpointHosts lists the hosts, besides the issuer's own, that the
+	// discovery document may point the authorization, token, JWKS and
+	// end-session endpoints at (bare hostnames, no scheme or path). By default
+	// every endpoint must share the issuer's host; an IdP that serves them
+	// elsewhere (Google: accounts.google.com issuer, oauth2.googleapis.com and
+	// www.googleapis.com endpoints) needs its hosts listed here.
+	AllowedEndpointHosts []string `yaml:"allowed_endpoint_hosts"`
 }
 
 // AccessConfig is who may create and enter rooms.
