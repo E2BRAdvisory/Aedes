@@ -1,1 +1,5 @@
-{}
+{
+  "Enter the room password to join.": "Enter the room password to join.",
+  "This room is protected": "This room is protected",
+  "Too many wrong passwords from this connection.": "Too many wrong passwords from this connection."
+}

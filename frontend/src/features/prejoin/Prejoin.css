@@ -1,0 +1,262 @@
+@import '../../ui/base.css';
+
+/*
+ * Prejoin. Colours, radii and fonts come from public/tokens.css only; no dynamic value is needed (sizes are classes).
+ * Logical properties throughout: RTL mirrors by itself.
+ */
+.pj {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 2rem;
+  align-items: start;
+}
+@media (max-width: 52rem) {
+  .pj {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.pj__preview,
+.pj__form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-inline-size: 0;
+}
+.pj__toggles {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: center;
+}
+.pj__state {
+  margin: 0;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.pj__slug {
+  margin: 0;
+}
+.pj__actions {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.pj-mono {
+  font-family: var(--font-mono);
+}
+
+/* ---- preview ---- */
+.pj-preview {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  inline-size: 100%;
+  overflow: hidden;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.pj-preview__video {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  transform: scaleX(-1); /* a mirror, as people expect from a preview; the sent video is not mirrored */
+  background-color: var(--bg-canvas);
+}
+.pj-preview__fallback {
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+/* ---- avatar ---- */
+.pj-avatar {
+  display: block;
+  flex: none;
+  border-radius: var(--radius-pill);
+  object-fit: cover;
+}
+.pj-avatar--md {
+  inline-size: 4rem;
+  block-size: 4rem;
+}
+.pj-avatar--lg {
+  inline-size: 7rem;
+  block-size: 7rem;
+}
+.pj-avatar__disc {
+  fill: var(--bg-surface-hover);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.pj-avatar__text {
+  fill: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 24px;
+  font-weight: 600;
+}
+
+/* ---- fields ---- */
+.pj-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+.pj-field__label {
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.pj-field__row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.pj-field__hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.pj-field__error {
+  margin: 0;
+  color: var(--accent-danger);
+  font-size: 0.875rem;
+}
+.pj-field__lock {
+  display: inline-flex;
+  color: var(--text-secondary);
+}
+.pj-input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  padding: 0.5rem 0.75rem;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+.pj-input[readonly] {
+  color: var(--text-secondary);
+}
+.pj-input[aria-invalid='true'] {
+  border-color: var(--accent-danger);
+}
+.pj-input:focus-visible,
+.pj-segment:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+.pj-input--file {
+  padding: 0.375rem 0.5rem;
+}
+
+/* ---- avatar picker ---- */
+.pj-avatarpicker {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+.pj-avatarpicker__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.pj-segments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.pj-segment {
+  padding: 0.25rem 0.75rem;
+  background-color: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.pj-segment:hover {
+  background-color: var(--bg-surface-hover);
+}
+.pj-segment[data-active='true'] {
+  background-color: var(--accent-primary-bg);
+  color: var(--text-primary);
+  border-color: var(--border-active);
+}
+
+/* ---- media problems ---- */
+.pj-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pj-issue {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.75rem;
+  background-color: var(--accent-danger-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.pj-issue__icon {
+  flex: none;
+  color: var(--accent-danger);
+}
+.pj-issue__body {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.pj-issue__title,
+.pj-issue__hint {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.pj-issue__title {
+  color: var(--text-primary);
+}
+.pj-issue__hint {
+  color: var(--text-secondary);
+}
+
+/* ---- password dialog ---- */
+.pj-password {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.pj-password__lead,
+.pj-password__countdown {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.pj-password__countdown .pj-mono {
+  color: var(--accent-danger);
+  font-size: 1.25rem;
+}
+.pj-password__actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pj *,
+  .pj-password * {
+    transition: none;
+    animation: none;
+  }
+}

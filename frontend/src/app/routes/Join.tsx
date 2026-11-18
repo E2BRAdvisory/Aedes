@@ -1,14 +1,13 @@
-import { useEffect, useMemo, useState, type SyntheticEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { useI18n } from '../../i18n/react';
-import { Button } from '../../ui/Button';
 import { Spinner } from '../../ui/Spinner';
-import { DisplayNameMaxLen } from '../../core/signaling/protocol.gen';
-import { parseJoinParams, sanitizeName, stripTokenFromUrl, type JoinParams } from '../joinParams';
+import { Prejoin } from '../../features/prejoin';
+import { parseJoinParams, stripTokenFromUrl, type JoinParams } from '../joinParams';
 import { getJoinToken, setJoinToken } from '../joinToken';
 import { Link } from '../Link';
 import { navigate, SKIP_WAIT_STATE, useLocationKey } from '../navigation';
-import { Page, TextField } from '../Page';
+import { Page } from '../Page';
 import { setRecentRoom } from '../recentRoom';
 import { getPagesApi, webrtcSupport } from '../services';
 import { Room } from './Room';
@@ -90,7 +89,7 @@ function JoinFlow({ params }: { params: JoinParams }) {
   if (phase === 'waiting') return <WaitingRoom roomId={roomId} onActive={() => { setPhase('prejoin'); }} />;
   if (phase === 'room' && request !== null) return <Room request={request} />;
   return (
-    <Prejoin
+    <PrejoinPage
       params={{ ...params, ...(token === undefined ? {} : { token }) }}
       onJoin={(r) => {
         setRecentRoom(r.roomId);
@@ -112,45 +111,11 @@ function CheckingRoom() {
   );
 }
 
-function Prejoin({ params, onJoin }: { params: JoinParams; onJoin: (request: JoinParams) => void }) {
+function PrejoinPage({ params, onJoin }: { params: JoinParams; onJoin: (request: JoinParams) => void }) {
   const { t } = useI18n();
-  const [name, setName] = useState(params.name ?? '');
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = (event: SyntheticEvent) => {
-    event.preventDefault();
-    const clean = sanitizeName(name);
-    if (clean === undefined) {
-      setError(t('Enter the name others will see.'));
-      return;
-    }
-    onJoin({ ...params, name: clean });
-  };
-
   return (
-    <Page title={t('Join the room')}>
-      <p>
-        <span className="ae-page__mono">{params.roomId}</span>
-      </p>
-      <form className="ae-page__form" onSubmit={submit} noValidate>
-        <TextField
-          id="prejoin-name"
-          label={t('Your name')}
-          value={name}
-          maxLength={DisplayNameMaxLen}
-          autoComplete="nickname"
-          error={error}
-          onChange={(e) => {
-            setName(e.target.value);
-            setError(null);
-          }}
-        />
-        <div className="ae-page__actions">
-          <Button type="submit" variant="primary">
-            {t('Join room', { ns: 'buttons' })}
-          </Button>
-        </div>
-      </form>
+    <Page title={t('Join the room')} wide>
+      <Prejoin params={params} onJoin={onJoin} />
     </Page>
   );
 }

@@ -1,15 +1,21 @@
 {
   "Cancel": "Cancel",
+  "Close": "Close",
   "Close panel": "Close panel",
   "Dismiss": "Dismiss",
   "Join room": "Join room",
   "Leave": "Leave",
   "New name": "New name",
   "Pin": "Pin",
+  "Random name": "Random name",
   "Rename me": "Rename me",
   "Save": "Save",
   "Sign in": "Sign in",
   "Start a call": "Start a call",
   "Start call": "Start call",
-  "Unpin": "Unpin"
+  "Try camera again": "Try camera again",
+  "Try microphone again": "Try microphone again",
+  "Unpin": "Unpin",
+  "Use Gravatar": "Use Gravatar",
+  "Use image": "Use image"
 }
