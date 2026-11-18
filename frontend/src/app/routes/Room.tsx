@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 
 import { useI18n } from '../../i18n/react';
 import { useRoomStore, type RoomConnection } from '../../store/roomStore';
-import { Button } from '../../ui/Button';
+import { Dock } from '../../features/instrumenta';
 import type { JoinParams } from '../joinParams';
 import { clearJoinToken } from '../joinToken';
 import { navigate } from '../navigation';
@@ -64,16 +64,14 @@ export function Room({ request }: RoomProps) {
         </span>
       </header>
       <main id="main" tabIndex={-1} className="ae-room__spatium" aria-label={t('Participants')} />
-      <nav className="ae-room__instrumenta" aria-label={t('Call controls')}>
-        <Button
-          variant="danger"
-          onClick={() => {
+      {/* Instrumenta (P4-T15) */}
+      <div className="ae-room__instrumenta">
+        <Dock
+          onLeft={() => {
             navigate('/');
           }}
-        >
-          {t('Leave', { ns: 'buttons' })}
-        </Button>
-      </nav>
+        />
+      </div>
       <aside className="ae-room__tabularium" aria-label={t('Chat and files')} />
     </div>
   );

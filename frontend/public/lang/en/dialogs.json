@@ -1,5 +1,9 @@
 {
+  "End the call for everyone?": "End the call for everyone?",
   "Enter the room password to join.": "Enter the room password to join.",
+  "Every participant will be removed from the room.": "Every participant will be removed from the room.",
+  "Leave the room?": "Leave the room?",
   "This room is protected": "This room is protected",
-  "Too many wrong passwords from this connection.": "Too many wrong passwords from this connection."
+  "Too many wrong passwords from this connection.": "Too many wrong passwords from this connection.",
+  "You can join again with the same link.": "You can join again with the same link."
 }

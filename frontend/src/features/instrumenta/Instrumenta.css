@@ -1,0 +1,81 @@
+@import '../../ui/base.css';
+
+/*
+ * Instrumenta: the floating control dock. Colours, radii and surfaces come from public/tokens.css only. Without
+ * backdrop-filter support the dock falls back to the opaque surface, so the controls never sit on a see-through ground.
+ */
+.ins-dock-wrap {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  block-size: var(--dock-height);
+  min-inline-size: 0;
+  padding-inline: 0.5rem;
+}
+
+.ins-dock {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+@supports (backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px)) {
+  .ins-dock {
+    background-color: var(--bg-overlay);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+}
+
+.ins-dock__group {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.ins-dock__separator {
+  inline-size: 1px;
+  block-size: 1.5rem;
+  background-color: var(--border-strong);
+}
+
+.ins-menu-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.ins-menu-group__title {
+  padding: 0.375rem 0.5rem 0.125rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.ins-dock [aria-busy='true'] {
+  cursor: progress;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ins-dock,
+  .ins-dock * {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* Coarse pointers: the small device chevrons reach the 44px touch target (the token already says so for medium controls). */
+@media (pointer: coarse) {
+  .ins-dock .ae-button--icon.ae-button--sm {
+    inline-size: var(--ae-control-md);
+    min-block-size: var(--ae-control-md);
+  }
+}

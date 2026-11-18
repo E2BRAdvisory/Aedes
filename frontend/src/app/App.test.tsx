@@ -261,7 +261,7 @@ describe('Join flow', () => {
     expect(session.start).toHaveBeenCalledWith(expect.objectContaining({ roomId: 'demo', name: 'Al', clavis: KEY }));
     expect(screen.getByRole('banner')).toBeTruthy(); // Limen
     expect(screen.getByRole('main', { name: 'Participants' })).toBeTruthy(); // Spatium
-    expect(screen.getByRole('navigation', { name: 'Call controls' })).toBeTruthy(); // Instrumenta
+    expect(screen.getByRole('toolbar', { name: 'Call controls' })).toBeTruthy(); // Instrumenta
     expect(screen.getByRole('complementary', { name: 'Chat and files' })).toBeTruthy(); // Tabularium
     expect(window.localStorage.getItem('aedes:recent-room')).toBe('demo');
     expect(window.localStorage.length).toBe(1); // clavis is never persisted in localStorage
@@ -470,7 +470,7 @@ describe('review fixes', () => {
     await renderAt('/join?room=a&token=t.k');
     submitName();
     expect(session.start).toHaveBeenLastCalledWith(expect.objectContaining({ roomId: 'a', token: 't.k' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave room' }));
     expect(session.leave).toHaveBeenCalled();
     act(() => {
       navigate('/join/b');

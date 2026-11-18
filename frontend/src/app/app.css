@@ -180,8 +180,8 @@
   gap: 0.5rem;
   align-items: center;
   justify-content: center;
-  border-block-start: 1px solid var(--border-subtle);
-  background-color: var(--bg-surface);
+  min-inline-size: 0;
+  /* The dock (features/instrumenta) draws its own floating surface. */
 }
 .ae-room__tabularium {
   grid-area: tabularium;

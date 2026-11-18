@@ -163,3 +163,83 @@ export function redirectToLogin(loginUrl: string, roomId: string): boolean {
   }
   return navigate(loginUrl);
 }
+
+// ---- P4-T15: Instrumenta (control dock) ---------------------------------------------------------------------------
+
+export type DeviceKind = 'mic' | 'cam' | 'speaker';
+
+/** What this browser can do; the dock hides the controls that would not work (read from here, never from `navigator`). */
+export interface MediaSupport {
+  /** `getDisplayMedia` exists (false on iOS and most Android browsers). */
+  screen: boolean;
+  /** `setSinkId` exists (audio output selection). */
+  speaker: boolean;
+}
+
+/**
+ * Commands of the local media engine (`LocalMedia` + peer status), registered by the wiring that mounts the room page.
+ * Every command rejects on failure after the engine has published `media.notice`; the store keeps the real state.
+ * `startScreen` is called synchronously inside the click handler (user activation): implementations must call
+ * `getDisplayMedia` before the first `await`.
+ */
+export interface MediaCommands {
+  support(): MediaSupport;
+  /** Mutes/unmutes the microphone (starts it when it was never started) and publishes `peer.status{audio}`. */
+  setMicEnabled(on: boolean): Promise<void>;
+  startCam(): Promise<void>;
+  stopCam(): Promise<void>;
+  startScreen(): Promise<void>;
+  stopScreen(): Promise<void>;
+  /** `null` = system default. */
+  selectDevice(kind: DeviceKind, deviceId: string | null): Promise<void>;
+  /** Switches between front and back camera (`facingMode` exact). */
+  swapCamera(): Promise<void>;
+}
+
+/** Room commands the dock needs besides `RoomSession.start`. */
+export interface RoomCommands {
+  /** Publishes `peer.status{hand}`. */
+  raiseHand(on: boolean): Promise<void>;
+  /** Leaves the room (`room.leave`, tracks and connections released). Idempotent. */
+  leave(): void;
+}
+
+/** Safe defaults: nothing is supported and every command is a no-op, so an unwired dock never throws. */
+export const nullMediaCommands: MediaCommands = {
+  support: () => ({ screen: false, speaker: false }),
+  setMicEnabled: () => Promise.resolve(),
+  startCam: () => Promise.resolve(),
+  stopCam: () => Promise.resolve(),
+  startScreen: () => Promise.resolve(),
+  stopScreen: () => Promise.resolve(),
+  selectDevice: () => Promise.resolve(),
+  swapCamera: () => Promise.resolve(),
+};
+
+export const nullRoomCommands: RoomCommands = {
+  raiseHand: () => Promise.resolve(),
+  leave: () => {
+    getRoomSession()?.leave();
+  },
+};
+
+/** Command facades. Replace members with `setMediaCommands` / `setRoomCommands` (they are read at call time). */
+export const services: { media: MediaCommands; room: RoomCommands } = {
+  media: nullMediaCommands,
+  room: nullRoomCommands,
+};
+
+/** Injection point for the media wiring. Returns the previous commands. */
+export function setMediaCommands(commands: MediaCommands | null): MediaCommands {
+  const previous = services.media;
+  services.media = commands ?? nullMediaCommands;
+  return previous;
+}
+
+/** Injection point for the room wiring. Returns the previous commands. */
+export function setRoomCommands(commands: RoomCommands | null): RoomCommands {
+  const previous = services.room;
+  services.room = commands ?? nullRoomCommands;
+  return previous;
+}
+// ---- end P4-T15 ----------------------------------------------------------------------------------------------------

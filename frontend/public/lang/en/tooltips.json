@@ -1,6 +1,19 @@
 {
+  "Choose audio devices": "Choose audio devices",
+  "Choose camera": "Choose camera",
+  "Leave room": "Leave room",
+  "Lower hand": "Lower hand",
+  "More": "More",
+  "Mute microphone": "Mute microphone",
+  "Raise hand": "Raise hand",
+  "Share screen": "Share screen",
+  "Stop sharing screen": "Stop sharing screen",
+  "Switch camera": "Switch camera",
   "Turn camera off": "Turn camera off",
   "Turn camera on": "Turn camera on",
   "Turn microphone off": "Turn microphone off",
-  "Turn microphone on": "Turn microphone on"
+  "Turn microphone on": "Turn microphone on",
+  "Turn off camera": "Turn off camera",
+  "Turn on camera": "Turn on camera",
+  "Unmute microphone": "Unmute microphone"
 }

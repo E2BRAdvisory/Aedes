@@ -10,6 +10,7 @@
  * devices, AI provider selection) is never reset by a room change.
  */
 import type { EventBus } from '../core/events/EventBus';
+import { t as translate } from '../i18n';
 import { aiStore } from './aiStore';
 import { CONVERSATION_AI, CONVERSATION_ALL, type ChatMessage, chatStore } from './chatStore';
 import { collabStore } from './collabStore';
@@ -392,6 +393,12 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
   });
   on('ai.error', ({ payload: p }) => {
     ai.getState().fail(p.requestId, p.code, p.message, p.requestedBy);
+  });
+
+  // ---- P4-T15: media notices -> localised toast ---------------------------------------------------------------
+  on('media.notice', (n) => {
+    // `notice.<code>` lives in toasts.json; a code without a translation shows the engine's English message.
+    ui.getState().toast(n.level, translate(`notice.${n.code}`, { ns: 'toasts', defaultValue: n.message }));
   });
 
   let unbound = false;
