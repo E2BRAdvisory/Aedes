@@ -20,6 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -118,6 +119,9 @@ type hooks struct {
 	// OnTickets receives the connect-ticket registry (tests consume a ticket to read the
 	// identity the mint captured).
 	OnTickets func(*signaling.TicketRegistry)
+	// WebFS is the bundle the web handler serves; nil (production) is the one embedded in
+	// the binary. Tests pin it so that they do not depend on backend/internal/web/dist.
+	WebFS fs.FS
 	// After is time.After: the timer of the hard exit.
 	After func(d time.Duration) <-chan time.Time
 }
@@ -411,7 +415,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	ice := turn.NewIssuer(turn.LiveSource(live), turn.WithOnIssued(a.metrics.TURNCredentialsIssued))
 
 	// 6. web. Built before the router: it is the catch-all and the shell of the pages.
-	webHandler := web.New(web.Options{Config: live.Config, DevDir: web.DevDirFromEnv(envLookup(env))})
+	webHandler := web.New(web.Options{FS: h.WebFS, Config: live.Config, DevDir: web.DevDirFromEnv(envLookup(env))})
 	a.closers = append(a.closers, func() { _ = webHandler.Close() })
 
 	// 7. api.

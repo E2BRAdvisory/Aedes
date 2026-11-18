@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"go.uber.org/goleak"
@@ -185,6 +186,9 @@ func startServerWith(t *testing.T, cfg func(listen, secret, token string) string
 	ready := make(chan net.Addr, 1)
 	h.Ready = func(a net.Addr) { ready <- a }
 	h.PasswordCost = testBcryptCost
+	if h.WebFS == nil {
+		h.WebFS = fstest.MapFS{} // an empty bundle, whatever backend/internal/web/dist holds
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ts.cancel = cancel
 	go func() {
@@ -260,10 +264,29 @@ func jsonField(t *testing.T, body, key string) any {
 	return m[key]
 }
 
+// bundleMarker is in the index.html of the fake bundle; placeholderMarker in the shell the web
+// handler serves when the bundle is empty.
+const (
+	bundleMarker      = "FAKE-BUNDLE-INDEX"
+	placeholderMarker = "frontend bundle is not built"
+)
+
 func TestMainLifecycle(t *testing.T) {
+	t.Run("empty bundle", func(t *testing.T) { mainLifecycle(t, fstest.MapFS{}, placeholderMarker) })
+	t.Run("bundle with assets", func(t *testing.T) {
+		mainLifecycle(t, fstest.MapFS{
+			"index.html":          {Data: []byte("<!doctype html><html><head><title>{{ .Title }}</title></head><body>" + bundleMarker + "</body></html>")},
+			"tokens.css":          {Data: []byte(":root{--fake:1}")},
+			"asset-manifest.json": {Data: []byte(`{"version":1,"entries":{}}`)},
+			"assets/ok-1.js":      {Data: []byte("console.log(1)")},
+		}, bundleMarker)
+	})
+}
+
+func mainLifecycle(t *testing.T, bundle fstest.MapFS, marker string) {
 	draining := make(chan struct{})
 	release := make(chan struct{})
-	ts := startServer(t, "", hooks{OnDraining: func() {
+	ts := startServer(t, "", hooks{WebFS: bundle, OnDraining: func() {
 		close(draining)
 		<-release
 	}})
@@ -295,10 +318,18 @@ func TestMainLifecycle(t *testing.T) {
 		}
 	})
 
-	t.Run("empty bundle serves the placeholder shell and a real 404", func(t *testing.T) {
+	t.Run("shell and a real 404", func(t *testing.T) {
 		resp, body := ts.get("/")
-		if resp.StatusCode != http.StatusOK || !strings.Contains(body, "frontend bundle is not built") {
+		if resp.StatusCode != http.StatusOK || !strings.Contains(body, marker) {
 			t.Fatalf("/: %d %q", resp.StatusCode, body)
+		}
+		if len(bundle) > 0 {
+			if resp, body := ts.get("/tokens.css"); resp.StatusCode != http.StatusOK || body != ":root{--fake:1}" {
+				t.Fatalf("/tokens.css: %d %q", resp.StatusCode, body)
+			}
+			if resp, body := ts.get("/assets/ok-1.js"); resp.StatusCode != http.StatusOK || body != "console.log(1)" {
+				t.Fatalf("/assets/ok-1.js: %d %q", resp.StatusCode, body)
+			}
 		}
 		resp, _ = ts.get("/nope/deeper/x.js")
 		if resp.StatusCode != http.StatusNotFound {
@@ -344,7 +375,7 @@ func TestMainLifecycle(t *testing.T) {
 			t.Errorf("turn credentials: %d", resp.StatusCode)
 		}
 		// Login is POST only; GET is the SPA shell.
-		if resp, body := ts.get("/login"); resp.StatusCode != http.StatusOK || !strings.Contains(body, "frontend bundle") {
+		if resp, body := ts.get("/login"); resp.StatusCode != http.StatusOK || !strings.Contains(body, marker) {
 			t.Errorf("GET /login: %d %q", resp.StatusCode, body)
 		}
 		if resp, _ := ts.do(http.MethodPost, "/login", `{"username":"x","password":"y"}`); resp.StatusCode != http.StatusUnauthorized {
@@ -354,7 +385,7 @@ func TestMainLifecycle(t *testing.T) {
 		if resp, body := ts.do(http.MethodPost, "/slack", "x"); resp.StatusCode != http.StatusServiceUnavailable {
 			t.Errorf("/slack: %d %q", resp.StatusCode, body)
 		}
-		if _, body := ts.get("/mattermost/join/x"); strings.Contains(body, "frontend bundle") {
+		if _, body := ts.get("/mattermost/join/x"); strings.Contains(body, marker) {
 			t.Errorf("/mattermost/join/x served by the SPA")
 		}
 	})
