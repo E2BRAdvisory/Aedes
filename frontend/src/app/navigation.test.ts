@@ -16,7 +16,7 @@ describe('matchRoute', () => {
     ['/about', { name: 'about' }],
     ['/activeRooms', { name: 'pending', path: '/activeRooms' }],
     ['/customizeRoom', { name: 'pending', path: '/customizeRoom' }],
-    ['/icetest', { name: 'pending', path: '/icetest' }],
+    ['/icetest', { name: 'icetest' }],
     ['/widget', { name: 'pending', path: '/widget' }],
     ['/maker', { name: 'pending', path: '/maker' }],
   ])('%s', (path, expected) => {

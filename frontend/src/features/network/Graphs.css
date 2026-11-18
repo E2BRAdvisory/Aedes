@@ -1,0 +1,67 @@
+@import '../../ui/base.css';
+
+/* Network graphs: tokens only, hairlines, no animation. */
+.graph {
+  margin: 0;
+  min-inline-size: 0;
+}
+.graph__title {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+.graph__svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 3.5rem;
+  margin-block: 0.25rem;
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+.graph__base {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.graph__line {
+  fill: none;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.graph__line--in {
+  stroke: var(--accent-primary);
+}
+.graph__line--out {
+  stroke: var(--text-secondary);
+  stroke-dasharray: 4 2;
+}
+.graph__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.graph__key {
+  display: inline-block;
+  inline-size: 1rem;
+  margin-inline-end: 0.375rem;
+  vertical-align: middle;
+  border-block-start: 2px solid var(--accent-primary);
+}
+.graph__key--out {
+  border-block-start: 2px dashed var(--text-secondary);
+}
+.graph__num {
+  font-family: var(--font-mono);
+}
+.graph__dot--in {
+  fill: var(--accent-primary);
+}
+.graph__dot--out {
+  fill: var(--text-secondary);
+}

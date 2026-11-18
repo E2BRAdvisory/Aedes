@@ -1,4 +1,5 @@
 import { useRoute } from './navigation';
+import { IceTest } from './routes/IceTest';
 import { Join } from './routes/Join';
 import { Landing } from './routes/Landing';
 import { Login } from './routes/Login';
@@ -25,6 +26,8 @@ export function Router() {
       return <Privacy />;
     case 'about':
       return <About />;
+    case 'icetest':
+      return <IceTest />;
     case 'pending':
       return <Pending />;
     case 'notFound':

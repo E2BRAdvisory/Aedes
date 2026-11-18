@@ -1,0 +1,62 @@
+@import '../../ui/base.css';
+
+/* Connectivity test: tokens only. Ochre marks the TURN relay and nothing else; failures are terracotta. */
+.conn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-inline-size: 0;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+.conn__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.conn__hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.conn__actions {
+  display: flex;
+}
+.conn__status {
+  min-block-size: 1.25rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.conn__status a {
+  color: var(--accent-primary);
+}
+.conn__list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  font-size: 0.875rem;
+}
+.conn__list dt {
+  color: var(--text-secondary);
+}
+.conn__list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.conn__num {
+  font-family: var(--font-mono);
+}
+.conn__ok {
+  color: var(--accent-primary);
+}
+.conn__relay {
+  color: var(--accent-warn);
+}
+.conn__fail {
+  color: var(--accent-danger);
+}

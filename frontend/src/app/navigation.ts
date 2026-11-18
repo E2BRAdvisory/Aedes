@@ -24,6 +24,7 @@ export type Route =
   | { name: 'logged' }
   | { name: 'privacy' }
   | { name: 'about' }
+  | { name: 'icetest' }
   /** Server-served routes whose page belongs to a later task. */
   | { name: 'pending'; path: AppRoutePath }
   | { name: 'notFound' };
@@ -63,9 +64,10 @@ export function matchRoute(rawPathname: string): Route {
       return { name: 'privacy' };
     case '/about':
       return { name: 'about' };
+    case '/icetest':
+      return { name: 'icetest' };
     case '/activeRooms':
     case '/customizeRoom':
-    case '/icetest':
     case '/widget':
     case '/maker':
       return { name: 'pending', path };

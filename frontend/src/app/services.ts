@@ -6,6 +6,7 @@ import { DocumentPip, isEmbeddedPage, isVideoInPip, isVideoPipSupported, toggleV
 import { WakeLockController } from '../core/media/wakeLock';
 import { fullscreenElement, isFullscreenActive, isFullscreenSupported, subscribeFullscreen, toggleFullscreen } from '../core/media/fullscreen';
 import { downloadBlob, snapshotFileName, snapshotRoom, snapshotVideo } from '../core/media/snapshot';
+import { startIceProbe, type IceProbeHandle } from '../core/webrtc/iceProbe';
 import { createPagesApi, type PagesApi } from './pagesApi';
 import type { JoinParams } from './joinParams';
 import { isInternalPath, matchRoute, navigate } from './navigation';
@@ -1144,3 +1145,73 @@ export function createInputController(options: InputControllerOptions = {}): Inp
   };
 }
 // ---- end P5-T23 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T20: network connectivity test (settings and /icetest) ------------------------------------------------------
+export type { IceProbeErrorReason, IceProbeHandle, IceProbeOutcome, IceProbeResult } from '../core/webrtc/iceProbe';
+
+let connectivityAuth: (() => string | undefined) | null = null;
+let connectivityIce: (() => unknown) | null = null;
+
+/**
+ * Session credential for the probe's request (full header value, `Bearer <apiToken>`), for participants who are in a room
+ * without a cookie session. Inert by default; P4-T19 registers it. The value is read at the moment of the request only.
+ */
+export function setConnectivityAuthorization(getter: (() => string | undefined) | null): void {
+  connectivityAuth = getter;
+}
+
+/** A configuration already held (room welcome `ice`): when valid and unexpired the probe does not call the endpoint. */
+export function setConnectivityIceConfig(getter: (() => unknown) | null): void {
+  connectivityIce = getter;
+}
+
+function defaultProbe(): IceProbeHandle {
+  return startIceProbe({
+    getAuthorization: () => connectivityAuth?.(),
+    iceConfig: () => connectivityIce?.(),
+  });
+}
+
+let connectivityStarter: () => IceProbeHandle = defaultProbe;
+let connectivityCurrent: IceProbeHandle | null = null;
+
+/**
+ * Starts the connectivity test (one `RTCPeerConnection` inside core). A test still running is cancelled first, so at
+ * most one probe exists. The caller cancels the handle on unmount.
+ */
+export function startConnectivityTest(): IceProbeHandle {
+  connectivityCurrent?.cancel();
+  const handle = connectivityStarter();
+  connectivityCurrent = handle;
+  return handle;
+}
+
+/** Test seam: replaces the probe factory (null restores the real one). */
+export function setConnectivityTestStarter(starter: (() => IceProbeHandle) | null): void {
+  connectivityCurrent?.cancel();
+  connectivityCurrent = null;
+  connectivityStarter = starter ?? defaultProbe;
+  if (starter === null) {
+    connectivityAuth = null;
+    connectivityIce = null;
+  }
+}
+
+let networkPanelUsers = 0;
+
+/**
+ * Reference-counted visibility for several network panels: the sampler runs while at least one is open. Returns the
+ * release function (idempotent). Builds on `setNetworkPanelVisible` without changing it.
+ */
+export function acquireNetworkPanel(): () => void {
+  let released = false;
+  networkPanelUsers++;
+  if (networkPanelUsers === 1) setNetworkPanelVisible(true);
+  return () => {
+    if (released) return;
+    released = true;
+    networkPanelUsers = Math.max(0, networkPanelUsers - 1);
+    if (networkPanelUsers === 0) setNetworkPanelVisible(false);
+  };
+}
+// ---- end P5-T20 ----------------------------------------------------------------------------------------------------
