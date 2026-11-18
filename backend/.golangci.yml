@@ -347,6 +347,14 @@ linters:
             - "github.com/E2BRAdvisory/aedes/backend/internal/config"
             - "gopkg.in/yaml.v3"
             - "go.yaml.in/yaml/v3"
+        prometheus-only-observability:
+          list-mode: lax
+          # P1-T19: the Prometheus client lives in internal/observability only; domain packages emit through
+          # their own ports (room.Metrics, hooks) and cmd/server connects the adapters.
+          files: ["**/*.go", "!**/internal/observability/**"]
+          deny:
+            - pkg: "github.com/prometheus/"
+              desc: "only internal/observability may import the Prometheus client"
         room-no-http:
           list-mode: lax
           files: ["**/internal/room/**"]
