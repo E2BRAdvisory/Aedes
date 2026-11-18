@@ -21,6 +21,7 @@ import { roomStore } from './roomStore';
 import { settingsStore } from './settingsStore';
 import { uiStore } from './uiStore';
 import { viewStore } from './viewStore'; // P5-T21
+import { transferStore } from './transferStore'; // P5-T04
 import { bindAnnouncements } from './liveAnnouncements'; // P5-T23
 import type { ChatBody, DCChatMsg } from '../core/signaling/protocol.gen';
 
@@ -42,6 +43,7 @@ export function resetRoomScopedStores(options: { keepRoom?: boolean } = {}): voi
   aiStore.getState().resetRoom();
   uiStore.getState().resetRoom();
   viewStore.getState().resetRoom(); // P5-T21
+  transferStore.getState().reset(); // P5-T04
   if (!options.keepRoom) roomStore.getState().resetRoom();
 }
 

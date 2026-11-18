@@ -1,0 +1,9 @@
+/* The wrapper adds no box: the grid layout of Spatium is untouched. */
+.sp-drop-root {
+  display: contents;
+}
+
+.sp-tile[data-drop-target] {
+  outline: var(--ae-focus-width, 2px) dashed var(--accent-primary);
+  outline-offset: -4px;
+}

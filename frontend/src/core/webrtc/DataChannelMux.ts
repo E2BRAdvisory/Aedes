@@ -385,6 +385,8 @@ interface ChannelState {
   reassemblies: Map<string, Reassembly>;
   reassemblyBytes: number;
   completed: string[];
+  /** P5-T04: `whenDrained` waiters, settled by `pump` (buffer at or below the low threshold) or rejected when the channel ends. */
+  drainWaiters: { resolve: () => void; reject: (e: MuxError) => void }[];
   remove: () => void;
 }
 
@@ -558,6 +560,52 @@ export class DataChannelMux {
     }
   }
 
+  /**
+   * P5-T04 (file-transfer pacing): the frame size a transfer to `peerId` may use, `min(64 KiB, maxMessageSize)` ([02] 7.4.2).
+   * `null` when the peer is unknown.
+   */
+  fileFrameBytes(peerId: string): number | null {
+    const peer = this.peers.get(peerId);
+    if (peer === undefined) return null;
+    return Math.min(DCFileDefaultFrameBytes, effectiveMaxMessageSize(peer.session.maxMessageSize));
+  }
+
+  /**
+   * P5-T04: resolves when the buffer of the channel (including what the mux still holds) is at or below the
+   * `bufferedAmountLowThreshold` (1 MiB), checked now and after every `bufferedamountlow`. Event driven, no polling. Rejects
+   * `MuxError` (`not_open`/`unknown_peer`, or `closed` when the channel ends first or `signal` aborts: the waiter is removed at once). The caller owns the stall timeout.
+   */
+  whenDrained(peerId: string, role: ChannelRole = 'file', signal?: AbortSignal): Promise<void> {
+    try {
+      const st = this.openChannel(peerId, role);
+      if (st.channel.bufferedAmount + st.queuedBytes <= BUFFERED_LOW_BYTES) return Promise.resolve();
+      if (signal?.aborted === true) throw new MuxError('closed', 'aborted');
+      return new Promise<void>((resolve, reject) => {
+        const waiter = { resolve, reject };
+        st.drainWaiters.push(waiter);
+        // an abandoned wait leaves no entry behind (and no listener on the signal)
+        signal?.addEventListener(
+          'abort',
+          () => {
+            const i = st.drainWaiters.indexOf(waiter);
+            if (i >= 0) st.drainWaiters.splice(i, 1);
+            reject(new MuxError('closed', 'aborted'));
+          },
+          { once: true },
+        );
+      });
+    } catch (e) {
+      return Promise.reject(toMuxError(e));
+    }
+  }
+
+  private settleDrained(st: ChannelState): void {
+    if (st.drainWaiters.length === 0 || st.channel.bufferedAmount + st.queuedBytes > BUFFERED_LOW_BYTES) return;
+    const waiters = st.drainWaiters;
+    st.drainWaiters = [];
+    for (const w of waiters) w.resolve();
+  }
+
   /** Sends one binary frame on channel 1 with backpressure (the file-transfer layer builds the 7.4.1 frame). */
   sendFileFrame(peerId: string, frame: ArrayBuffer | Uint8Array): Promise<void> {
     try {
@@ -616,6 +664,7 @@ export class DataChannelMux {
       reassemblies: new Map(),
       reassemblyBytes: 0,
       completed: [],
+      drainWaiters: [],
       remove: () => undefined,
     };
     const onOpen = (): void => {
@@ -675,6 +724,9 @@ export class DataChannelMux {
     st.queue = [];
     st.queuedBytes = 0;
     for (const q of queue) q.reject(new MuxError(reason));
+    const waiters = st.drainWaiters;
+    st.drainWaiters = [];
+    for (const w of waiters) w.reject(new MuxError(reason));
     if (st.peer.channels.collab === st) delete st.peer.channels.collab;
     if (st.peer.channels.file === st) delete st.peer.channels.file;
     if (wasOpen) this.emit({ type: 'close', peerId: st.peer.id, channel: st.role });
@@ -734,6 +786,7 @@ export class DataChannelMux {
   /** Hands queued frames to the channel while the buffer is below the high-water mark; otherwise waits for `bufferedamountlow`. */
   private pump(st: ChannelState): void {
     if (st.disposed || !st.open) return;
+    this.settleDrained(st);
     this.clearTimer(st.stallTimer);
     st.stallTimer = undefined;
     while (st.queue.length > 0) {

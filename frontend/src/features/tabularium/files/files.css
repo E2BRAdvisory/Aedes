@@ -1,0 +1,150 @@
+@import '../../../ui/base.css';
+
+.ae-dropzone {
+  position: relative;
+  block-size: 100%;
+}
+
+.ae-dropzone[data-dragging] {
+  outline: var(--ae-focus-width) dashed var(--accent-primary);
+  outline-offset: -4px;
+  background-color: var(--accent-primary-bg);
+}
+
+.ae-dropzone__hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  color: var(--text-primary);
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.ae-files {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.75rem;
+}
+
+.ae-files__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ae-files__target {
+  flex: 1;
+  min-inline-size: 8rem;
+}
+
+.ae-files__empty {
+  margin: 0;
+  padding: 1rem;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.ae-files__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ae-file {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-block: 0.625rem;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.ae-file__head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.ae-file__icon {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.ae-file__name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.ae-file__warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+  margin: 0;
+  color: var(--accent-warn);
+  font-size: 0.75rem;
+}
+
+.ae-file__meta,
+.ae-file__status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.ae-file__num {
+  font-family: var(--font-mono);
+}
+
+.ae-file__bar {
+  inline-size: 100%;
+  block-size: 0.375rem;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface-hover);
+  overflow: hidden;
+}
+
+.ae-file__bar::-webkit-progress-bar {
+  background-color: var(--bg-surface-hover);
+}
+
+.ae-file__bar::-webkit-progress-value {
+  background-color: var(--accent-primary);
+}
+
+.ae-file__bar::-moz-progress-bar {
+  background-color: var(--accent-primary);
+}
+
+.ae-file[data-status='completed'] .ae-file__status {
+  color: var(--accent-primary);
+}
+
+.ae-file[data-status='failed'] .ae-file__status,
+.ae-file[data-status='cancelled'] .ae-file__status,
+.ae-file[data-status='rejected'] .ae-file__status {
+  color: var(--accent-danger);
+}
+
+.ae-file__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.ae-file__actions:empty {
+  display: none;
+}

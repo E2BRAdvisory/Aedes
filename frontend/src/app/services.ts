@@ -32,6 +32,11 @@ import { createPushToTalk } from '../core/input/pushToTalk';
 import { createShortcutController, PTT_ACTION, SHORTCUT_DEFS, type ShortcutHandlers } from '../core/input/shortcuts';
 import { announce } from '../ui/announcer';
 import { playSound } from '../ui/sounds';
+import { DEFAULT_FILE_MAX_BYTES, FileTransfer, type AcceptResult, type FileTransferOptions, type SendRefusal } from '../core/webrtc/FileTransfer'; // P5-T04
+import type { DataChannelMux } from '../core/webrtc/DataChannelMux'; // P5-T04
+import type { SignalingClient as FileSignalingClient } from '../core/signaling/SignalingClient'; // P5-T04
+import { transferStore } from '../store/transferStore'; // P5-T04
+import { peersStore } from '../store/peersStore'; // P5-T04
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -1215,3 +1220,149 @@ export function acquireNetworkPanel(): () => void {
   };
 }
 // ---- end P5-T20 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T04: P2P file transfer (Tabularium Files tab, Spatium tile drop) -----------------------------------------------
+
+export type { AcceptResult, SaveMode, SendRefusal, TransferInfo, TransferStatus } from '../core/webrtc/FileTransfer';
+
+export interface FileSendSummary {
+  /** Transfers offered (one per recipient and file). */
+  started: number;
+  refused: SendRefusal[];
+}
+
+/** What the Files tab and the tile drop need. The default is inert; `buildFileTransfer` + `setFileTransfer` make it real. */
+export interface FileTransferCommands {
+  /** `peerId` given: that peer only (a private file); otherwise every other participant of the room. */
+  send(files: readonly File[], peerId?: string): FileSendSummary;
+  /** Call from the click handler: `toDisk` opens the save picker inside the gesture. */
+  accept(id: string, options?: { toDisk?: boolean }): Promise<AcceptResult>;
+  reject(id: string): void;
+  cancel(id: string): void;
+  save(id: string): boolean;
+  dismiss(id: string): void;
+  supportsDiskSave(): boolean;
+}
+
+const INERT_FILES: FileTransferCommands = {
+  send: () => ({ started: 0, refused: ['disabled'] }),
+  accept: () => Promise.resolve('failed'),
+  reject: () => undefined,
+  cancel: () => undefined,
+  save: () => false,
+  dismiss: () => undefined,
+  supportsDiskSave: () => false,
+};
+
+let fileTransferCommands: FileTransferCommands = INERT_FILES;
+
+export function getFileTransfer(): FileTransferCommands {
+  return fileTransferCommands;
+}
+
+/** Injection point (and test seam). Returns the previous commands; `null` restores the inert ones. */
+export function setFileTransfer(commands: FileTransferCommands | null): FileTransferCommands {
+  const previous = fileTransferCommands;
+  fileTransferCommands = commands ?? INERT_FILES;
+  return previous;
+}
+
+export interface FileTransferWiring {
+  /** Built with `fileMaxBytes: features.fileTransfer.maxBytes` of the welcome (the mux validates `file.offer.size` with it). */
+  mux: DataChannelMux;
+  bus: EventBus;
+  /** Signaling client for the `file.meta` / `file.abort` / `file.receive_abort` fallbacks (the relay codec seals `meta`). */
+  client: Pick<FileSignalingClient, 'send' | 'request'>;
+  /** Test seams of the engine (clock, picker, download...). */
+  options?: Partial<FileTransferOptions>;
+}
+
+export interface FileTransferHandle {
+  commands: FileTransferCommands;
+  /** Idempotent; also runs on `room.exit`. Releases listeners, timers, reads, writers and the rows of the store. */
+  dispose(): void;
+}
+
+/**
+ * Builds the file-transfer engine for one room visit and connects it to the bus (`file.meta`, `file.abort`,
+ * `file.receive_abort`, `room.peer.left`, `room.exit`), the signaling fallbacks and `transferStore`. The room wiring
+ * (P4-T19) calls `setFileTransfer(handle.commands)` and `handle.dispose()` next to the mesh engine.
+ */
+export function buildFileTransfer(wiring: FileTransferWiring): FileTransferHandle {
+  const { mux, bus, client } = wiring;
+  const features = () => roomStore.getState().serverInfo?.features.fileTransfer;
+  const swallow = (): void => undefined;
+  const engine = new FileTransfer({
+    transport: mux,
+    signal: {
+      announce: (transferId, meta, peerId) => {
+        client.request('file.meta', { transferId, meta }, { targetPeerId: peerId }).then(swallow, swallow);
+      },
+      abort: (transferId, peerId) => {
+        client.send('file.abort', { transferId }, { targetPeerId: peerId });
+      },
+      receiveAbort: (transferId, peerId) => {
+        client.send('file.receive_abort', { transferId }, { targetPeerId: peerId });
+      },
+    },
+    isEnabled: () => features()?.enabled ?? true,
+    getMaxBytes: () => features()?.maxBytes ?? DEFAULT_FILE_MAX_BYTES,
+    onChange: (info) => {
+      transferStore.getState().upsert(info);
+    },
+    onRemove: (id) => {
+      transferStore.getState().remove(id);
+    },
+    ...wiring.options,
+  });
+  let disposed = false;
+  const offs: (() => void)[] = [];
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    for (const off of offs.splice(0)) off();
+    engine.dispose();
+    transferStore.getState().reset();
+  };
+  offs.push(
+    bus.on('file.meta', (env) => {
+      if (env.senderId !== undefined) engine.onSignalMeta(env.senderId, env.payload.transferId, env.payload.meta);
+    }),
+    bus.on('file.abort', (env) => {
+      if (env.senderId !== undefined) engine.onSignalAbort(env.senderId, env.payload.transferId);
+    }),
+    bus.on('file.receive_abort', (env) => {
+      if (env.senderId !== undefined) engine.onSignalReceiveAbort(env.senderId, env.payload.transferId);
+    }),
+    bus.on('room.peer.left', (env) => {
+      engine.peerLeft(env.payload.peerId);
+    }),
+    bus.on('room.exit', dispose),
+  );
+  const commands: FileTransferCommands = {
+    send: (files, peerId) => {
+      const peers = peerId !== undefined ? [peerId] : [...peersStore.getState().peers.keys()];
+      const summary: FileSendSummary = { started: 0, refused: [] };
+      for (const file of files) {
+        const result = engine.send(file, peers, peerId !== undefined ? { private: true } : { private: false });
+        summary.started += result.transferIds.length;
+        for (const r of result.refused) if (!summary.refused.includes(r.reason)) summary.refused.push(r.reason);
+      }
+      return summary;
+    },
+    accept: (id, options) => engine.accept(id, options?.toDisk === true ? { toDisk: true } : {}),
+    reject: (id) => {
+      engine.reject(id);
+    },
+    cancel: (id) => {
+      engine.cancel(id);
+    },
+    save: (id) => engine.save(id),
+    dismiss: (id) => {
+      engine.dismiss(id);
+    },
+    supportsDiskSave: () => engine.supportsDiskSave(),
+  };
+  return { commands, dispose };
+}
+// ---- end P5-T04 ----------------------------------------------------------------------------------------------------
