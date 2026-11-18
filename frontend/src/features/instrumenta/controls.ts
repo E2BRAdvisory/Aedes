@@ -16,19 +16,33 @@ import { usePeersStore } from '../../store/peersStore';
  * alive for `getDisplayMedia`. Failures are swallowed here: the engine reports them as `media.notice` and the store
  * keeps the real state.
  */
-export function useBusyAction(): { busy: boolean; run: (action: () => Promise<void> | void, onSettled?: () => void) => boolean } {
+/**
+ * Commands in flight per control, shared by every hook instance: the button and its keyboard shortcut (P5-T23) are two
+ * instances and must not both run the same toggle.
+ */
+const SHARED_FLIGHT = new Set<string>();
+
+export function useBusyAction(key?: string): { busy: boolean; run: (action: () => Promise<void> | void, onSettled?: () => void) => boolean } {
   const [busy, setBusy] = useState(false);
   const flight = useRef(false);
   const mounted = useRef(true);
+  const released = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      // a command that never settles must not keep the control locked for the next instance (remount)
+      if (flight.current && key !== undefined) {
+        SHARED_FLIGHT.delete(key);
+        released.current = true;
+      }
     };
-  }, []);
+  }, [key]);
   const run = (action: () => Promise<void> | void, onSettled?: () => void): boolean => {
-    if (flight.current) return false;
+    if (flight.current || (key !== undefined && SHARED_FLIGHT.has(key))) return false;
     flight.current = true;
+    released.current = false;
+    if (key !== undefined) SHARED_FLIGHT.add(key);
     setBusy(true);
     let result: Promise<void>;
     try {
@@ -40,6 +54,7 @@ export function useBusyAction(): { busy: boolean; run: (action: () => Promise<vo
       .catch(() => undefined)
       .then(() => {
         flight.current = false;
+        if (key !== undefined && !released.current) SHARED_FLIGHT.delete(key);
         if (!mounted.current) return;
         onSettled?.();
         setBusy(false);
@@ -53,9 +68,9 @@ export function useBusyAction(): { busy: boolean; run: (action: () => Promise<vo
  * Toggle with an optimistic shown state: it flips at once and goes back to the store's state when the command
  * settles (so a failed command shows the real state again, a successful one already matches it).
  */
-export function useOptimisticToggle(actual: boolean): { shown: boolean; busy: boolean; toggle: (perform: (next: boolean) => Promise<void> | void) => void } {
+export function useOptimisticToggle(actual: boolean, key?: string): { shown: boolean; busy: boolean; toggle: (perform: (next: boolean) => Promise<void> | void) => void } {
   const [optimistic, setOptimistic] = useState<boolean | null>(null);
-  const { busy, run } = useBusyAction();
+  const { busy, run } = useBusyAction(key);
   const next = !(optimistic ?? actual);
   return {
     shown: optimistic ?? actual,
@@ -80,22 +95,32 @@ export function useMediaSupport(): MediaSupport {
 }
 
 export interface MicControl {
-  /** Microphone is live (started and not muted). */
+  /** What the user asked for: the microphone can talk (under push-to-talk: ready, not necessarily on the air). */
   on: boolean;
   busy: boolean;
   toggle: () => void;
 }
-export function useMicControl(): MicControl {
-  const actual = useMediaStore((s) => s.local.mic.stream !== null && s.local.mic.enabled);
-  const { shown, busy, toggle } = useOptimisticToggle(actual);
-  return { on: shown, busy, toggle: () => {
+export interface MicState extends MicControl {
+  /** Push-to-talk gate: `ready` (can talk, space released), `live` (on the air), `off` (push-to-talk not in use). */
+  ptt: 'off' | 'ready' | 'live';
+}
+/**
+ * The toggle acts on `wanted` (the user's choice), never on what is on the air: under push-to-talk the gate closes the
+ * microphone by itself, so "on the air" says nothing about what the next click should do.
+ */
+export function useMicControl(): MicState {
+  const actual = useMediaStore((s) => s.local.mic.stream !== null && s.micWanted);
+  const gate = useMediaStore((s) => s.ptt);
+  const { shown, busy, toggle } = useOptimisticToggle(actual, 'mic');
+  const ptt = !gate.enabled || !shown ? 'off' : gate.pressed ? 'live' : 'ready';
+  return { on: shown, busy, ptt, toggle: () => {
       toggle((next) => services.media.setMicEnabled(next));
     } };
 }
 
 export function useCamControl(): MicControl {
   const actual = useMediaStore((s) => s.local.cam.stream !== null && s.local.cam.enabled);
-  const { shown, busy, toggle } = useOptimisticToggle(actual);
+  const { shown, busy, toggle } = useOptimisticToggle(actual, 'cam');
   return { on: shown, busy, toggle: () => {
       toggle((next) => (next ? services.media.startCam() : services.media.stopCam()));
     } };
@@ -109,14 +134,14 @@ export interface ScreenControl {
 }
 export function useScreenControl(): ScreenControl {
   const sharing = useMediaStore((s) => s.local.screen.stream !== null);
-  const { busy, run } = useBusyAction();
+  const { busy, run } = useBusyAction('screen');
   // No optimistic state: the browser picker can stay open for a long time and cancelling it must not flash "sharing".
   return { sharing, busy, toggle: () => void run(() => (sharing ? services.media.stopScreen() : services.media.startScreen())) };
 }
 
 export function useHandControl(): MicControl {
   const actual = usePeersStore((s) => s.self?.status.hand ?? false);
-  const { shown, busy, toggle } = useOptimisticToggle(actual);
+  const { shown, busy, toggle } = useOptimisticToggle(actual, 'hand');
   return { on: shown, busy, toggle: () => {
       toggle((next) => services.room.raiseHand(next));
     } };

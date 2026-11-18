@@ -89,7 +89,8 @@ export interface LocalEvents {
 
   'media.devices': { devices: DeviceLists };
   'media.selected': { mic?: string | null; cam?: string | null; speaker?: string | null };
-  'media.local': { role: MediaRole; stream: MediaStream | null; enabled: boolean };
+  /** `enabled` = on the air; `wanted` (mic only) = what the user asked for. They differ only under push-to-talk. */
+  'media.local': { role: MediaRole; stream: MediaStream | null; enabled: boolean; wanted?: boolean };
   'media.permission': { kind: PermissionKind; state: PermissionState };
   'media.recording': { state: RecordingState; startedAt?: number; mime?: string };
   'media.ptt': { pressed: boolean };

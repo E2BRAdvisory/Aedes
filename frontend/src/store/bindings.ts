@@ -21,6 +21,7 @@ import { roomStore } from './roomStore';
 import { settingsStore } from './settingsStore';
 import { uiStore } from './uiStore';
 import { viewStore } from './viewStore'; // P5-T21
+import { bindAnnouncements } from './liveAnnouncements'; // P5-T23
 import type { ChatBody, DCChatMsg } from '../core/signaling/protocol.gen';
 
 export interface BindOptions {
@@ -28,6 +29,8 @@ export interface BindOptions {
   now?: () => number;
   /** P4-T17: media obligations on a received `moderation.*` (or a lazy getter of it). Without it only the notice is recorded. */
   moderation?: ModerationReceiver | (() => ModerationReceiver | null);
+  /** P5-T23: polite screen-reader announcements (`announceForScreenReaders` of app/services). Without it nothing is announced. */
+  announce?: (message: string) => void;
 }
 
 const bound = new WeakMap<object, () => void>();
@@ -260,7 +263,7 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
     media.getState().select(patch);
   });
   on('media.local', (p) => {
-    media.getState().setLocalTrack(p.role, p.stream, p.enabled);
+    media.getState().setLocalTrack(p.role, p.stream, p.enabled, p.wanted);
   });
   on('media.permission', (p) => {
     media.getState().setPermission(p.kind, p.state);
@@ -411,6 +414,7 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
   });
 
   offs.push(bindModerationReceipts(bus, options.moderation));
+  offs.push(bindAnnouncements(bus, options.announce ? { announce: options.announce } : {})); // P5-T23
 
   let unbound = false;
   const unbind = (): void => {

@@ -110,6 +110,10 @@ export interface Settings {
   roomBackgroundImage: string | null;
   shortcuts: boolean;
   keepButtonsVisible: boolean;
+  /** P5-T23: shortcut actions switched off one by one (`ShortcutDef.action` ids). */
+  disabledShortcuts: string[];
+  /** P5-T23: screen-reader announcements of joins, leaves, raised hands and chat messages. */
+  announcements: boolean;
   sounds: boolean;
   outputVolume: number; // 0..1
   initAudio: boolean; // init config: microphone on at join
@@ -154,6 +158,16 @@ const backgroundImage: Validator<string | null> = (v) => {
     return undefined;
   }
 };
+const SHORTCUT_ACTION_ID = /^[a-z][a-z0-9-]{0,23}$/;
+const shortcutActionList: Validator<string[]> = (v) => {
+  if (!Array.isArray(v) || v.length > 32) return undefined;
+  const out: string[] = [];
+  for (const item of v as unknown[]) {
+    if (typeof item !== 'string' || !SHORTCUT_ACTION_ID.test(item)) return undefined;
+    if (!out.includes(item)) out.push(item);
+  }
+  return out;
+};
 const deviceSelection: Validator<DeviceSelection> = (v) => {
   if (!isRecord(v)) return undefined;
   const id = nullableString(512);
@@ -183,6 +197,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   roomBackgroundImage: null,
   shortcuts: true,
   keepButtonsVisible: false,
+  disabledShortcuts: [],
+  announcements: true,
   sounds: true,
   outputVolume: 1,
   initAudio: true,
@@ -213,6 +229,8 @@ const VALIDATORS: { [K in SettingKey]: Validator<Settings[K]> } = {
   roomBackgroundImage: backgroundImage,
   shortcuts: bool,
   keepButtonsVisible: bool,
+  disabledShortcuts: shortcutActionList,
+  announcements: bool,
   sounds: bool,
   outputVolume: num(0, 1),
   initAudio: bool,
@@ -223,7 +241,7 @@ const VALIDATORS: { [K in SettingKey]: Validator<Settings[K]> } = {
 export const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS) as SettingKey[];
 
 function cloneDefaults(): Settings {
-  return { ...DEFAULT_SETTINGS, devices: { ...DEFAULT_SETTINGS.devices } };
+  return { ...DEFAULT_SETTINGS, disabledShortcuts: [], devices: { ...DEFAULT_SETTINGS.devices } };
 }
 
 function assign<K extends SettingKey>(target: Settings, key: K, value: Settings[K]): void {

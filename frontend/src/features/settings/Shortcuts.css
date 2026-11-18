@@ -1,0 +1,49 @@
+@import '../../ui/base.css';
+
+/* Shortcuts tab: tokens only, hairline rules, no shadows. */
+.sc {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+.sc__hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.sc__table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.sc__table th,
+.sc__table td {
+  padding: 0.5rem 0.5rem;
+  border-block-end: 1px solid var(--border-subtle);
+  text-align: start;
+  vertical-align: middle;
+}
+
+.sc__table th {
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: 0.75rem;
+}
+
+.sc__key {
+  display: inline-block;
+  min-inline-size: 1.75rem;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  text-align: center;
+}

@@ -27,6 +27,10 @@ import type { FieldSealer } from '../core/signaling/sealedFields';
 import { roomStore } from '../store/roomStore';
 import type { TrackChangePort } from '../core/media/types';
 import { createMeshEngine, type MeshEngine, type MeshEngineOptions } from '../core/webrtc/MeshController';
+import { createPushToTalk } from '../core/input/pushToTalk';
+import { createShortcutController, PTT_ACTION, SHORTCUT_DEFS, type ShortcutHandlers } from '../core/input/shortcuts';
+import { announce } from '../ui/announcer';
+import { playSound } from '../ui/sounds';
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -1006,3 +1010,137 @@ export function retryPeerConnection(peerId: string): void {
   meshCommands.retryPeer(peerId);
 }
 // ---- end P4-T09 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T23: keyboard shortcuts, push-to-talk ----------------------------------------------------------------------
+
+export type { ShortcutHandler, ShortcutHandlers, ShortcutPhase } from '../core/input/shortcuts';
+
+/** Polite screen-reader announcement through the application announcer; pass it to `bindStores(bus, { announce })`. */
+export function announceForScreenReaders(message: string): void {
+  announce(message);
+}
+
+/** One row of the shortcut table, as the settings panel lists it. */
+export interface ShortcutInfo {
+  /** The key (lower case letter). */
+  key: string;
+  /** Action id: `mic`, `cam`, `screen`, `hand`, `chat`, `settings`, `leave`, `record`, `emoji`, `shortcuts`, `whiteboard`, `editor`. */
+  action: string;
+}
+
+export function listShortcuts(): ShortcutInfo[] {
+  return SHORTCUT_DEFS.map((d) => ({ key: d.key, action: d.action }));
+}
+
+/**
+ * Microphone gate of push-to-talk, registered by the media wiring: `LocalMedia.pttPress(down)` (same track, `enabled`
+ * flips, nothing is created or renegotiated, so it is the same path with or without RNNoise) plus the
+ * `peer.status{audio}` publication. `setEnabled` mirrors the `pushToTalk` setting into `LocalMedia.setPushToTalk`.
+ */
+export interface PushToTalkCommands {
+  press(down: boolean): void;
+  setEnabled(enabled: boolean): void;
+}
+
+const INERT_PTT: PushToTalkCommands = { press: () => undefined, setEnabled: () => undefined };
+export const inputServices: { ptt: PushToTalkCommands } = { ptt: INERT_PTT };
+
+/** Injection point (and test seam). Returns the previous commands. */
+export function setPushToTalkCommands(commands: PushToTalkCommands | null): PushToTalkCommands {
+  const previous = inputServices.ptt;
+  inputServices.ptt = commands ?? INERT_PTT;
+  return previous;
+}
+
+export interface InputControllerOptions {
+  handlers?: ShortcutHandlers;
+  /** Master switch of the letter shortcuts. */
+  enabled?: boolean;
+  /** Actions switched off one by one. */
+  disabledActions?: readonly string[];
+  /** Push-to-talk setting. */
+  pushToTalk?: boolean;
+  /** Play the activation blip (the `sounds` setting is honoured by the player itself). Default true. */
+  blip?: boolean;
+  onError?: (action: string, error: unknown) => void;
+}
+
+export interface InputController {
+  setEnabled(enabled: boolean): void;
+  setDisabledActions(actions: readonly string[]): void;
+  setHandlers(handlers: ShortcutHandlers): void;
+  setPushToTalk(enabled: boolean): void;
+  isPushToTalkHeld(): boolean;
+  /** `pointerdown` of the microphone button (long press = push-to-talk). */
+  pointerDown(event: { button: number; pointerId: number }): void;
+  consumeClick(): boolean;
+  suppressContextMenu(): boolean;
+  releaseAll(): void;
+  dispose(): void;
+}
+
+/** Keyboard shortcuts and push-to-talk on one document listener pair. `dispose()` releases the microphone and removes the listeners. */
+export function createInputController(options: InputControllerOptions = {}): InputController {
+  let handlers: ShortcutHandlers = options.handlers ?? {};
+  let disabled = new Set<string>(options.disabledActions ?? []);
+  const shortcuts = createShortcutController({ enabled: options.enabled ?? true, ...(options.onError ? { onError: options.onError } : {}) });
+  const ptt = createPushToTalk({
+    press: (down) => {
+      inputServices.ptt.press(down);
+    },
+    ...(options.blip === false
+      ? {}
+      : {
+          blip: () => {
+            void playSound('blip');
+          },
+        }),
+    // the registry may still list the space bar as held after a release that did not come from it (modal, blur)
+    onRelease: () => {
+      shortcuts.releaseAll();
+    },
+  });
+  shortcuts.register(ptt.def);
+  const apply = (): void => {
+    shortcuts.setHandlers({ ...handlers, [PTT_ACTION]: ptt.keyHandler });
+  };
+  const applyDisabled = (): void => {
+    for (const def of SHORTCUT_DEFS) shortcuts.setActionEnabled(def.action, !disabled.has(def.action));
+  };
+  apply();
+  applyDisabled();
+  const setPtt = (on: boolean): void => {
+    ptt.setEnabled(on);
+    inputServices.ptt.setEnabled(on);
+  };
+  setPtt(options.pushToTalk ?? false);
+  return {
+    setEnabled: (on) => {
+      shortcuts.setEnabled(on);
+    },
+    setDisabledActions: (actions) => {
+      disabled = new Set(actions);
+      applyDisabled();
+    },
+    setHandlers: (next) => {
+      handlers = next;
+      apply();
+    },
+    setPushToTalk: setPtt,
+    isPushToTalkHeld: () => ptt.isHeld(),
+    pointerDown: (event) => {
+      ptt.pointerDown(event);
+    },
+    consumeClick: () => ptt.consumeClick(),
+    suppressContextMenu: () => ptt.suppressContextMenu(),
+    releaseAll: () => {
+      ptt.releaseAll();
+      shortcuts.releaseAll();
+    },
+    dispose: () => {
+      ptt.dispose();
+      shortcuts.dispose();
+    },
+  };
+}
+// ---- end P5-T23 ----------------------------------------------------------------------------------------------------

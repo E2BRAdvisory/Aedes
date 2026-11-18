@@ -79,3 +79,42 @@
     min-block-size: var(--ae-control-md);
   }
 }
+
+/* ---- P5-T23: dock position, auto-hide, push-to-talk -------------------------------------------------------------- */
+
+.ins-visibility {
+  inline-size: 100%;
+  transition:
+    opacity var(--ae-duration) ease,
+    transform var(--ae-duration) ease;
+}
+
+/* Top: the dock floats under Limen (56px); the room layout reserves the space (Layout / room route). */
+.ins-visibility[data-position='top'] {
+  position: fixed;
+  inset-block-start: 3.5rem;
+  inset-inline: 0;
+  z-index: 5;
+}
+
+/* Hidden: it stays focusable (Tab brings it back through focusin) but cannot be hit by the pointer. */
+.ins-visibility[data-hidden='true'] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(100%);
+}
+.ins-visibility[data-position='top'][data-hidden='true'] {
+  transform: translateY(-100%);
+}
+
+/* Push-to-talk held: Verde Ossidiana ring, in addition to the icon (never colour alone). */
+.ins-dock [data-ptt='held'] {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ins-visibility {
+    transition: none;
+  }
+}

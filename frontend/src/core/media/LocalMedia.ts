@@ -109,6 +109,8 @@ export class LocalMedia {
   private audio: AudioOptions;
   private devices: DeviceLists = emptyDeviceLists();
   private micWanted = true;
+  /** Last `wanted` published with `media.local`. */
+  private wantedEmitted = true;
   private ptt = { enabled: false, pressed: false };
   private readonly warnedBluetooth = new Set<string>();
   private screenActive = false;
@@ -261,7 +263,8 @@ export class LocalMedia {
     // an effect that is configured keeps the raw camera off the senders until its first processed frame (or its failure)
     const held = slot === 'cam' && track !== null && this.camProcessor?.holdsRaw?.() === true;
     if (!held) this.opts.onTrackChange(ROLE[slot], track);
-    this.bus.emit('media.local', { role: ROLE[slot], stream, enabled: track !== null && track.enabled });
+    if (slot === 'mic') this.wantedEmitted = this.micWanted;
+    this.bus.emit('media.local', { role: ROLE[slot], stream, enabled: track !== null && track.enabled, ...(slot === 'mic' ? { wanted: this.micWanted } : {}) });
     // the processor sees the raw track only after it was published (its own output replaces it later, on its schedule)
     if (slot === 'cam') {
       if (track === null) this.camProcessor?.detach();
@@ -401,12 +404,16 @@ export class LocalMedia {
     const s = this.slots.mic;
     if (this.isDisposed() || s.track === null) return;
     const enabled = this.micWanted && (!this.ptt.enabled || this.ptt.pressed);
-    if (s.track.enabled === enabled) return;
-    s.track.enabled = enabled;
-    // a disabled mic has nothing to measure: no 10 Hz work, level 0
-    if (enabled && s.stream !== null) void this.meter.attach(s.track, s.stream);
-    else this.meter.detach();
-    this.bus.emit('media.local', { role: 'mic', stream: s.stream, enabled });
+    const changed = s.track.enabled !== enabled;
+    if (!changed && this.wantedEmitted === this.micWanted) return;
+    if (changed) {
+      s.track.enabled = enabled;
+      // a disabled mic has nothing to measure: no 10 Hz work, level 0
+      if (enabled && s.stream !== null) void this.meter.attach(s.track, s.stream);
+      else this.meter.detach();
+    }
+    this.wantedEmitted = this.micWanted;
+    this.bus.emit('media.local', { role: 'mic', stream: s.stream, enabled, wanted: this.micWanted });
   }
 
   // ------------------------------------------------------------------------------------------------ acquisition

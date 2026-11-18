@@ -23,11 +23,13 @@ export interface MediaState {
   effects: { vbg: VbgMode; vbgImageId: string | null; noise: NoiseMode };
   recording: { state: RecordingState; startedAt: number | null; mime: string | null };
   ptt: { enabled: boolean; pressed: boolean };
+  /** What the user asked for with the mic toggle. `local.mic.enabled` is what is on the air: they differ only under push-to-talk, where the gate decides. */
+  micWanted: boolean;
   permissions: Record<PermissionKind, PermissionState>;
 
   setDevices(devices: DeviceLists): void;
   select(patch: Partial<MediaState['selected']>): void;
-  setLocalTrack(role: MediaRole, stream: MediaStream | null, enabled: boolean): void;
+  setLocalTrack(role: MediaRole, stream: MediaStream | null, enabled: boolean, wanted?: boolean): void;
   setEffect(effect: 'vbg', value: VbgMode, imageId?: string | null): void;
   setEffect(effect: 'noise', value: NoiseMode): void;
   setRecording(state: RecordingState, startedAt?: number | null, mime?: string | null): void;
@@ -47,6 +49,7 @@ const initial = () => ({
   effects: { vbg: 'off', vbgImageId: null, noise: 'off' } as MediaState['effects'],
   recording: { state: 'idle', startedAt: null, mime: null } as MediaState['recording'],
   ptt: { enabled: false, pressed: false },
+  micWanted: false,
   permissions: { audio: 'unknown', video: 'unknown', screen: 'unknown' } as Record<PermissionKind, PermissionState>,
 });
 
@@ -64,8 +67,11 @@ export const mediaStore = createStore<MediaState>()((set) => ({
       },
     }));
   },
-  setLocalTrack: (role, stream, enabled) => {
-    set((s) => ({ local: { ...s.local, [role]: { stream, enabled: stream !== null && enabled } } }));
+  setLocalTrack: (role, stream, enabled, wanted) => {
+    set((s) => ({
+      local: { ...s.local, [role]: { stream, enabled: stream !== null && enabled } },
+      micWanted: role === 'mic' ? stream !== null && (wanted ?? enabled) : s.micWanted,
+    }));
   },
   setEffect: ((effect: 'vbg' | 'noise', value: string, imageId?: string | null) => {
     set((s) =>
