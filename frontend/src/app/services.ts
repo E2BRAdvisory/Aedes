@@ -20,6 +20,11 @@ import { createBrowserImageCodec, VbgImageStore, type AddResult, type ImageSumma
 import { paintPreset, findPreset, PRESET_SIZE } from '../core/media/vbg/presets';
 import { VbgPipeline, type VbgMode } from '../core/media/vbg/VbgPipeline';
 import { settingsStore } from '../store/settingsStore';
+import { ClavisKey, parseClavisValue, readClavisFragment, storeClavis, type FragmentEnv } from '../core/crypto/clavis';
+import { createFingerprintAuth, type FingerprintAuth } from '../core/crypto/fingerprint';
+import { createSealingRelayCodec, type RelayCodec } from '../core/signaling/codec';
+import type { FieldSealer } from '../core/signaling/sealedFields';
+import { roomStore } from '../store/roomStore';
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -635,3 +640,307 @@ export function setNetworkPanelVisible(visible: boolean): void {
   networkPanelSink?.(visible);
 }
 // ---- P4-T11 ---- end
+
+// ---- P4-T18: #clavis relay E2EE and DTLS fingerprint attestation ---------------------------------------------------
+
+export type { FingerprintAuth } from '../core/crypto/fingerprint';
+export type { RelayCodec } from '../core/signaling/codec';
+
+/**
+ * What the UI may know about the room key: never the key, only its short fingerprint and counters.
+ *  - `off`: no `#clavis` in the link;
+ *  - `invalid`: the link carried a key that is not 32 base64url bytes; it was ignored and the room works without E2EE;
+ *  - `pending`: a key was captured but the relay codec is not installed yet (messages are held, never sent in clear);
+ *  - `error`: a key was expected but its derivation failed (no WebCrypto): sealable messages are REFUSED, not sent in
+ *    clear, and nothing is readable;
+ *  - `on`: the relay codec is installed and sealing (`fingerprint` is `xxxx xxxx xxxx xxxx`, to compare verbally).
+ */
+export interface ClavisSnapshot {
+  readonly status: 'off' | 'invalid' | 'pending' | 'error' | 'on';
+  readonly fingerprint: string | null;
+  /** Peers whose sealed fields carry another `kid` (or arrive in plaintext): "different key" badge. */
+  readonly differentKey: number;
+  /** Sealed fields with our `kid` that did not authenticate (tampered or moved): dropped silently and counted ([02] line 333). */
+  readonly unreadable: number;
+  /** Peers whose DTLS fingerprint attestation failed: terracotta "possible interception" banner. */
+  readonly mismatch: number;
+  /** False when the key could not be kept in `sessionStorage`: a reload or a login round trip turns E2EE off. */
+  readonly persisted: boolean;
+}
+
+const CLAVIS_OFF: ClavisSnapshot = { status: 'off', fingerprint: null, differentKey: 0, unreadable: 0, mismatch: 0, persisted: true };
+
+function browserFragmentEnv(): FragmentEnv {
+  let storage: Storage | null = null;
+  try {
+    storage = window.sessionStorage;
+  } catch {
+    storage = null;
+  }
+  return { location: window.location, history: window.history, storage };
+}
+
+/** Sealer used while a key is expected but missing: nothing is sealed, nothing opens (fail closed). */
+const NO_KEY: FieldSealer = {
+  seal: () => Promise.reject(new Error('clavis: the room key is not available, the message was not sent')),
+  open: () => Promise.resolve({ ok: false, reason: 'malformed' }),
+};
+
+/** The part of `SignalingClient` the service installs its codec on. */
+export interface RelayCodecTarget {
+  setRelayCodec(codec: RelayCodec | undefined): void;
+}
+
+/**
+ * Holder of the room key of this tab. `capture` is the only place that reads the fragment (INV-7); the key stays inside
+ * `ClavisKey` and is never put in a store, an event, a message or a log.
+ *
+ * Wiring (P4-T09 / signaling bootstrap), in this order and nothing else:
+ *  1. `capture` is already done by `Join` (and `main.tsx`) before any phase of the join flow; `adopt` by NewCall;
+ *  2. `clavisService.installRelayCodec(signalingClient)` BEFORE `connect()` (every session): it installs a codec that waits for
+ *     the key, seals/opens, and REFUSES sealable messages when the key is missing. It also publishes "active";
+ *  3. `new PeerSession({ ..., fpAuth: clavisService.fpAuthFor(selfId, remoteId) })` (`undefined` only without a key);
+ *  4. on `PeerSession` state `failed` with reason `fp_mismatch` call `noteFpMismatch(peerId)`; on `peer.left` call
+ *     `clearPeer(peerId)`; on room exit call `reset()` (`{forget:true}` also removes the copy in `sessionStorage`).
+ */
+export class ClavisService {
+  private key: ClavisKey | null = null;
+  private roomId: string | null = null;
+  /** A valid key was captured (derivation running, done or failed): from now on messages are sealed or refused. */
+  private expecting = false;
+  private failed = false;
+  private invalid = false;
+  private persisted = true;
+  private installed = false;
+  private current: ClavisSnapshot = CLAVIS_OFF;
+  private readonly listeners = new Set<() => void>();
+  private readonly differentPeers = new Set<string>();
+  private readonly mismatchPeers = new Set<string>();
+  private unreadable = 0;
+  private pending: Promise<void> = Promise.resolve();
+  private epoch = 0;
+  private codec: { key: ClavisKey | null; codec: RelayCodec } | null = null;
+
+  /**
+   * Reads and removes the fragment, then derives the keys. `mainRoomId` is the room of the URL, NEVER the id of a
+   * breakout sub-room: sub-rooms do not go through `capture` (they reuse the key of their main room, so the id stays
+   * the same and nothing changes). INVARIANT: the key belongs to the `mainRoomId` it was captured for. A call for a
+   * different room always switches room: the previous key leaves memory (its per-room copy in `sessionStorage` stays,
+   * for the way back) and the new room starts from its own fragment, else its own stored copy, else no key (`off`).
+   * With the same room and no fragment the key already held is kept (StrictMode, re-renders).
+   */
+  capture(mainRoomId: string | null, env: FragmentEnv = browserFragmentEnv()): Promise<void> {
+    const outcome = readClavisFragment(env, mainRoomId);
+    if (mainRoomId !== this.roomId) this.switchRoom(mainRoomId); // also aborts a derivation still running for the old room
+    if (outcome.status === 'absent') return this.pending;
+    if (outcome.status === 'invalid') {
+      if (!this.expecting) {
+        this.invalid = true;
+        this.publish();
+      }
+      return this.pending;
+    }
+    this.persisted = outcome.persisted;
+    return this.derive(outcome.bytes, mainRoomId);
+  }
+
+  /** NewCall: hands a freshly generated key to the service before navigating (the URL then never holds it). */
+  adopt(mainRoomId: string, clavis: string, env: FragmentEnv = browserFragmentEnv()): Promise<void> {
+    const bytes = parseClavisValue(clavis);
+    if (bytes === null) return this.pending;
+    if (mainRoomId !== this.roomId) this.switchRoom(mainRoomId);
+    this.persisted = storeClavis(env.storage, mainRoomId, bytes);
+    return this.derive(bytes, mainRoomId);
+  }
+
+  private switchRoom(mainRoomId: string | null): void {
+    this.reset();
+    this.roomId = mainRoomId;
+  }
+
+  private derive(bytes: Uint8Array<ArrayBuffer>, mainRoomId: string | null): Promise<void> {
+    if (mainRoomId === null) return this.pending;
+    this.expecting = true;
+    this.failed = false;
+    this.invalid = false;
+    const epoch = ++this.epoch;
+    this.pending = ClavisKey.derive(bytes, mainRoomId)
+      .then((key) => {
+        bytes.fill(0);
+        if (epoch !== this.epoch) {
+          key.dispose();
+          return;
+        }
+        this.key?.dispose();
+        this.key = key;
+        this.publish();
+      })
+      .catch(() => {
+        bytes.fill(0);
+        if (epoch === this.epoch) {
+          this.failed = true; // fail closed: see NO_KEY
+          this.publish();
+        }
+      });
+    this.publish();
+    return this.pending;
+  }
+
+  /** Resolves when the keys derived by the last capture are usable (or failed). Never rejects. */
+  ready(): Promise<void> {
+    return this.pending;
+  }
+
+  /**
+   * The key, only while it belongs to the current room: second barrier of the invariant. A mismatch (a bug elsewhere)
+   * reads as "no key", so every user of it fails closed instead of sealing with another room's key.
+   */
+  private keyNow(): ClavisKey | null {
+    const key = this.key;
+    return key !== null && key.mainRoomId === this.roomId ? key : null;
+  }
+
+  get active(): boolean {
+    return this.keyNow() !== null;
+  }
+
+  private codecNow(): RelayCodec {
+    const key = this.keyNow();
+    const cached = this.codec;
+    if (cached !== null && cached.key === key) return cached.codec;
+    const codec = createSealingRelayCodec(key ?? NO_KEY, {
+      onFailure: ({ reason, senderId }) => {
+        if (reason === 'other_key' || reason === 'plaintext') {
+          if (senderId !== undefined && !this.differentPeers.has(senderId) && this.differentPeers.size < 256) {
+            this.differentPeers.add(senderId);
+            this.publish();
+          }
+        } else if (reason === 'authentication') {
+          this.unreadable = Math.min(this.unreadable + 1, 9999);
+          this.publish();
+        }
+      },
+    });
+    this.codec = { key, codec };
+    return codec;
+  }
+
+  /**
+   * The relay codec, `undefined` only when no key was ever captured. When a key is expected the codec always exists: it
+   * waits for the derivation and, if the key is missing, refuses (never sends in clear) the types with sealable members.
+   */
+  relayCodec(): RelayCodec | undefined {
+    if (!this.expecting) return undefined;
+    return {
+      wrap: async (frame) => {
+        await this.pending;
+        const out = await this.codecNow().wrap?.(frame);
+        return out === undefined ? frame : out;
+      },
+      unwrap: async (msg) => {
+        await this.pending;
+        const out = await this.codecNow().unwrap?.(msg);
+        return out === undefined ? msg : out; // `null` (dropped) must stay `null`
+      },
+    };
+  }
+
+  /** Installs the codec on the signaling client and publishes "active" (only now is the relay really encrypted). */
+  installRelayCodec(client: RelayCodecTarget): void {
+    const codec = this.relayCodec();
+    client.setRelayCodec(codec);
+    this.installed = codec !== undefined;
+    this.publish();
+  }
+
+  /** `fpAuth` hook for the `PeerSession` of the pair; `undefined` only when no key was captured. Fails closed otherwise. */
+  fpAuthFor(selfId: string, remoteId: string): FingerprintAuth | undefined {
+    if (!this.expecting) return undefined;
+    const delegate = async (): Promise<FingerprintAuth | null> => {
+      await this.pending;
+      const key = this.keyNow();
+      return key === null ? null : createFingerprintAuth(key, selfId, remoteId);
+    };
+    return {
+      sign: async (sdp, kind) => {
+        const hook = await delegate();
+        if (hook === null) throw new Error('fpAuth: the room key is not available');
+        return hook.sign(sdp, kind);
+      },
+      verify: async (sdp, kind, fpAuth) => (await delegate())?.verify(sdp, kind, fpAuth) ?? false,
+    };
+  }
+
+  noteFpMismatch(peerId: string): void {
+    if (this.mismatchPeers.has(peerId) || this.mismatchPeers.size >= 256) return;
+    this.mismatchPeers.add(peerId);
+    this.publish();
+  }
+
+  clearPeer(peerId: string): void {
+    const different = this.differentPeers.delete(peerId);
+    const mismatch = this.mismatchPeers.delete(peerId);
+    if (different || mismatch) this.publish();
+  }
+
+  /** `#clavis=<key>` for "copy link"; empty without a key. Callers put it only in text the user copies. */
+  shareFragment(): string {
+    return this.keyNow()?.shareFragment() ?? '';
+  }
+
+  /** Forgets the key and every counter (room exit). `forget` also removes the copy kept for a reload of the tab. */
+  reset(options: { forget?: boolean } = {}): void {
+    this.epoch++;
+    if (options.forget === true && this.roomId !== null) {
+      try {
+        window.sessionStorage.removeItem(`aedes.clavis.${this.roomId}`);
+      } catch {
+        // storage unavailable: nothing to forget
+      }
+    }
+    this.key?.dispose();
+    this.key = null;
+    this.roomId = null;
+    this.codec = null;
+    this.expecting = false;
+    this.failed = false;
+    this.invalid = false;
+    this.persisted = true;
+    this.installed = false;
+    this.differentPeers.clear();
+    this.mismatchPeers.clear();
+    this.unreadable = 0;
+    this.pending = Promise.resolve();
+    this.publish();
+  }
+
+  getSnapshot = (): ClavisSnapshot => this.current;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  private publish(): void {
+    const key = this.keyNow();
+    let status: ClavisSnapshot['status'] = 'off';
+    if (this.expecting) status = this.failed ? 'error' : key !== null && this.installed ? 'on' : 'pending';
+    else if (this.invalid) status = 'invalid';
+    const next: ClavisSnapshot =
+      status === 'on' && key !== null
+        ? { status, fingerprint: key.fingerprint, differentKey: this.differentPeers.size, unreadable: this.unreadable, mismatch: this.mismatchPeers.size, persisted: this.persisted }
+        : { ...CLAVIS_OFF, status, persisted: this.persisted, mismatch: this.mismatchPeers.size };
+    const c = this.current;
+    if (next.status === c.status && next.fingerprint === c.fingerprint && next.differentKey === c.differentKey && next.unreadable === c.unreadable && next.mismatch === c.mismatch && next.persisted === c.persisted) return;
+    this.current = next;
+    const enabled = next.status === 'on';
+    const rs = roomStore.getState().clavis;
+    if (rs.enabled !== enabled || rs.fingerprint !== next.fingerprint) roomStore.getState().setClavis({ enabled, fingerprint: next.fingerprint });
+    for (const l of [...this.listeners]) l();
+  }
+}
+
+export const clavisService = new ClavisService();
+// ---- end P4-T18 ----------------------------------------------------------------------------------------------------

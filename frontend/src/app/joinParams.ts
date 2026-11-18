@@ -3,13 +3,13 @@
  * parameters declared in 04). Every value is untrusted input: it is validated against the patterns generated from the
  * backend (`protocol.gen.ts`) before it reaches a store, a request or the DOM; an invalid optional parameter is dropped.
  *
- * `token` (peer JWT) and `#clavis` are read here and nowhere else: the token leaves the address bar through
- * `stripTokenFromUrl` and is kept in memory by `joinToken.ts`; the key stays in memory (and the fragment).
+ * `token` (peer JWT) is read here and nowhere else: it leaves the address bar through `stripTokenFromUrl` and is kept
+ * in memory by `joinToken.ts`. The `#clavis` fragment is NOT read here (INV-7: `core/crypto/clavis.ts` is the only
+ * reader of `location.hash`, through `clavisService.capture`); the key never travels in `JoinParams`.
  * Neither is ever put in a query, a request body to the page server or a log line.
  */
 import {
   AvatarDataURLMaxLen,
-  Base64URL32Pattern,
   DisplayNameMaxLen,
   ReservedRoomIDs,
   RoomIDForbiddenSequence,
@@ -18,7 +18,6 @@ import {
 } from '../core/signaling/protocol.gen';
 
 const ROOM_ID_RE = new RegExp(RoomIDPattern);
-const CLAVIS_RE = new RegExp(Base64URL32Pattern);
 const RESERVED = new Set(ReservedRoomIDs.map((id) => id.toLowerCase()));
 const TOKEN_RE = /^[A-Za-z0-9._-]{1,4096}$/;
 const DATA_AVATAR_RE = /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -48,8 +47,6 @@ export interface JoinParams {
   durationSec?: number;
   /** Peer JWT: presented only to the connect-token endpoint. */
   token?: string;
-  /** Room key from `#clavis=`: in memory only. */
-  clavis?: string;
 }
 
 export type JoinParse = { ok: true; params: JoinParams } | { ok: false; reason: 'missing_room' | 'invalid_room' };
@@ -100,17 +97,11 @@ export function parseDuration(raw: string | null): number | undefined {
   return total >= 1 && total <= DURATION_MAX_SEC ? total : undefined;
 }
 
-export function parseClavis(hash: string): string | undefined {
-  const raw = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash).get('clavis');
-  return raw !== null && CLAVIS_RE.test(raw) ? raw : undefined;
-}
-
 /**
  * @param pathRoomId room id of `/join/<id>` (already decoded), or null for the query form
  * @param search `location.search`
- * @param hash `location.hash`
  */
-export function parseJoinParams(pathRoomId: string | null, search: string, hash = ''): JoinParse {
+export function parseJoinParams(pathRoomId: string | null, search: string): JoinParse {
   const query = new URLSearchParams(search);
   const rawRoom = pathRoomId ?? query.get('room');
   if (rawRoom === null || rawRoom === '') return { ok: false, reason: 'missing_room' };
@@ -128,8 +119,6 @@ export function parseJoinParams(pathRoomId: string | null, search: string, hash 
   if (duration !== undefined) params.durationSec = duration;
   const token = query.get('token');
   if (token !== null && TOKEN_RE.test(token)) params.token = token;
-  const clavis = parseClavis(hash);
-  if (clavis !== undefined) params.clavis = clavis;
   return { ok: true, params };
 }
 

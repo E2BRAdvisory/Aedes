@@ -1,0 +1,107 @@
+@import '../../ui/base.css';
+
+/* Limen widgets. Colours, radii and fonts: tokens only. State is also written out, never colour alone. */
+.ae-clavis {
+  position: relative;
+  display: inline-flex;
+}
+
+.ae-clavis__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: var(--ae-control-sm);
+  padding-inline: 0.625rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ae-clavis__chip:hover {
+  background-color: var(--bg-surface-hover);
+}
+
+.ae-clavis__chip:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+
+.ae-clavis__digits {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
+}
+
+.ae-clavis__state {
+  font-size: 0.75rem;
+  color: var(--accent-primary);
+}
+
+.ae-clavis[data-state='different_key'] .ae-clavis__chip {
+  border-color: var(--accent-warn);
+}
+
+.ae-clavis[data-state='different_key'] .ae-clavis__state {
+  color: var(--accent-warn);
+}
+
+.ae-clavis[data-state='mismatch'] .ae-clavis__chip {
+  border-color: var(--accent-danger);
+  background-color: var(--accent-danger-bg);
+}
+
+.ae-clavis[data-state='mismatch'] .ae-clavis__state {
+  color: var(--accent-danger);
+}
+
+.ae-clavis__panel {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  z-index: var(--ae-z-popover);
+  inline-size: 22rem;
+  max-inline-size: 90vw;
+  margin-block-start: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.ae-clavis__panel p {
+  margin: 0 0 0.5rem;
+}
+
+.ae-clavis__panel p:last-child {
+  margin-block-end: 0;
+}
+
+.ae-clavis__warning {
+  color: var(--accent-warn);
+}
+
+.ae-clavis__notice {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.ae-clavis__banner {
+  position: fixed;
+  inset-block-start: var(--header-height);
+  inset-inline: 0;
+  z-index: var(--ae-z-popover);
+  padding: 0.5rem 1rem;
+  border-block-end: 1px solid var(--accent-danger);
+  background-color: var(--accent-danger-bg);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+}
+
+.ae-clavis__notice--error {
+  color: var(--accent-danger);
+}

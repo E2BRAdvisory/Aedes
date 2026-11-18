@@ -9,7 +9,7 @@ import { Link } from '../Link';
 import { navigate, SKIP_WAIT_STATE, useLocationKey } from '../navigation';
 import { Page } from '../Page';
 import { setRecentRoom } from '../recentRoom';
-import { getPagesApi, webrtcSupport } from '../services';
+import { clavisService, getPagesApi, webrtcSupport } from '../services';
 import { Room } from './Room';
 import { Unsupported } from './Shell';
 import { WaitingRoom } from './WaitingRoom';
@@ -28,7 +28,13 @@ export function Join({ pathRoomId }: { pathRoomId: string | null }) {
   const { t } = useI18n();
   const key = useLocationKey();
   const search = key.includes('?') ? key.slice(key.indexOf('?')) : '';
-  const parsed = useMemo(() => parseJoinParams(pathRoomId, search, window.location.hash), [pathRoomId, search]);
+  const parsed = useMemo(() => {
+    const result = parseJoinParams(pathRoomId, search);
+    // P4-T18: the `#clavis` fragment leaves the address bar and goes into the key service before any phase, request or
+    // render of the flow (idempotent: StrictMode and re-renders find no fragment and keep the key)
+    if (result.ok) void clavisService.capture(result.params.roomId);
+    return result;
+  }, [pathRoomId, search]);
 
   // `/join` without a room: the server redirects to `/`; do the same for a client-side arrival.
   const missing = !parsed.ok && parsed.reason === 'missing_room';

@@ -4,6 +4,7 @@ import { EndState, ModerationControls, ModerationDialogs, Notices, useHasEndStat
 import { useI18n } from '../../i18n/react';
 import { useRoomStore, type RoomConnection } from '../../store/roomStore';
 import { Dock } from '../../features/instrumenta';
+import { ClavisFingerprint } from '../../features/limen';
 import type { JoinParams } from '../joinParams';
 import { clearJoinToken } from '../joinToken';
 import { navigate } from '../navigation';
@@ -68,6 +69,8 @@ export function Room({ request }: RoomProps) {
         <span className="ae-room__state" role="status">
           {statusLabel(connection)}
         </span>
+        {/* P4-T18 */}
+        <ClavisFingerprint />
         {/* P4-T17 */}
         <ModerationControls />
       </header>

@@ -23,6 +23,7 @@
  */
 import { SignalingRequestError } from './ack';
 import { isRecord, isRoomId, isUuidV7, normaliseErrorCode, S2C_PAYLOAD_CHECKS, utf8Length } from './payloads';
+import { openMessage, sealFrame, type FieldSealer, type SealingOptions } from './sealedFields';
 import {
   C2S_SPECS,
   EnvelopeMaxBytes,
@@ -49,6 +50,20 @@ export interface FrameParams {
 export interface RelayCodec {
   wrap?(frame: ClientToServer): ClientToServer | Promise<ClientToServer>;
   unwrap?(msg: ServerToClient): ServerToClient | null | Promise<ServerToClient | null>;
+}
+
+/**
+ * The `RelayCodec` of a room with `#clavis` (P4-T18): `wrap` seals the E2EE-eligible members of every outbound frame
+ * (and throws, so nothing is sent, when one cannot be sealed); `unwrap` opens the members of every inbound message,
+ * validates the plaintext with the receiving-side rules and drops the message (`null`) when it cannot be opened.
+ * Types without sealed members pass through untouched. Without a clavis no codec is installed and nothing changes.
+ * The key never reaches this file: it sits behind `FieldSealer` (see `sealedFields.ts` for the member table).
+ */
+export function createSealingRelayCodec(sealer: FieldSealer, options: SealingOptions = {}): RelayCodec {
+  return {
+    wrap: (frame) => sealFrame(frame, sealer),
+    unwrap: (msg) => openMessage(msg, sealer, options),
+  };
 }
 
 // ---- ids --------------------------------------------------------------------------------------------------------

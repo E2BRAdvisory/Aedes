@@ -7,9 +7,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { buildFrame, decodeFrame, serializeFrame, uuidV7 } from './codec';
+import { ClavisKey } from '../crypto/clavis';
+import { buildFrame, createSealingRelayCodec, decodeFrame, serializeFrame, uuidV7, type RelayCodec } from './codec';
+import { WB_LISTS, type FieldFailureInfo } from './sealedFields';
 import { S2C_PAYLOAD_CHECKS, SHAPE_ONLY_TYPES, codePointLength, utf8Length, validationLevel } from './payloads';
-import { C2S_SPECS, S2C_SPECS, type C2SMessageType, type S2CMessageType } from './protocol.gen';
+import { C2S_SPECS, S2C_SPECS, type C2SMessageType, type ClientToServer, type S2CMessageType, type ServerToClient } from './protocol.gen';
 
 const GOLDEN = join(import.meta.dirname, '../../../../backend/internal/protocol/testdata/golden');
 const ID = '0190a5c2-7e00-7000-8000-0000000000a1';
@@ -353,5 +355,255 @@ describe('structures the bindings consume are validated in full', () => {
       expect(decodeFrame(JSON.stringify({ ...f, senderId: self }), { selfPeerId: self }).ok, `${t} from ourselves`).toBe(false);
       expect(decodeFrame(JSON.stringify({ ...f, targetPeerId: '0190a5c2-7e00-7000-8000-00000000f0aa' }), { selfPeerId: self }).ok, `${t} for someone else`).toBe(false);
     }
+  });
+});
+
+// ---- #clavis: seal and open hook (P4-T18) ---------------------------------------------------------------------------------
+
+describe('createSealingRelayCodec', () => {
+  const RAW = Uint8Array.from({ length: 32 }, (_, i) => i);
+  const ROOM = 'ae-room-1';
+  const OBJ = 'obj-1';
+  const frame = (type: string, payload: unknown, id = ID): ClientToServer => ({ id, type, payload, timestamp: 1 }) as unknown as ClientToServer;
+  /** What the server delivers: the same envelope plus the sender stamp. */
+  const deliver = (f: ClientToServer, extra: Record<string, unknown> = {}): ServerToClient => ({ ...f, senderId: PEER, ...extra }) as unknown as ServerToClient;
+  const body = (m: ServerToClient | ClientToServer | null): Record<string, unknown> => (m?.payload ?? {}) as unknown as Record<string, unknown>;
+  const mk = async (raw = RAW) => ClavisKey.derive(raw, ROOM);
+  const setup = async () => {
+    const key = await mk();
+    const failures: FieldFailureInfo[] = [];
+    const codec = createSealingRelayCodec(key, { onFailure: (i) => failures.push(i) });
+    return { key, codec, failures };
+  };
+  const roundTrip = async (codec: RelayCodec, f: ClientToServer, extra: Record<string, unknown> = {}) => {
+    const wrapped = await codec.wrap?.(f);
+    return { wrapped, opened: await codec.unwrap?.(deliver(wrapped as ClientToServer, extra)) };
+  };
+
+  const POINT = { x: 0.25, y: 0.5 };
+  const samples: [string, Record<string, unknown>, string, Record<string, unknown>][] = [
+    ['chat.relay', { body: { msgId: PEER, text: 'ciao **mondo**', kind: 'text', private: false } }, 'body', {}],
+    ['caption.relay', { body: { text: 'hello there', final: true, lang: 'en', at: 12 } }, 'body', {}],
+    ['wb.object.upsert', { objectId: OBJ, object: { type: 'rect', left: 1, top: 2, width: 3, height: 4, fill: '#ff0000' } }, 'object', {}],
+    ['annotate.stroke', { screenOwnerId: PEER, stroke: { points: [POINT], tool: 'pen', color: '#112233', width: 0.01 }, end: false }, 'stroke', {}],
+    ['annotate.laser', { screenOwnerId: PEER, point: POINT, end: false }, 'point', {}],
+    ['annotate.shape.create', { screenOwnerId: PEER, annotationId: 'a1', shape: { tool: 'arrow', color: '#112233', width: 0.01, points: [POINT, { x: 0.5, y: 0.5 }] } }, 'shape', {}],
+    ['annotate.shape.move', { screenOwnerId: PEER, annotationId: 'a1', points: [POINT, { x: 0.75, y: 0.5 }] }, 'points', {}],
+    [
+      'annotate.text.create',
+      {
+        screenOwnerId: PEER,
+        annotationId: 'a2',
+        text: { text: 'note', x: 0.1, y: 0.2, color: '#112233', fontSize: 16, bold: false, italic: true, underline: false, strikethrough: false, boxWidth: 0.3, textAlign: 'left', backgroundColor: 'transparent', rotation: 0 },
+      },
+      'text',
+      {},
+    ],
+    ['annotate.text.move', { screenOwnerId: PEER, annotationId: 'a2', pos: POINT }, 'pos', {}],
+    ['file.meta', { transferId: 'a'.repeat(32), meta: { name: 'plan.pdf', size: 1234, mime: 'application/pdf', sha256: true } }, 'meta', {}],
+    ['geo.grant', { requestId: PEER, position: { lat: 45.5, lon: 9.1, accuracy: 12, altitude: 120, timestamp: 1700000000000 } }, 'position', {}],
+  ];
+
+  it.each(samples)('%s: the member is sealed on the way out and opens to the same value', async (type, payload, member) => {
+    const { codec } = await setup();
+    const original = JSON.parse(JSON.stringify(payload)) as Record<string, unknown>;
+    const { wrapped, opened } = await roundTrip(codec, frame(type, payload));
+    const w = body(wrapped ?? null);
+    expect(w[member]).toMatchObject({ enc: 'A256GCM', kid: expect.stringMatching(/^[0-9a-f]{8}$/) as unknown });
+    for (const k of Object.keys(payload)) if (k !== member) expect(w[k]).toEqual(payload[k]); // structural members stay plaintext
+    expect(JSON.stringify(wrapped)).not.toContain('"ciao');
+    expect(payload).toEqual(original); // the caller's object is untouched
+    expect(body(opened ?? null)).toEqual(payload);
+  });
+
+  it('the wrapper passes the structural decode of the client (and what the server checks)', async () => {
+    const { codec } = await setup();
+    for (const i of [0, 1]) {
+      const [type, payload] = samples[i] as (typeof samples)[number];
+      const wrapped = (await codec.wrap?.(frame(type, payload))) as ClientToServer;
+      const raw = JSON.stringify({ ...wrapped, senderId: PEER });
+      const decoded = decodeFrame(raw);
+      expect(decoded.ok, JSON.stringify(decoded)).toBe(true);
+    }
+  });
+
+  it('types without sealed members are returned as they are', async () => {
+    const { codec } = await setup();
+    const f = frame('poll.vote', { pollId: PEER, option: 1 });
+    expect(await codec.wrap?.(f)).toBe(f);
+    const m = deliver(frame('poll.update', { poll: {} }));
+    expect(await codec.unwrap?.(m)).toBe(m);
+  });
+
+  it('a sealed message moved to another envelope id, kind, annotation or object does not open', async () => {
+    const { codec, failures } = await setup();
+    const wrapped = (await codec.wrap?.(frame('chat.relay', samples[0]?.[1] ?? {}))) as ClientToServer;
+    expect(await codec.unwrap?.(deliver({ ...wrapped, id: PEER }))).toBeNull(); // another message slot
+    expect(await codec.unwrap?.(deliver({ ...wrapped, type: 'caption.relay' } as ClientToServer))).toBeNull(); // another kind
+    expect(failures.map((f) => f.reason)).toEqual(['authentication', 'authentication']);
+    expect(failures[0]).toEqual({ reason: 'authentication', type: 'chat.relay', senderId: PEER });
+
+    const ann = (await codec.wrap?.(frame('annotate.shape.create', samples[5]?.[1] ?? {}))) as ClientToServer;
+    const moved = { ...ann, payload: { ...body(ann), annotationId: 'a9' } } as ClientToServer;
+    expect(await codec.unwrap?.(deliver(moved))).toBeNull();
+    const obj = (await codec.wrap?.(frame('wb.object.upsert', samples[2]?.[1] ?? {}))) as ClientToServer;
+    expect(await codec.unwrap?.(deliver({ ...obj, payload: { ...body(obj), objectId: 'obj-2' } } as ClientToServer))).toBeNull();
+  });
+
+  it('another key is reported as "other_key" with the sender; plaintext in a clavis room is refused', async () => {
+    const { codec, failures } = await setup();
+    const stranger = createSealingRelayCodec(await mk(Uint8Array.from({ length: 32 }, (_, i) => 99 + i)));
+    const theirs = (await stranger.wrap?.(frame('chat.relay', samples[0]?.[1] ?? {}))) as ClientToServer;
+    expect(await codec.unwrap?.(deliver(theirs))).toBeNull();
+    expect(await codec.unwrap?.(deliver(frame('chat.relay', samples[0]?.[1] ?? {})))).toBeNull();
+    expect(failures.map((f) => f.reason)).toEqual(['other_key', 'plaintext']);
+    expect(failures.every((f) => f.senderId === PEER)).toBe(true);
+  });
+
+  it('a tampered ciphertext or a malformed wrapper is dropped, never thrown, with no partial content', async () => {
+    const { codec } = await setup();
+    const wrapped = (await codec.wrap?.(frame('chat.relay', samples[0]?.[1] ?? {}))) as ClientToServer;
+    const sealed = body(wrapped)['body'] as { ct: string };
+    const flipped = { ...sealed, ct: `${sealed.ct.startsWith('A') ? 'B' : 'A'}${sealed.ct.slice(1)}` };
+    for (const bad of [flipped, { enc: 'A256GCM' }, 'text', null, []]) {
+      const m = deliver({ ...wrapped, payload: { body: bad } } as ClientToServer);
+      await expect(codec.unwrap?.(m)).resolves.toBeNull();
+    }
+  });
+
+  it('the plaintext of an opened field passes the receiving-side validators (same limits as the unencrypted form)', async () => {
+    const { key, codec, failures } = await setup();
+    const sealedBy = async (type: string, binding: string, member: string, value: unknown, kind: 'chat' | 'wb' | 'annotate' | 'file' | 'geo' | 'caption', extra: Record<string, unknown> = {}) =>
+      deliver(frame(type, { ...extra, [member]: await key.seal(kind, binding, value, 600 << 10) }));
+    const ownerAnn = `${PEER}:a1`;
+    const bad: ServerToClient[] = [
+      await sealedBy('chat.relay', ID, 'body', { msgId: PEER, text: '', kind: 'text', private: false }, 'chat'),
+      await sealedBy('chat.relay', ID, 'body', { msgId: PEER, text: 'x'.repeat(4001), kind: 'text', private: false }, 'chat'),
+      await sealedBy('chat.relay', ID, 'body', { msgId: PEER, text: 'x', kind: 'gif', private: false }, 'chat'),
+      await sealedBy('chat.relay', ID, 'body', { msgId: 'nope', text: 'x', kind: 'text', private: false }, 'chat'),
+      await sealedBy('caption.relay', ID, 'body', { text: 'x', final: 'yes', at: 1 }, 'caption'),
+      await sealedBy('wb.object.upsert', OBJ, 'object', { type: 'script' }, 'wb', { objectId: OBJ }),
+      await sealedBy('wb.object.upsert', OBJ, 'object', { type: 'rect', fill: 'javascript:alert(1)' }, 'wb', { objectId: OBJ }),
+      await sealedBy('wb.object.upsert', OBJ, 'object', { type: 'image', src: 'https://127.0.0.1/x.png' }, 'wb', { objectId: OBJ }),
+      await sealedBy('wb.object.upsert', OBJ, 'object', { type: 'rect', n: 1e16 }, 'wb', { objectId: OBJ }),
+      await sealedBy('annotate.laser', PEER, 'point', { x: 2, y: 0 }, 'annotate', { screenOwnerId: PEER, end: false }),
+      await sealedBy('annotate.shape.create', ownerAnn, 'shape', { tool: 'laser', color: '#112233', width: 0.01, points: [POINT, POINT] }, 'annotate', { screenOwnerId: PEER, annotationId: 'a1' }),
+      await sealedBy('annotate.shape.create', ownerAnn, 'shape', { tool: 'pencil', color: '#112233', width: 0.01, points: [POINT] }, 'annotate', { screenOwnerId: PEER, annotationId: 'a1' }),
+      await sealedBy('file.meta', 'a'.repeat(32), 'meta', { name: '../etc/passwd', size: 1, mime: 'text/plain' }, 'file', { transferId: 'a'.repeat(32) }),
+      await sealedBy('file.meta', 'a'.repeat(32), 'meta', { name: 'ok.txt', size: 0, mime: 'text/plain' }, 'file', { transferId: 'a'.repeat(32) }),
+      await sealedBy('geo.grant', PEER, 'position', { lat: 91, lon: 0, accuracy: 1, timestamp: 1 }, 'geo', { requestId: PEER }),
+    ];
+    for (const m of bad) expect(await codec.unwrap?.(m), `${m.type} ${JSON.stringify(Object.values(m.payload)[0]).slice(0, 40)}`).toBeNull();
+    expect(failures.map((f) => f.reason)).toEqual(bad.map(() => 'invalid'));
+  });
+
+  it('opened text is normalised and the whiteboard object is sanitised', async () => {
+    const { key, codec } = await setup();
+    const chat = deliver(frame('chat.relay', { body: await key.seal('chat', ID, { msgId: PEER, text: '  a​b\u0007c  ', kind: 'text', private: false }, 16 << 10) }));
+    expect(((body(await (codec.unwrap?.(chat) ?? null))['body'] ?? {}) as { text: string }).text).toBe('abc');
+    const wb = deliver(frame('wb.object.upsert', { objectId: OBJ, object: await key.seal('wb', OBJ, { type: 'group', authorId: 'x', version: 9, wbId: 'y', objects: [{ type: 'text', text: 'hi​' }] }, 512 << 10) }));
+    expect(body((await codec.unwrap?.(wb)) ?? null)['object']).toEqual({ type: 'group', objects: [{ type: 'text', text: 'hi' }] });
+  });
+
+  it('structure bounds are enforced on the opened JSON (depth)', async () => {
+    const { key, codec } = await setup();
+    let deep: unknown = { type: 'rect' };
+    for (let i = 0; i < 30; i++) deep = { type: 'group', objects: [deep] };
+    const m = deliver(frame('wb.object.upsert', { objectId: OBJ, object: await key.seal('wb', OBJ, deep, 512 << 10) }));
+    expect(await codec.unwrap?.(m)).toBeNull();
+  });
+
+  it('a snapshot drops only the objects it cannot open; the others come through', async () => {
+    const { key, codec, failures } = await setup();
+    const stranger = await mk(Uint8Array.from({ length: 32 }, (_, i) => 7 + i));
+    const obj = (id: string, k: ClavisKey) => k.seal('wb', id, { type: 'rect', left: id.length }, 512 << 10).then((object) => ({ objectId: id, object, version: 1, authorId: PEER, authorName: 'A' }));
+    const objects = [await obj('o1', key), await obj('o2', stranger), await obj('o3', key)];
+    const m = deliver(frame('wb.snapshot', { snapshotId: 's', version: 3, part: 1, parts: 1, objects }));
+    const out = body((await codec.unwrap?.(m)) ?? null);
+    expect((out['objects'] as { objectId: string; object: unknown }[]).map((o) => [o.objectId, o.object])).toEqual([
+      ['o1', { type: 'rect', left: 2 }],
+      ['o3', { type: 'rect', left: 2 }],
+    ]);
+    expect(failures.map((f) => f.reason)).toEqual(['other_key']);
+    expect((m.payload as unknown as { objects: unknown[] }).objects).toHaveLength(3); // input untouched
+  });
+
+  it('room.joined: stored annotations are opened, an unreadable one is dropped, everything else is kept', async () => {
+    const { key, codec } = await setup();
+    const shape = { tool: 'pencil', color: '#112233', width: 0.01, points: [POINT, POINT] };
+    const good = { screenOwnerId: PEER, annotationId: 'a1', drawerId: PEER, shape: await key.seal('annotate', `${PEER}:a1`, shape, 160 << 10) };
+    const moved = { screenOwnerId: PEER, annotationId: 'a2', drawerId: PEER, shape: good.shape };
+    const joined = deliver(frame('room.joined', { annotations: { disabled: [], shapes: [good, moved], texts: [] }, other: 1 }));
+    const out = body((await codec.unwrap?.(joined)) ?? null);
+    expect((out['annotations'] as { shapes: { annotationId: string; shape: unknown }[] }).shapes).toEqual([{ screenOwnerId: PEER, annotationId: 'a1', drawerId: PEER, shape }]);
+    expect(out['other']).toBe(1);
+    const plain = deliver(frame('room.joined', { annotations: { disabled: [], shapes: [], texts: [] } }));
+    expect(await codec.unwrap?.(plain)).toBe(plain);
+  });
+
+  it('wrap refuses (nothing is sent) a field over the limit of its type, a pre-sealed field and a missing binding', async () => {
+    const { codec } = await setup();
+    await expect(codec.wrap?.(frame('chat.relay', { body: { msgId: PEER, text: 'x'.repeat(20000), kind: 'text', private: false } }))).rejects.toThrow('size limit');
+    await expect(codec.wrap?.(frame('caption.relay', { body: { text: 'x'.repeat(9000), final: true, at: 1 } }))).rejects.toThrow('size limit');
+    await expect(codec.wrap?.(frame('geo.grant', { position: { lat: 1 } }))).rejects.toThrow('binding');
+    const once = (await codec.wrap?.(frame('geo.grant', { requestId: PEER, position: { lat: 1 } }))) as ClientToServer;
+    await expect(codec.wrap?.(once)).rejects.toThrow('already sealed');
+  });
+
+  it('a shape with 2048 points fits the 160 KiB limit sealed', async () => {
+    const { codec } = await setup();
+    const points = Array.from({ length: 2048 }, (_, i) => ({ x: (0.1234567890123456 * ((i % 8) + 1)) / 9, y: 0.9876543210987654 / (1 + (i % 9)) }));
+    const f = frame('annotate.shape.create', { screenOwnerId: PEER, annotationId: 'a1', shape: { tool: 'pencil', color: '#112233', width: 0.01, points } });
+    const { wrapped, opened } = await roundTrip(codec, f);
+    expect(opened).not.toBeNull();
+    expect(JSON.stringify(wrapped).length).toBeLessThan(C2S_SPECS['annotate.shape.create'].maxBytes);
+    expect(() => serializeFrame(wrapped as ClientToServer)).not.toThrow();
+  });
+
+  it('decodeFrame + unwrap on a sealed chat relay delivers the plaintext body', async () => {
+    const { codec } = await setup();
+    const wrapped = (await codec.wrap?.(frame('chat.relay', samples[0]?.[1] ?? {}))) as ClientToServer;
+    const decoded = decodeFrame(JSON.stringify({ ...wrapped, senderId: PEER }));
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) expect(body((await codec.unwrap?.(decoded.msg)) ?? null)['body']).toEqual((samples[0]?.[1] ?? {})['body']);
+  });
+
+  it('a whiteboard object cannot reach the prototype chain through __proto__, constructor or prototype', async () => {
+    const { key, codec } = await setup();
+    const hostile = JSON.parse('{"type":"group","__proto__":{"polluted":1},"constructor":{"prototype":{"x":1}},"prototype":1,"objects":[{"type":"rect","__proto__":{"polluted":2}}],"nested":{"__proto__":{"polluted":3},"ok":1}}') as unknown;
+    const m = deliver(frame('wb.object.upsert', { objectId: OBJ, object: await key.seal('wb', OBJ, hostile, 512 << 10) }));
+    const out = body((await codec.unwrap?.(m)) ?? null)['object'] as Record<string, unknown>;
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+    expect(Object.keys(out).sort()).toEqual(['nested', 'objects', 'type']);
+    expect(Object.getPrototypeOf(out['nested'])).toBe(Object.prototype);
+    expect(Object.keys(out['nested'] as object)).toEqual(['ok']);
+    expect(Object.keys((out['objects'] as object[])[0] ?? {})).toEqual(['type']);
+  });
+
+  it('a body that overflows the depth budget is refused on the decrypted text, and only that entry of a snapshot', async () => {
+    const { key, codec, failures } = await setup();
+    let deep: unknown = { type: 'rect' };
+    for (let i = 0; i < 30; i++) deep = { type: 'group', objects: [deep] };
+    const o = async (id: string, v: unknown) => ({ objectId: id, object: await key.seal('wb', id, v, 512 << 10), version: 1, authorId: PEER, authorName: 'A' });
+    const m = deliver(frame('wb.snapshot', { snapshotId: 's', version: 1, part: 1, parts: 1, objects: [await o('ok', { type: 'rect' }), await o('deep', deep)] }));
+    const out = body((await codec.unwrap?.(m)) ?? null)['objects'] as { objectId: string }[];
+    expect(out.map((x) => x.objectId)).toEqual(['ok']);
+    expect(failures.map((f) => f.reason)).toEqual(['too_large']);
+  });
+});
+
+describe('wb plaintext lists match the Go source', () => {
+  const go = readFileSync(join(import.meta.dirname, '../../../../backend/internal/protocol/wb.go'), 'utf8');
+  const listOf = (name: string): string[] => {
+    const m = new RegExp(`${name} = (?:\\[\\]string)?\\{([^}]*)\\}`).exec(go) ?? new RegExp(`var ${name} = \\[\\]string\\{([^}]*)\\}`).exec(go);
+    if (m === null) throw new Error(`${name} not found in wb.go`);
+    return [...(m[1] ?? '').matchAll(/"([^"]*)"/g)].map((x) => x[1] ?? '');
+  };
+  it('WbObjectTypes, WbNestedTypes, WbReservedKeys and the loadable scheme prefixes are identical', () => {
+    expect([...WB_LISTS.types]).toEqual(listOf('WbObjectTypes'));
+    expect([...WB_LISTS.nestedLower]).toEqual(listOf('WbNestedTypes').map((t) => t.toLowerCase()));
+    expect([...WB_LISTS.reserved]).toEqual(listOf('WbReservedKeys'));
+    expect([...WB_LISTS.loadable]).toEqual(listOf('loadableSchemePrefixes'));
   });
 });

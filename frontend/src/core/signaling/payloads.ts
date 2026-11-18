@@ -281,7 +281,7 @@ const limits: Check = (v, p) => {
   return null;
 };
 
-const chatBody: Check = (v, p) => {
+export const chatBody: Check = (v, p) => {
   const bad = obj(
     { msgId: peerId, text: str({ min: 1, max: ChatTextMaxLen }), kind: oneOf('text', 'gif', 'file_ref', 'ai'), private: bool },
     { replyTo: peerId, gifUrl: pred(isSafeHttpsUrl, { max: URLMaxLen }) },

@@ -8,7 +8,7 @@ import { clearJoinToken } from './joinToken';
 import { navigate, syncLocation } from './navigation';
 import type { LoginResult, PagesApi, RoomActivity, RoomCheck } from './pagesApi';
 import { nextDelayMs, WAITING_POLL_MS, WAITING_REDIRECT_MS, WAITING_REQUEST_TIMEOUT_MS } from './routes/WaitingRoom';
-import { setPagesApi, setRoomSession, type RoomSession } from './services';
+import { clavisService, setPagesApi, setRoomSession, type RoomSession } from './services';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -156,13 +156,17 @@ describe('Join flow', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  it('removes the token from the address bar, keeping query and #clavis, and keeps it for the tab', async () => {
+  it('removes the token from the address bar keeping the query, takes #clavis into the key service, and keeps the token for the tab', async () => {
     const api = fakeApi('inactive');
     setPagesApi(api);
     await renderAt(`/join?room=demo&token=aa.bb.cc&name=Al#clavis=${KEY}`);
     expect(window.location.search).toBe('?room=demo&name=Al');
-    expect(window.location.hash).toBe(`#clavis=${KEY}`);
-    expect(window.sessionStorage.length).toBe(0); // the token is never stored
+    expect(window.location.hash).toBe(''); // the fragment went to the key service at once
+    await act(async () => {
+      await clavisService.ready();
+    });
+    expect(clavisService.shareFragment()).toBe(`#clavis=${KEY}`);
+    expect(JSON.stringify(Object.entries(window.sessionStorage))).not.toContain('aa.bb.cc'); // the token is never stored
     // a token holder skips the activity check and lands on the prejoin form
     expect(api.isRoomActive).not.toHaveBeenCalled();
     expect(heading()).toBe('Join the room');
@@ -258,7 +262,8 @@ describe('Join flow', () => {
     setPagesApi(fakeApi('active'));
     const view = await renderAt(`/join?room=demo&name=Al#clavis=${KEY}`);
     fireEvent.submit(screen.getByLabelText('Your name').closest('form') as HTMLFormElement);
-    expect(session.start).toHaveBeenCalledWith(expect.objectContaining({ roomId: 'demo', name: 'Al', clavis: KEY }));
+    expect(session.start).toHaveBeenCalledWith(expect.objectContaining({ roomId: 'demo', name: 'Al' }));
+    expect(vi.mocked(session.start).mock.calls[0]?.[0]).not.toHaveProperty('clavis'); // the key reaches the session through clavisService
     expect(screen.getByRole('banner')).toBeTruthy(); // Limen
     expect(screen.getByRole('main', { name: 'Participants' })).toBeTruthy(); // Spatium
     expect(screen.getByRole('toolbar', { name: 'Call controls' })).toBeTruthy(); // Instrumenta
@@ -284,10 +289,12 @@ describe('NewCall and #clavis', () => {
   beforeEach(() => {
     supportWebRTC(true);
     window.sessionStorage.clear();
+    clavisService.reset();
   });
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    clavisService.reset({ forget: true });
     window.history.replaceState(null, '', '/');
   });
 
@@ -311,9 +318,13 @@ describe('NewCall and #clavis', () => {
     await renderAt('/newcall');
     fireEvent.click(screen.getByRole('switch'));
     fireEvent.click(screen.getByRole('button', { name: 'Start call' }));
-    const hash = window.location.hash;
-    expect(hash).toMatch(/^#clavis=[A-Za-z0-9_-]{43}$/);
-    const key = hash.slice('#clavis='.length);
+    // the key is handed to the service before navigating: the URL (and so any history entry) never holds it
+    expect(window.location.hash).toBe('');
+    await act(async () => {
+      await clavisService.ready();
+    });
+    const key = clavisService.shareFragment().slice('#clavis='.length);
+    expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(window.location.search).not.toContain(key);
     expect(window.location.pathname).not.toContain(key);
     await act(async () => {
@@ -333,7 +344,11 @@ describe('NewCall and #clavis', () => {
     await renderAt('/newcall');
     fireEvent.click(screen.getByRole('switch'));
     fireEvent.click(screen.getByRole('button', { name: 'Start call' }));
-    const key = window.location.hash.slice('#clavis='.length);
+    await act(async () => {
+      await clavisService.ready();
+    });
+    const key = clavisService.shareFragment().slice('#clavis='.length);
+    expect(key).toHaveLength(43);
     for (const s of spies) expect(JSON.stringify(s.mock.calls)).not.toContain(key);
   });
 
@@ -516,11 +531,11 @@ describe('review fixes', () => {
     expect(window.location.search).toBe('?room=demo');
   });
 
-  it('the skip link moves focus and keeps #clavis in the address bar', async () => {
+  it('the skip link moves focus and the address bar holds no fragment', async () => {
     setPagesApi(fakeApi('unknown'));
     await renderAt(`/join/demo#clavis=${KEY}`);
     fireEvent.click(screen.getByRole('link', { name: 'Skip to content' }));
-    expect(window.location.hash).toBe(`#clavis=${KEY}`);
+    expect(window.location.hash).toBe('');
     expect(document.activeElement).toBe(document.getElementById('main'));
   });
 

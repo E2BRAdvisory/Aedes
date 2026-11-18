@@ -300,7 +300,8 @@ export class FakePeerConnection {
   constructor(configuration: RTCConfiguration, readonly name = 'pc') {
     this.configuration = configuration;
     this.ufrag = `${name}-u0`;
-    this.fingerprint = `FP:${name}`;
+    // 32 colon-separated hex pairs like a real SHA-256 DTLS fingerprint (the `#clavis` attestation parses it)
+    this.fingerprint = Array.from({ length: 32 }, (_, i) => ((name.charCodeAt(i % Math.max(name.length, 1)) + i * 7) & 255).toString(16).toUpperCase().padStart(2, '0')).join(':');
   }
 
   // ---- events ---------------------------------------------------------------------------------------------------

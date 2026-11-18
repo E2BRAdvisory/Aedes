@@ -976,6 +976,22 @@ export class PeerSession {
     return result === '' ? undefined : result;
   }
 
+  /**
+   * `fpAuth.verify` fails closed: a hook that throws counts as a mismatch (only a torn-down generation propagates, as
+   * everywhere else). A rejection is also what a missing or malformed `fpAuth` of the remote side ends in.
+   */
+  private async verifyFp(g: Gen, sdp: string, kind: 'offer' | 'answer', fpAuth: string | undefined): Promise<boolean> {
+    const hook = this.fpAuth;
+    if (hook === undefined) return true;
+    try {
+      return await this.run(g, Promise.resolve(hook.verify(sdp, kind, fpAuth)));
+    } catch (error) {
+      if (error instanceof StaleGeneration || this.isStale(g)) throw error;
+      this.report('fpAuth verification failed', error, g);
+      return false;
+    }
+  }
+
   // ---- inbound signaling -----------------------------------------------------------------------------------------
 
   private async processSignal(message: WebRtcInbound): Promise<void> {
@@ -1009,7 +1025,7 @@ export class PeerSession {
         this.noteNegotiationError(g);
         return;
       }
-      if (this.fpAuth !== undefined && !(await this.run(g, Promise.resolve(this.fpAuth.verify(m.sdp, kind, m.fpAuth))))) {
+      if (this.fpAuth !== undefined && !(await this.verifyFp(g, m.sdp, kind, m.fpAuth))) {
         this.abort(g, true);
         return;
       }

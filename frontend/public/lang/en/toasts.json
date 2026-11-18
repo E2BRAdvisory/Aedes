@@ -9,6 +9,7 @@
   "Muted everyone": "Muted everyone",
   "Muted {{name}}": "Muted {{name}}",
   "Picture-in-picture is not available.": "Picture-in-picture is not available.",
+  "Possible interception: the media of {{count}} participant(s) could not be verified against the room key, and those connections were closed.": "Possible interception: the media of {{count}} participant(s) could not be verified against the room key, and those connections were closed.",
   "Removed everyone from the room": "Removed everyone from the room",
   "Removed {{name}} from the room": "Removed {{name}} from the room",
   "Room locked": "Room locked",

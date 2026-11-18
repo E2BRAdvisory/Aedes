@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   isValidRoomId,
-  parseClavis,
   parseDuration,
   parseJoinParams,
   sanitizeAvatar,
@@ -34,7 +33,6 @@ describe('parseJoinParams', () => {
     const r = parseJoinParams(
       null,
       '?room=demo&name=Alice&avatar=https%3A%2F%2Fexample.com%2Fa.png&audio=1&video=false&screen=true&chat=0&hide=yes&notify=no&duration=01:30:00&token=aa.bb.cc&noiseSuppression=true',
-      `#clavis=${KEY}`,
     );
     expect(r).toEqual({
       ok: true,
@@ -51,7 +49,6 @@ describe('parseJoinParams', () => {
         noiseSuppression: true,
         durationSec: 5400,
         token: 'aa.bb.cc',
-        clavis: KEY,
       },
     });
   });
@@ -77,10 +74,10 @@ describe('parseJoinParams', () => {
     expect(r).toEqual({ ok: true, params: { roomId: 'demo' } });
   });
 
-  it('ignores a clavis that is not 32 bytes of base64url', () => {
-    expect(parseClavis('#clavis=short')).toBeUndefined();
-    expect(parseClavis(`#other=${KEY}`)).toBeUndefined();
-    expect(parseClavis(`#clavis=${KEY}`)).toBe(KEY);
+  it('never reads the #clavis fragment (clavis.ts is the only reader of location.hash)', () => {
+    const r = parseJoinParams('demo', '');
+    expect(r).toEqual({ ok: true, params: { roomId: 'demo' } });
+    expect(parseJoinParams.length).toBe(2);
   });
 });
 

@@ -463,9 +463,9 @@ describe('lifecycle', () => {
     expect(onJoin).toHaveBeenCalledTimes(1);
   });
 
-  it('passes the token and the key of the URL through untouched', async () => {
-    const { submit } = setup({ params: { name: 'Al', token: 'jwt.tok', clavis: 'K'.repeat(43), notify: true } });
+  it('passes the token of the URL through untouched', async () => {
+    const { submit } = setup({ params: { name: 'Al', token: 'jwt.tok', notify: true } });
     await pressJoin();
-    expect(submit.mock.calls[0]?.[0]).toMatchObject({ token: 'jwt.tok', clavis: 'K'.repeat(43), notify: true });
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({ token: 'jwt.tok', notify: true });
   });
 });

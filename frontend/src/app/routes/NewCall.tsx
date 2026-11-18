@@ -6,6 +6,7 @@ import { Switch } from '../../ui/Switch';
 import { isValidRoomId } from '../joinParams';
 import { navigate, SKIP_WAIT_STATE } from '../navigation';
 import { Page, TextField } from '../Page';
+import { clavisService } from '../services';
 import { generateClavis, generateSlug } from '../slug';
 
 export function NewCall() {
@@ -20,9 +21,11 @@ export function NewCall() {
       setError(t('Use letters, digits, dot, underscore or dash (up to 64 characters).'));
       return;
     }
-    // The key goes in the URL fragment only: it is never sent to the server by this navigation.
-    const fragment = e2ee ? `#clavis=${generateClavis()}` : '';
-    navigate(`/join/${encodeURIComponent(slug)}${fragment}`, { state: { [SKIP_WAIT_STATE]: true } });
+    // The key is handed to the key service (memory + sessionStorage) BEFORE navigating and the URL carries no fragment:
+    // no history entry ever holds it, and it survives a login round trip. "Copy link" gets the fragment from
+    // `clavisService.shareFragment()`.
+    if (e2ee) void clavisService.adopt(slug, generateClavis());
+    navigate(`/join/${encodeURIComponent(slug)}`, { state: { [SKIP_WAIT_STATE]: true } });
   };
 
   return (
