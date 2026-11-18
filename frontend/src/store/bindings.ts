@@ -15,6 +15,7 @@ import { aiStore } from './aiStore';
 import { CONVERSATION_AI, CONVERSATION_ALL, type ChatMessage, chatStore } from './chatStore';
 import { collabStore } from './collabStore';
 import { mediaStore } from './mediaStore';
+import { moderationStore, type EndDetail, type ModerationReceipt } from './moderationStore';
 import { peersStore } from './peersStore';
 import { roomStore } from './roomStore';
 import { settingsStore } from './settingsStore';
@@ -24,6 +25,8 @@ import type { ChatBody, DCChatMsg } from '../core/signaling/protocol.gen';
 export interface BindOptions {
   /** Clock used for message timestamps and clock offsets; injectable for tests. */
   now?: () => number;
+  /** P4-T17: media obligations on a received `moderation.*` (or a lazy getter of it). Without it only the notice is recorded. */
+  moderation?: ModerationReceiver | (() => ModerationReceiver | null);
 }
 
 const bound = new WeakMap<object, () => void>();
@@ -401,6 +404,8 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
     ui.getState().toast(n.level, translate(`notice.${n.code}`, { ns: 'toasts', defaultValue: n.message }));
   });
 
+  offs.push(bindModerationReceipts(bus, options.moderation));
+
   let unbound = false;
   const unbind = (): void => {
     if (unbound) return;
@@ -410,4 +415,96 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
   };
   bound.set(bus, unbind);
   return unbind;
+}
+
+// ---- P4-T17: moderation receipts ------------------------------------------------------------------------------
+/**
+ * What the local media engine must do when a moderator acts on the local user (02 section 5.6, "client obligation").
+ * Injected through `BindOptions.moderation`; `app/services.ts` provides the implementation (store/ never imports core).
+ * `muteMic` = `enabled=false` on the mic track and `peer.status{audio:false}`; `stopCamera` = stop the camera track and
+ * `peer.status{video:false}`; `stopScreen` = end the screen share; `setNoiseSuppression` toggles the effect.
+ */
+export interface ModerationReceiver {
+  muteMic(): void;
+  stopCamera(): void;
+  stopScreen(): void;
+  setNoiseSuppression(enabled: boolean): void;
+}
+
+/**
+ * A `moderation.*` is obeyed only when the server delivered it with a `senderId` (server-set, never the payload) that
+ * the stores know as host or presenter, and it is not the local user. Anything else is dropped silently.
+ */
+export function moderatorNameOf(senderId: string | undefined): string | null {
+  if (senderId === undefined || senderId === roomStore.getState().selfPeerId) return null;
+  const sender = peersStore.getState().peers.get(senderId);
+  if (sender === undefined || (sender.role !== 'host' && sender.role !== 'presenter')) return null;
+  return sender.name;
+}
+
+/** Binds the receipt obligations; called by `bindStores` through `bindModerationReceipts(bus, options.moderation)`. */
+export function bindModerationReceipts(bus: EventBus, receiver: ModerationReceiver | (() => ModerationReceiver | null) | undefined): () => void {
+  const resolve = (): ModerationReceiver | null => (typeof receiver === 'function' ? receiver() : (receiver ?? null));
+  const offs: Array<() => void> = [];
+  const handle = (senderId: string | undefined, action: ModerationReceipt, run: (r: ModerationReceiver) => void, enabled?: boolean): void => {
+    const byName = moderatorNameOf(senderId);
+    if (byName === null) return;
+    const r = resolve();
+    if (r !== null) run(r);
+    moderationStore.getState().push(enabled === undefined ? { action, byName } : { action, byName, enabled });
+  };
+  offs.push(
+    bus.on('moderation.mute', (env) => {
+      handle(env.senderId, 'mute', (r) => {
+        r.muteMic();
+      });
+    }),
+    bus.on('moderation.hide', (env) => {
+      handle(env.senderId, 'hide', (r) => {
+        r.stopCamera();
+      });
+    }),
+    bus.on('moderation.stop_screen', (env) => {
+      handle(env.senderId, 'stop_screen', (r) => {
+        r.stopScreen();
+      });
+    }),
+    bus.on('moderation.noise_suppression', (env) => {
+      handle(
+        env.senderId,
+        'noise_suppression',
+        (r) => {
+          r.setNoiseSuppression(env.payload.enabled);
+        },
+        env.payload.enabled,
+      );
+    }),
+    bus.on('room.exit', () => {
+      moderationStore.getState().reset();
+    }),
+    bus.on('room.denied', ({ payload: p }) => {
+      const end: EndDetail = {};
+      if (p.detail !== undefined) end.detail = p.detail;
+      if (p.retryAfterMs !== undefined) end.retryAfterMs = p.retryAfterMs;
+      if (p.loginUrl !== undefined) end.loginUrl = p.loginUrl;
+      moderationStore.getState().setEnd(end);
+    }),
+    bus.on('session.kicked', ({ payload: p }) => {
+      const end: EndDetail = { banned: p.banned };
+      if (p.byName !== undefined) end.byName = p.byName;
+      if (p.reason !== undefined) end.reason = p.reason;
+      moderationStore.getState().setEnd(end);
+    }),
+    // a new join attempt or a joined room ends the previous end state
+    roomStore.subscribe((s, prev) => {
+      if (s.connection !== prev.connection && (s.connection === 'joined' || s.connection === 'connecting')) moderationStore.getState().clearEnd();
+    }),
+    // a room change (breakout move, new room) drops receipts not yet shown
+    roomStore.subscribe((s, prev) => {
+      if (s.roomId !== prev.roomId) moderationStore.getState().reset();
+    }),
+  );
+  return () => {
+    for (const off of offs.splice(0)) off();
+  };
 }

@@ -1,0 +1,86 @@
+@import '../../ui/base.css';
+
+/* Moderation dialogs, controls and end states. Colours, radii and fonts: tokens only. */
+.ae-mod-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.ae-mod-field__label {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.ae-mod-input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.ae-mod-input:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: 0;
+}
+
+.ae-mod-input[aria-invalid='true'] {
+  border-color: var(--accent-danger);
+}
+
+.ae-mod-field__hint {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.ae-mod-field__error {
+  color: var(--accent-danger);
+  font-size: 0.875rem;
+}
+
+.ae-mod-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+/* End states: a full-page notice, text only. */
+.ae-endstate {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  box-sizing: border-box;
+  min-block-size: 100dvh;
+  max-inline-size: 32rem;
+  margin-inline: auto;
+  padding: 3rem 1.5rem;
+  justify-content: center;
+}
+
+.ae-endstate__title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+  outline: none;
+}
+
+.ae-endstate[data-tone='danger'] .ae-endstate__title {
+  color: var(--accent-danger);
+}
+
+.ae-endstate__body {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.ae-endstate__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

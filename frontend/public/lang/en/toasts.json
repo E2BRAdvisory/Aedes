@@ -1,6 +1,19 @@
 {
+  "Banned {{name}}": "Banned {{name}}",
   "Connection to {{name}} failed": "Connection to {{name}} failed",
+  "Joining is locked": "Joining is locked",
+  "Joining is open again": "Joining is open again",
+  "Muted everyone": "Muted everyone",
+  "Muted {{name}}": "Muted {{name}}",
+  "Removed everyone from the room": "Removed everyone from the room",
+  "Removed {{name}} from the room": "Removed {{name}} from the room",
+  "Room locked": "Room locked",
+  "Room unlocked": "Room unlocked",
   "Something went wrong.": "Something went wrong.",
+  "Stopped every screen share": "Stopped every screen share",
+  "Stopped the screen share of {{name}}": "Stopped the screen share of {{name}}",
+  "Turned off every camera": "Turned off every camera",
+  "Turned off the camera of {{name}}": "Turned off the camera of {{name}}",
   "error.ai.budget_exceeded": "The AI usage limit for this room has been reached.",
   "error.ai.byok_disabled": "Using your own AI key is turned off.",
   "error.ai.byok_invalid_key": "The AI key is not valid.",
@@ -128,6 +141,12 @@
   "notice.media.type": "The media request was not valid.",
   "notice.media.unknown": "The camera or microphone could not be started.",
   "notice.media.unsupported": "This browser cannot capture this kind of media.",
+  "{{name}} muted you": "{{name}} muted you",
   "{{name}} started sharing their screen": "{{name}} started sharing their screen",
-  "{{name}} stopped sharing their screen": "{{name}} stopped sharing their screen"
+  "{{name}} stopped sharing their screen": "{{name}} stopped sharing their screen",
+  "{{name}} stopped your screen share": "{{name}} stopped your screen share",
+  "{{name}} turned off noise suppression for you": "{{name}} turned off noise suppression for you",
+  "{{name}} turned off your camera": "{{name}} turned off your camera",
+  "{{name}} turned on noise suppression for you": "{{name}} turned on noise suppression for you",
+  "{{name}} was removed but cannot be banned": "{{name}} was removed but cannot be banned"
 }

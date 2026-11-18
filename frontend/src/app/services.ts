@@ -243,3 +243,107 @@ export function setRoomCommands(commands: RoomCommands | null): RoomCommands {
   return previous;
 }
 // ---- end P4-T15 ----------------------------------------------------------------------------------------------------
+
+// ---- P4-T17: moderation, room end states ---------------------------------------------------------------------------
+
+/** Outcome of a moderation command: `ok` only once the server confirmed (ack); `code` is a stable error-registry code. */
+export type ModerationOutcome = { ok: true; banned?: boolean } | { ok: false; code: string };
+
+/** Command facade of the moderation requests (02 section 5.6, 5.3). Omitting `target` = every other member. */
+export interface ModerationService {
+  mute(target?: string): Promise<ModerationOutcome>;
+  hide(target?: string): Promise<ModerationOutcome>;
+  stopScreen(target?: string): Promise<ModerationOutcome>;
+  kick(target: string, reason?: string): Promise<ModerationOutcome>;
+  ban(target: string, reason?: string): Promise<ModerationOutcome>;
+  ejectAll(reason?: string): Promise<ModerationOutcome>;
+  /** `password` sets the room password (`room.lock`); `null` clears it (`room.unlock`). Never logged, never stored. */
+  setRoomLock(password: string | null): Promise<ModerationOutcome>;
+  setJoinLock(enabled: boolean): Promise<ModerationOutcome>;
+}
+
+const unavailable = (): Promise<ModerationOutcome> => Promise.resolve({ ok: false, code: 'client.disconnected' });
+
+/** Inert default: every command answers "not available" until the signaling wiring registers the real one. */
+export const inertModerationService: ModerationService = {
+  mute: unavailable,
+  hide: unavailable,
+  stopScreen: unavailable,
+  kick: unavailable,
+  ban: unavailable,
+  ejectAll: unavailable,
+  setRoomLock: unavailable,
+  setJoinLock: unavailable,
+};
+
+let moderationService: ModerationService = inertModerationService;
+
+export const moderation: ModerationService = {
+  mute: (t) => moderationService.mute(t),
+  hide: (t) => moderationService.hide(t),
+  stopScreen: (t) => moderationService.stopScreen(t),
+  kick: (t, r) => moderationService.kick(t, r),
+  ban: (t, r) => moderationService.ban(t, r),
+  ejectAll: (r) => moderationService.ejectAll(r),
+  setRoomLock: (p) => moderationService.setRoomLock(p),
+  setJoinLock: (e) => moderationService.setJoinLock(e),
+};
+
+/** Injection point (signaling wiring, tests). Returns the previous implementation; `null` restores the inert one. */
+export function setModerationService(service: ModerationService | null): ModerationService {
+  const previous = moderationService;
+  moderationService = service ?? inertModerationService;
+  return previous;
+}
+
+/** Local media obligations on a received `moderation.*`; same shape as `ModerationReceiver` of the store bindings. */
+export interface ModerationMedia {
+  muteMic(): void;
+  stopCamera(): void;
+  stopScreen(): void;
+  setNoiseSuppression(enabled: boolean): void;
+}
+
+let moderationMedia: ModerationMedia | null = null;
+
+export function setModerationMedia(media: ModerationMedia | null): ModerationMedia | null {
+  const previous = moderationMedia;
+  moderationMedia = media;
+  return previous;
+}
+
+/** Lazy getter handed to `bindStores(bus, { moderation: getModerationMedia })`. */
+export function getModerationMedia(): ModerationMedia | null {
+  return moderationMedia;
+}
+
+let sessionRestart: (() => void) | null = null;
+
+/** Registers the "fresh session" action of the signaling client (`SignalingClient.restart()`). */
+export function setSessionRestart(restart: (() => void) | null): void {
+  sessionRestart = restart;
+}
+
+/** "Use here" after close 4007 and "rejoin" after 4006: starts a fresh session. False when nothing is registered. */
+export function restartSession(): boolean {
+  if (sessionRestart === null) return false;
+  sessionRestart();
+  return true;
+}
+
+/** Same-origin check of a server-provided `loginUrl` (relative path only; no scheme, no `//host`, no control characters). */
+export function isSafeLoginUrl(url: string): boolean {
+  if (!/^\/(?![/\\])/.test(url) || url.includes('\\')) return false;
+  for (let i = 0; i < url.length; i++) {
+    const c = url.charCodeAt(i);
+    if (c <= 0x1f || c === 0x7f) return false;
+  }
+  return true;
+}
+
+/** Full navigation to the login page; refuses anything that is not a same-origin path. */
+export function openLoginPage(url: string | undefined): boolean {
+  if (url === undefined || !isSafeLoginUrl(url)) return false;
+  window.location.assign(url);
+  return true;
+}

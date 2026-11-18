@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 
+import { EndState, ModerationControls, ModerationDialogs, Notices, useHasEndState } from '../../features/moderation';
 import { useI18n } from '../../i18n/react';
 import { useRoomStore, type RoomConnection } from '../../store/roomStore';
 import { Dock } from '../../features/instrumenta';
@@ -19,6 +20,8 @@ export interface RoomProps {
 export function Room({ request }: RoomProps) {
   const { t } = useI18n();
   const connection = useRoomStore((s) => s.connection);
+  // P4-T17: denial / kick / room-closed screens replace the room
+  const hasEndState = useHasEndState();
   const statusLabel = (c: RoomConnection): string => {
     switch (c) {
       case 'idle':
@@ -53,6 +56,9 @@ export function Room({ request }: RoomProps) {
     document.title = request.roomId;
   }, [request.roomId]);
 
+  // P4-T17
+  if (hasEndState) return <EndState />;
+
   return (
     <div className="ae-room">
       <header className="ae-room__limen">
@@ -62,6 +68,8 @@ export function Room({ request }: RoomProps) {
         <span className="ae-room__state" role="status">
           {statusLabel(connection)}
         </span>
+        {/* P4-T17 */}
+        <ModerationControls />
       </header>
       <main id="main" tabIndex={-1} className="ae-room__spatium" aria-label={t('Participants')} />
       {/* Instrumenta (P4-T15) */}
@@ -73,6 +81,9 @@ export function Room({ request }: RoomProps) {
         />
       </div>
       <aside className="ae-room__tabularium" aria-label={t('Chat and files')} />
+      {/* P4-T17 */}
+      <Notices />
+      <ModerationDialogs />
     </div>
   );
 }

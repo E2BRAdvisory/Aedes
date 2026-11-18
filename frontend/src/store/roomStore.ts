@@ -59,7 +59,7 @@ export interface RoomState {
   role: Role | null;
   connection: RoomConnection;
   deniedReason: DenyReason | LobbyRejectReason | null;
-  endedReason: KickKind | 'room_closed' | 'shutdown' | null;
+  endedReason: KickKind | 'room_closed' | 'superseded' | 'shutdown' | null;
   locked: boolean;
   joinLocked: boolean;
   lobbyEnabled: boolean;
