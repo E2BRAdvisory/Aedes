@@ -59,7 +59,80 @@ func TestTsgenParseBlocks(t *testing.T) {
 	if err != nil || b.text != "export const C = 3 /* A - B */;" {
 		t.Errorf("%v %q", err, b.text)
 	}
-	if b, _ := resolveConst(block{kind: "const", name: "D", text: "export const D = 16 << 10;"}, &pkgInfo{}); b.text != "export const D = 16 << 10;" {
-		t.Errorf("literal expression rewritten: %q", b.text)
+	if b, _ := resolveConst(block{kind: "const", name: "D", text: "export const D = 10_000;"}, &pkgInfo{}); b.text != "export const D = 10_000;" {
+		t.Errorf("plain literal rewritten: %q", b.text)
+	}
+}
+
+func TestTsgenEvaluatedConstants(t *testing.T) {
+	dir := t.TempDir()
+	src := `package protocol
+
+type Size int64
+
+const (
+	Two30     int64 = 2 << 30
+	Shift31         = 1 << 31
+	Shift40         = 1 << 40
+	Product         = 10 * 60
+	Derived         = Product + Two30/2
+	Plain           = 42
+	Typed     Size = 3 << 20
+	Half            = 3.0 / 2
+)
+
+const (
+	IotaA = iota + 1
+	IotaB
+	IotaC
+)
+`
+	if err := os.WriteFile(filepath.Join(dir, "c.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := analyse(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"Two30": "2147483648", "Shift31": "2147483648", "Shift40": "1099511627776", "Product": "600",
+		"Derived": "1073742424", "Plain": "42", "Typed": "3145728", "Half": "1.5",
+		"IotaA": "1", "IotaB": "2", "IotaC": "3",
+	} {
+		if got := info.numbers[name]; got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	b, err := resolveConst(block{kind: "const", name: "Two30", text: "export const Two30: number /* int64 */ = 2 << 30;"}, info)
+	if err != nil || b.text != "export const Two30: number /* int64 */ = 2147483648 /* 2 << 30 */;" {
+		t.Errorf("%v %q", err, b.text)
+	}
+	b, err = resolveConst(block{kind: "const", name: "Derived", text: "export const Derived = Product + Two30 / 2;"}, info)
+	if err != nil || !strings.Contains(b.text, "= 1073742424 /*") {
+		t.Errorf("%v %q", err, b.text)
+	}
+}
+
+func TestTsgenRejectsUnsafeInteger(t *testing.T) {
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"max":      "package protocol\nconst Big = 1<<53 - 1\n",
+		"over":     "package protocol\nconst Big = 1 << 53\n",
+		"negative": "package protocol\nconst Big = -(1 << 60)\n",
+	} {
+		sub := filepath.Join(dir, name)
+		if err := os.MkdirAll(sub, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sub, "c.go"), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := analyse(sub)
+		if (name == "max") != (err == nil) {
+			t.Errorf("%s: err %v", name, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "MAX_SAFE_INTEGER") {
+			t.Errorf("%s: unclear error %v", name, err)
+		}
 	}
 }

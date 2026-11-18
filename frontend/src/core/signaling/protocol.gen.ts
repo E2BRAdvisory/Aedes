@@ -10,7 +10,7 @@
 export const AIPromptMaxLen = 8000;
 export const AIExcerptLineMaxLen = 2000;
 export const AIExcerptLinesMaxDefault = 20;
-export const AIExcerptMaxBytes = 16 << 10;
+export const AIExcerptMaxBytes = 16384 /* 16 << 10 */;
 export const AIProviderIDMaxLen = 64;
 export const AIModelMaxLen = 128;
 export const AITokensMax = 8192;
@@ -20,7 +20,7 @@ export const TranslateCharsMaxDefault = 1000;
  * TranscribeAudioMaxChars bounds the base64 audio field: 1 MiB of base64 is
  * 768 KiB of audio, the per-type envelope limit of transcribe.request.
  */
-export const TranscribeAudioMaxChars = 1 << 20;
+export const TranscribeAudioMaxChars = 1048576 /* 1 << 20 */;
 /**
  * AI limits.
  */
@@ -605,7 +605,7 @@ export const SpeechTextMaxLen = 1000;
 /**
  * CaptionRelayBodyMaxBytes bounds CaptionRelay.Body as transmitted.
  */
-export const CaptionRelayBodyMaxBytes = 8 << 10;
+export const CaptionRelayBodyMaxBytes = 8192 /* 8 << 10 */;
 /**
  * CaptionEngine is the speech recognition engine.
  */
@@ -671,7 +671,7 @@ export interface CaptionState {
 /**
  * ChatRelayBodyMaxBytes bounds ChatRelay.Body as transmitted (plaintext JSON or Sealed wrapper).
  */
-export const ChatRelayBodyMaxBytes = 16 << 10;
+export const ChatRelayBodyMaxBytes = 16384 /* 16 << 10 */;
 /**
  * ChatRecipientsMax bounds ChatRelay.Recipients.
  */
@@ -842,12 +842,12 @@ export interface Point {
  * DefaultMessageMaxBytes, the default envelope limit of the WebSocket (02 section 2.8),
  * but it is a different limit of a different transport, so it has its own constant.
  */
-export const DCFrameMaxBytes = 64 << 10;
+export const DCFrameMaxBytes = 65536 /* 64 << 10 */;
 /**
  * DataChannel limits.
  */
 export const DCFragCountMax = 1024;
-export const DCFragReassembledMaxBytes = 4 << 20;
+export const DCFragReassembledMaxBytes = 4194304 /* 4 << 20 */;
 export const DCMicVolumeMax = 100;
 export const DCFileCancelReasonMaxLen = 64;
 /**
@@ -895,20 +895,20 @@ export const DCFileLegacyFrameBytes = 16384;
 /**
  * Backpressure and concurrency (7.4.3, 7.4.4).
  */
-export const DCFileBufferedLowThreshold = 1 << 20;
+export const DCFileBufferedLowThreshold = 1048576 /* 1 << 20 */;
 /**
  * DataChannel framing constants (02 sections 7.1, 7.2.3, 7.3 and 7.4), shared
  * with the TypeScript implementation. The binary file frame is
  * version(1) frameType(1) flags(2, BE) transferId(16) seq(4, BE) payload.
  */
-export const DCFileHighWaterBytes = 8 << 20;
+export const DCFileHighWaterBytes = 8388608 /* 8 << 20 */;
 export const DCFileStallTimeoutSec = 30;
 export const DCFileOutgoingPerPeerMax = 4;
 export const DCFileIncomingPerPeerMax = 8;
 export const DCFileOfferTimeoutSec = 120;
-export const DCFileProgressEveryBytes = 4 << 20;
-export const DCFilePartialDiscardSec = 10 * 60;
-export const DCFileBlobCompactBytes = 16 << 20;
+export const DCFileProgressEveryBytes = 4194304 /* 4 << 20 */;
+export const DCFilePartialDiscardSec = 600 /* 10 * 60 */;
+export const DCFileBlobCompactBytes = 16777216 /* 16 << 20 */;
 /**
  * Fragmentation (7.2.1): a logical message above DCFrameMaxBytes is split
  * into at most DCFragCountMax fragments; reassembly is dropped after
@@ -929,7 +929,7 @@ export const DCYjsKindUpdate = 0x01;
 export const DCYjsKindAwareness = 0x02;
 export const DCYjsDocIDMinLen = 1;
 export const DCYjsDocIDMaxLen = 32;
-export const DCYjsUpdateMaxBytes = 4 << 20;
+export const DCYjsUpdateMaxBytes = 4194304 /* 4 << 20 */;
 /**
  * DCType is the "t" discriminator of a DataChannel JSON message.
  */
@@ -1187,7 +1187,7 @@ export const DefaultJSONTokensMax = 10_000;
 /**
  * DefaultMessageMaxBytes is the per-type size limit unless the type declares another.
  */
-export const DefaultMessageMaxBytes = 64 << 10;
+export const DefaultMessageMaxBytes = 65536 /* 64 << 10 */;
 /**
  * ErrorCode is a stable dotted "<domain>.<reason>" code. It is the single error
  * registry of Aedes (02 section 2.9, R2): the same codes travel in WebSocket
@@ -1601,7 +1601,7 @@ export const FileMimeMaxLen = 127;
 /**
  * FileBytesMaxDefault is the default of features.fileTransfer.maxBytes (2 GiB).
  */
-export const FileBytesMaxDefault: number /* int64 */ = 2 << 30;
+export const FileBytesMaxDefault: number /* int64 */ = 2147483648 /* 2 << 30 */;
 /**
  * FileMeta is the authoritative description of a file offer (plaintext form of FileMetaMsg.Meta).
  */
@@ -2248,12 +2248,12 @@ export interface TimeLimitEnded {
  * annotate.shape.create, annotate.shape.restore and annotate.shape.move,
  * plaintext or sealed.
  */
-export const AnnotateShapeMaxBytes = 160 << 10;
+export const AnnotateShapeMaxBytes = 163840 /* 160 << 10 */;
 /**
  * AnnotateEnvelopeOverhead is the room that the envelope and the other
  * payload members (ids, keys) need around a field.
  */
-export const AnnotateEnvelopeOverhead = 1 << 10;
+export const AnnotateEnvelopeOverhead = 1024 /* 1 << 10 */;
 /**
  * AnnotateShapeEnvelopeMaxBytes is the envelope limit of annotate.shape.create,
  * annotate.shape.restore and annotate.shape.move.
@@ -2322,7 +2322,7 @@ export const DeprecationsMax = 64;
  * Hard protocol limits that Limits may announce but never exceed.
  * EnvelopeMaxBytes is the connection read limit (1 MiB + 16 KiB, 02 section 1.5).
  */
-export const EnvelopeMaxBytes = (1 << 20) + (16 << 10);
+export const EnvelopeMaxBytes = 1064960 /* (1 << 20) + (16 << 10) */;
 /**
  * ProtocolVersion is the protocol version negotiated in the handshake.
  */
@@ -2720,7 +2720,7 @@ export const CombiningRunMax = 30;
  * Limits of image and media URLs.
  */
 export const URLMaxLen = 2048;
-export const AvatarDataURLMaxLen = 48 << 10;
+export const AvatarDataURLMaxLen = 49152 /* 48 << 10 */;
 /**
  * Sealed is the AES-256-GCM wrapper of an E2EE-eligible field.
  */
@@ -2742,7 +2742,7 @@ export const SealedKIDLen = 8;
  * SealedCTMaxChars caps the encoded ciphertext when no per-type limit is given
  * (the largest per-type envelope limit, transcribe.request, is 1 MiB).
  */
-export const SealedCTMaxChars = 1 << 20;
+export const SealedCTMaxChars = 1048576 /* 1 << 20 */;
 /**
  * DisplayNameMaxLen is the limit of a peer display name, in code points.
  */
@@ -2756,11 +2756,11 @@ export const WbObjectMaxBytes = 524288;
  * WbUpsertEnvelopeMaxBytes is the envelope limit of wb.object.upsert (one
  * object plus envelope and #clavis sealing overhead, R3).
  */
-export const WbUpsertEnvelopeMaxBytes = 640 << 10;
+export const WbUpsertEnvelopeMaxBytes = 655360 /* 640 << 10 */;
 /**
  * WbSnapshotPartMaxBytes is the outbound cap of one wb.snapshot part (R3).
  */
-export const WbSnapshotPartMaxBytes = 1 << 20;
+export const WbSnapshotPartMaxBytes = 1048576 /* 1 << 20 */;
 /**
  * WbObjectsMax is the object quota per room.
  */
@@ -2768,7 +2768,7 @@ export const WbObjectsMax = 5000;
 /**
  * WbRoomMaxBytes is the quota of serialised objects per room.
  */
-export const WbRoomMaxBytes = 16 << 20;
+export const WbRoomMaxBytes = 16777216 /* 16 << 20 */;
 /**
  * WbObjectDepthMax is the maximum JSON nesting depth of a plaintext object
  * (the object itself is depth 1).

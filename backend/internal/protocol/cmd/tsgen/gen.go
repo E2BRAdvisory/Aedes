@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -220,12 +221,10 @@ func analyse(dir string) (*pkgInfo, error) {
 						if c.Type() == types.Typ[types.Invalid] {
 							return nil, fmt.Errorf("tsgen: constant %s cannot be evaluated", n.Name)
 						}
-						switch c.Val().Kind() {
-						case constant.Int:
-							info.numbers[n.Name] = c.Val().ExactString()
-						case constant.Float:
-							f, _ := constant.Float64Val(c.Val())
-							info.numbers[n.Name] = strconv.FormatFloat(f, 'g', -1, 64)
+						if lit, ok, err := numericLiteral(n.Name, c.Val()); err != nil {
+							return nil, err
+						} else if ok {
+							info.numbers[n.Name] = lit
 						}
 						named, ok := c.Type().(*types.Named)
 						if !ok || named.Obj().Pkg() != pkg {
@@ -422,23 +421,55 @@ func transform(in []block, info *pkgInfo) ([]block, error) {
 var (
 	constRE = regexp.MustCompile(`^(export const [A-Za-z0-9_]+(?::[^=]+?)?) = (.*);( //.*)?$`)
 	identRE = regexp.MustCompile(`\b[A-Za-z_][A-Za-z0-9_]*\b`)
+	// simpleNumRE is a plain number literal: the same in Go and in TypeScript, no evaluation needed.
+	simpleNumRE = regexp.MustCompile(`^-?(0x[0-9a-fA-F_]+|[0-9][0-9_]*(\.[0-9_]+)?([eE][+-]?[0-9]+)?)$`)
 )
 
-// resolveConst replaces the value of a numeric constant that refers to other constants by its computed
-// value, keeping the expression as a comment. Go may use a constant before it is declared; TypeScript
-// may not (TS2448), and an expression of literals alone is left as tygo wrote it.
+// maxSafeInteger is Number.MAX_SAFE_INTEGER (2^53-1): the largest integer a TypeScript number holds exactly.
+const maxSafeInteger = 1<<53 - 1
+
+// numericLiteral returns the decimal TypeScript literal of the numeric constant v (ok false for
+// non-numeric kinds). An integer beyond the safe range of a JavaScript number is an error: the
+// contract carries numbers, never bigint.
+func numericLiteral(name string, v constant.Value) (lit string, ok bool, err error) {
+	switch v.Kind() {
+	case constant.Int:
+		if constant.Compare(v, token.GTR, constant.MakeInt64(maxSafeInteger)) || constant.Compare(v, token.LSS, constant.MakeInt64(-maxSafeInteger)) {
+			return "", false, fmt.Errorf("tsgen: constant %s = %s exceeds Number.MAX_SAFE_INTEGER (2^53-1): it cannot be a TypeScript number", name, v.ExactString())
+		}
+		return v.ExactString(), true, nil
+	case constant.Float:
+		f, _ := constant.Float64Val(v)
+		if math.IsInf(f, 0) || math.IsNaN(f) {
+			return "", false, fmt.Errorf("tsgen: constant %s is not a finite number", name)
+		}
+		return strconv.FormatFloat(f, 'f', -1, 64), true, nil
+	}
+	return "", false, nil
+}
+
+// resolveConst replaces the right-hand side of a numeric constant by its value evaluated by go/types,
+// keeping the Go expression as a comment. Copying the expression is wrong: JavaScript shifts are 32 bit
+// signed (2 << 30 is -2147483648 there), `/` is a float division, and TypeScript refuses a use before
+// the declaration (TS2448) that Go allows. A plain literal is left as tygo wrote it.
 func resolveConst(b block, info *pkgInfo) (block, error) {
 	m := constRE.FindStringSubmatch(b.text)
 	if m == nil {
 		return b, fmt.Errorf("tsgen: cannot read the constant %q", b.text)
 	}
 	rhs := m[2]
-	if !identRE.MatchString(rhs) || strings.ContainsAny(rhs[:1], "\"`'") {
+	if simpleNumRE.MatchString(rhs) {
+		if v, ok := info.numbers[b.name]; ok && !simpleNumRE.MatchString(v) {
+			return b, fmt.Errorf("tsgen: constant %s: literal %s differs from its evaluated value %s", b.name, rhs, v)
+		}
 		return b, nil
 	}
 	v, ok := info.numbers[b.name]
 	if !ok {
-		return b, fmt.Errorf("tsgen: constant %s refers to another identifier (%s) and has no numeric value", b.name, rhs)
+		if identRE.MatchString(rhs) && !strings.ContainsAny(rhs[:1], "\"`'") {
+			return b, fmt.Errorf("tsgen: constant %s refers to another identifier (%s) and has no numeric value", b.name, rhs)
+		}
+		return b, nil
 	}
 	b.text = m[1] + " = " + v + " /* " + rhs + " */;" + m[3]
 	return b, nil
