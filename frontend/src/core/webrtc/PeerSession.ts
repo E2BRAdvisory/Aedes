@@ -521,6 +521,34 @@ export class PeerSession {
     this.rebuild(next, true);
   }
 
+  /**
+   * The DataChannels were closed for abuse (malformed flood, 02 section 7.1): rebuild the pair with a COUNTED rebuild, the
+   * same 5 minute quota as `escalate`. Never resets `rebuildLog` and never reopens a `failed` pair. Over the quota the pair
+   * gives up (`failed`/`gave_up`) even when it is connected: its channels are closed, so keeping it `active` would hide a
+   * peer without chat or files. Returns `rebuilt`, `failed` (quota exhausted) or `ignored` (closed, not started, already failed).
+   */
+  rebuildAfterAbuse(): 'rebuilt' | 'failed' | 'ignored' {
+    const g = this.cur;
+    if (this.closedFlag || !this.started || g === null || this.statusValue === 'failed') return 'ignored';
+    if (this.transitioning) {
+      this.deferred.push(() => {
+        this.rebuildAfterAbuse();
+      });
+      return 'ignored';
+    }
+    const now = this.clock.now();
+    this.rebuildLog = this.rebuildLog.filter((t) => now - t < REBUILD_WINDOW_MS);
+    const next = Math.max(this.genNumber, this.knownGen) + 1;
+    if (this.rebuildLog.length >= MAX_REBUILDS || next >= MAX_GEN) {
+      this.giveUp(g, 'gave_up');
+      return 'failed';
+    }
+    this.rebuildLog.push(now);
+    this.signal('webrtc.restart', { gen: next, reason: 'rebuild' });
+    this.rebuild(next, true);
+    return 'rebuilt';
+  }
+
   /** TURN credentials refreshed: applies them to the live PC (no restart). */
   setIceConfiguration(configuration: RTCConfiguration): void {
     this.iceConfiguration = configuration;

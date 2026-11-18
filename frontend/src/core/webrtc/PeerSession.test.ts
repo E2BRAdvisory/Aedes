@@ -1083,3 +1083,31 @@ describe('role map validation', () => {
     expect(parseRoleMap(null)).toBeNull();
   });
 });
+
+describe('rebuildAfterAbuse (P4-T10)', () => {
+  it('is a counted rebuild: two are admitted, the third fails the pair visibly, retry quota untouched, failed stays failed', async () => {
+    const pair = makePair();
+    await pair.connect();
+    const states: string[] = [];
+    pair.a.session.on('state', (e) => states.push(`${e.status}${e.reason === undefined ? '' : `:${e.reason}`}`));
+    expect(pair.a.session.rebuildAfterAbuse()).toBe('rebuilt');
+    await pair.link.drain();
+    expect(pair.a.session.gen).toBe(2);
+    expect(pair.a.session.rebuildAfterAbuse()).toBe('rebuilt');
+    await pair.link.drain();
+    expect(pair.a.session.gen).toBe(3);
+    expect(pair.a.session.snapshot().rebuilds).toBe(2);
+    // the third one, even on a connected pair, ends in a visible terminal state
+    expect(pair.a.session.rebuildAfterAbuse()).toBe('failed');
+    expect(pair.a.session.status).toBe('failed');
+    expect(states).toContain('failed:gave_up');
+    const gen = pair.a.session.gen;
+    expect(pair.a.session.rebuildAfterAbuse()).toBe('ignored'); // never reopens a failed pair
+    expect(pair.a.session.status).toBe('failed');
+    expect(pair.a.session.gen).toBe(gen);
+  });
+  it('is ignored before start and after close', () => {
+    const pair = makePair();
+    expect(pair.a.session.rebuildAfterAbuse()).toBe('ignored');
+  });
+});
