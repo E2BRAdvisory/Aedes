@@ -73,7 +73,8 @@ func TestAccessLogStatusesAndLevels(t *testing.T) {
 		{"second WriteHeader ignored", "/a", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(202); w.WriteHeader(500) }, 202, "INFO"},
 		{"early hints do not count", "/a", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(103); w.WriteHeader(200) }, 200, "INFO"},
 		{"health probe is debug", "/healthz", func(http.ResponseWriter, *http.Request) {}, 200, "DEBUG"},
-		{"failing probe is still an error", "/readyz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }, 503, "ERROR"},
+		{"not-ready probe is debug, not an error", "/readyz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }, 503, "DEBUG"},
+		{"5xx on a non-probe path stays an error", "/readyz/x", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) }, 503, "ERROR"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

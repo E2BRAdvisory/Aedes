@@ -183,5 +183,5 @@ func (l *legacyAPI) join(w http.ResponseWriter, r *http.Request) {
 		}
 		q.WriteString(p[0] + "=" + url.QueryEscape(p[1]))
 	}
-	writeJSON(w, JoinResponse{Join: base + "/join?" + q.String()})
+	writeJSON(w, r, JoinResponse{Join: base + "/join?" + q.String()})
 }

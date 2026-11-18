@@ -96,8 +96,12 @@ func TestLoadFullFixture(t *testing.T) {
 			t.Errorf("section %s not loaded as written in full.yaml", c.name)
 		}
 	}
+	// full.yaml sets every key, including the two the code does not read yet: those, and
+	// only those, warn (see TestUnsupportedKeysWarnOnlyWhenSet).
 	for _, w := range warns {
-		if w.Level == LevelWarn {
+		unsupported := strings.Contains(w.Msg, "not yet supported") &&
+			(w.Key == "auth.oidc.allowed_redirect_hosts" || w.Key == "turn.realm")
+		if w.Level == LevelWarn && !unsupported {
 			t.Errorf("unexpected warning for a clean config: %s", w)
 		}
 	}

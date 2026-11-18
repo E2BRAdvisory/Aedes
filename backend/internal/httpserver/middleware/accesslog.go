@@ -27,8 +27,9 @@ func logPath(r *http.Request, o logOptions) string {
 // AccessLog writes one line per request, when the handler returns (or aborts):
 // the standard attributes of [01] 6.2 as explicit attributes (request_id,
 // remote_ip, duration_ms) plus method, path (no query), status and response
-// bytes. The *http.Request is never logged as a whole. 5xx lines are errors,
-// health probes are debug, everything else is info. logger must be the
+// bytes. The *http.Request is never logged as a whole. Health probes are debug whatever
+// they answer (a 503 from /readyz is an answer, not a fault per probe); a 5xx elsewhere, or
+// a probe that panicked, is an error; everything else is info. logger must be the
 // redacting logger of internal/logging (it anonymises remote_ip when
 // log.anonymize_ip is set).
 //
@@ -55,6 +56,8 @@ func AccessLog(logger *slog.Logger, opts ...LogOption) func(http.Handler) http.H
 				}
 				level := slog.LevelInfo
 				switch {
+				case isProbe(r.URL.Path) && completed:
+					level = slog.LevelDebug // a not-ready /readyz (503) is an answer, not a server fault
 				case status >= 500:
 					level = slog.LevelError
 				case isProbe(r.URL.Path):

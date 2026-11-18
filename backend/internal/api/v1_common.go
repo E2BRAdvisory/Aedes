@@ -118,10 +118,10 @@ func RegisterLegacyV1(rt *Router, d LegacyDeps) {
 
 // writeJSON answers 200 with v. Responses are never cached: they hold tokens
 // or the live state of the rooms.
-func writeJSON(w http.ResponseWriter, v any) {
+func writeJSON(w http.ResponseWriter, r *http.Request, v any) {
 	raw, err := json.Marshal(v)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		WriteError(w, r, protocol.CodeInternal, "", nil)
 		return
 	}
 	h := w.Header()

@@ -662,7 +662,7 @@ func writePageJSON(w http.ResponseWriter, v any) {
 func writeETagJSON(w http.ResponseWriter, r *http.Request, v any) {
 	raw, err := json.Marshal(v)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		WriteError(w, r, protocol.CodeInternal, "", nil)
 		return
 	}
 	sum := sha256.Sum256(raw)

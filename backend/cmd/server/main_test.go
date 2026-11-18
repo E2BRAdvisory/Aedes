@@ -576,61 +576,148 @@ func TestMainMetricsPortInUse(t *testing.T) {
 	}
 }
 
-// SIGHUP re-reads the file: a broken one keeps the running configuration and makes /readyz
-// report it; a fixed one clears it.
-func TestMainReloadOnSIGHUP(t *testing.T) {
-	reload := make(chan os.Signal, 1)
-	secret, token := randomSecret(t), randomSecret(t)
-	path := writeConfig(t, testConfig("127.0.0.1:0", secret, token, ""))
+// reloadRig is a running server whose SIGHUP channel and configuration file the test drives.
+type reloadRig struct {
+	t      *testing.T
+	path   string
+	reload chan os.Signal
+	logs   *syncBuffer
+	base   string
+	client *http.Client
+	secret string
+	token  string
+}
+
+func startReloadRig(t *testing.T, extra string) *reloadRig {
+	t.Helper()
+	r := &reloadRig{t: t, reload: make(chan os.Signal, 1), logs: &syncBuffer{}, secret: randomSecret(t), token: randomSecret(t)}
+	r.path = writeConfig(t, testConfig("127.0.0.1:0", r.secret, r.token, extra))
 	ready := make(chan net.Addr, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan int, 1)
-	logs := &syncBuffer{}
 	go func() {
-		done <- run(ctx, []string{"--config", path}, nil, io.Discard, logs, hooks{PasswordCost: testBcryptCost, Reload: reload, Ready: func(a net.Addr) { ready <- a }})
+		done <- run(ctx, []string{"--config", r.path}, nil, io.Discard, r.logs, hooks{
+			PasswordCost: testBcryptCost, Reload: r.reload, Ready: func(a net.Addr) { ready <- a }, WebFS: fstest.MapFS{},
+		})
 	}()
-	defer func() {
+	t.Cleanup(func() {
 		cancel()
 		<-done
-	}()
-	base := "http://" + (<-ready).String()
-	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
-	readyz := func() (int, string) {
-		resp, err := client.Get(base + "/readyz")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		b, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, string(b)
-	}
-	waitFor := func(want int) string {
-		t.Helper()
-		var body string
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			var code int
-			if code, body = readyz(); code == want {
-				return body
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		t.Fatalf("/readyz never became %d: %s", want, body)
-		return ""
-	}
+	})
+	r.base = "http://" + (<-ready).String()
+	r.client = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	return r
+}
 
-	if err := os.WriteFile(path, []byte("bogus: 1\n"), 0o600); err != nil {
-		t.Fatal(err)
+func (r *reloadRig) readyz() (int, string) {
+	r.t.Helper()
+	resp, err := r.client.Get(r.base + "/readyz")
+	if err != nil {
+		r.t.Fatal(err)
 	}
-	reload <- os.Interrupt
-	if body := waitFor(http.StatusServiceUnavailable); !strings.Contains(body, `"config":"failed"`) {
-		t.Fatalf("body %s", body)
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func (r *reloadRig) write(body string) {
+	r.t.Helper()
+	if err := os.WriteFile(r.path, []byte(body), 0o600); err != nil {
+		r.t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(testConfig("127.0.0.1:0", secret, token, "")), 0o600); err != nil {
-		t.Fatal(err)
+}
+
+// hup sends SIGHUP and waits until the handler has produced a line containing want.
+func (r *reloadRig) hup(want string) {
+	r.t.Helper()
+	r.reload <- syscall.SIGHUP
+	r.waitLog(want)
+}
+
+func (r *reloadRig) waitLog(want string) {
+	r.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(r.logs.String(), want) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	reload <- os.Interrupt
-	waitFor(http.StatusOK)
+	r.t.Fatalf("log never showed %q:\n%s", want, r.logs.String())
+}
+
+func (r *reloadRig) waitReadyz(want int) string {
+	r.t.Helper()
+	var body string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var code int
+		if code, body = r.readyz(); code == want {
+			return body
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.t.Fatalf("/readyz never became %d: %s", want, body)
+	return ""
+}
+
+// SIGHUP follows [03] 3.3: with ai.hot_reload false (the default) it is ignored with one
+// log line and nothing is read or adopted; with it true the file is re-read, a broken one
+// keeps the running configuration and makes /readyz report it, a fixed one clears it.
+func TestMainReloadOnSIGHUP(t *testing.T) {
+	const ignored = "SIGHUP ignored: ai.hot_reload is false"
+	const reloaded = "configuration reloaded"
+	t.Run("flag off, invalid file: ignored", func(t *testing.T) {
+		r := startReloadRig(t, "")
+		r.write("bogus: 1\n")
+		r.hup(ignored)
+		if code, body := r.readyz(); code != http.StatusOK || strings.Contains(body, `"config":"failed"`) {
+			t.Fatalf("/readyz after an ignored SIGHUP: %d %s", code, body)
+		}
+		if l := r.logs.String(); strings.Contains(l, "reload failed") || strings.Contains(l, reloaded) {
+			t.Fatalf("the file was read although the flag is off:\n%s", l)
+		}
+	})
+	t.Run("flag off, valid ai change: not adopted", func(t *testing.T) {
+		r := startReloadRig(t, "")
+		r.write(testConfig("127.0.0.1:0", r.secret, r.token, "ai:\n  hot_reload: true\n  max_context_messages: 7\n"))
+		r.hup(ignored)
+		// A second signal proves that the flag is read from the configuration in use, which
+		// the first one did not change.
+		r.reload <- syscall.SIGHUP
+		time.Sleep(50 * time.Millisecond)
+		if strings.Count(r.logs.String(), ignored) < 1 || strings.Contains(r.logs.String(), reloaded) {
+			t.Fatalf("ai.* was adopted with the flag off:\n%s", r.logs.String())
+		}
+	})
+	t.Run("flag on, valid change: adopted", func(t *testing.T) {
+		r := startReloadRig(t, "ai:\n  hot_reload: true\n")
+		r.write(testConfig("127.0.0.1:0", r.secret, r.token, "ai:\n  hot_reload: true\n  max_context_messages: 7\n"))
+		r.hup(reloaded)
+		if l := r.logs.String(); !strings.Contains(l, "generation=2") || !strings.Contains(l, "ai_changed=true") || strings.Contains(l, ignored) {
+			t.Fatalf("reload not adopted:\n%s", l)
+		}
+		if code, _ := r.readyz(); code != http.StatusOK {
+			t.Fatalf("/readyz: %d", code)
+		}
+	})
+	t.Run("flag on, invalid file then fixed", func(t *testing.T) {
+		const on = "ai:\n  hot_reload: true\n"
+		r := startReloadRig(t, on)
+		r.write("bogus: 1\n")
+		r.reload <- syscall.SIGHUP
+		if body := r.waitReadyz(http.StatusServiceUnavailable); !strings.Contains(body, `"config":"failed"`) {
+			t.Fatalf("body %s", body)
+		}
+		r.waitLog("keeping the running configuration")
+		// The previous configuration is still the one in use: the next SIGHUP is not ignored.
+		r.write(testConfig("127.0.0.1:0", r.secret, r.token, on))
+		r.hup("generation=2")
+		r.waitReadyz(http.StatusOK)
+		if strings.Contains(r.logs.String(), ignored) {
+			t.Fatalf("SIGHUP ignored although ai.hot_reload is true:\n%s", r.logs.String())
+		}
+	})
 }
 
 // The rate class of the connect-token mint is wired (the endpoint panics without it) and

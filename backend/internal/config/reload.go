@@ -19,8 +19,10 @@ import (
 // reports the error through Status, which /readyz shows.
 //
 // Live starts no goroutine and installs no signal handler: the server wiring (P1-T21)
-// calls Reload from its SIGHUP handler and, when ai.hot_reload_poll_seconds is set, from a
-// ticker it owns. Whether to do so at all is Config().AI.HotReload.
+// calls Reload from its SIGHUP handler, and only when the configuration in use has
+// ai.hot_reload true ([03] 3.3): with the flag off the server ignores the signal and never
+// calls Reload. The mtime polling of ai.hot_reload_poll_seconds is not implemented yet
+// (P3-T01); the key is reported as not yet supported at load time.
 
 // Snapshot is one validated configuration, shared by every reader of the process.
 type Snapshot struct {

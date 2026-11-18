@@ -28,7 +28,7 @@ func (l *legacyAPI) stats(w http.ResponseWriter, r *http.Request) {
 			peers += s.Members
 		}
 	}
-	writeJSON(w, StatsResponse{
+	writeJSON(w, r, StatsResponse{
 		Success: true, Timestamp: l.now().Format(time.RFC3339),
 		TotalRooms: len(occupied(all)), TotalPeers: peers,
 	})

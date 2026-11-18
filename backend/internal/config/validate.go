@@ -94,7 +94,26 @@ func validate(c *Config) ([]error, []Warning) {
 	v.links(c)
 	v.brand(c)
 	v.placeholders(c)
+	v.unsupported(c)
 	return v.errs, v.warns
+}
+
+// unsupported warns about the keys the schema carries that nothing reads yet: setting one
+// of them to a non-default value has no effect, and the operator must know. The owners
+// are the tasks that will read them (OIDC redirect hosts and the TURN realm: Phase 3
+// wiring; ai.hot_reload_poll_seconds: P3-T01). The schema keeps the keys.
+func (v *validator) unsupported(c *Config) {
+	const msg = "set but not yet supported: it has no effect in this version"
+	d := Default()
+	if len(c.Auth.OIDC.AllowedRedirectHosts) != len(d.Auth.OIDC.AllowedRedirectHosts) {
+		v.warnf("auth.oidc.allowed_redirect_hosts", "%s", msg)
+	}
+	if c.TURN.Realm != d.TURN.Realm {
+		v.warnf("turn.realm", "%s", msg)
+	}
+	if c.AI.HotReloadPollSeconds != d.AI.HotReloadPollSeconds {
+		v.warnf("ai.hot_reload_poll_seconds", "%s", msg)
+	}
 }
 
 // Validate runs the validation rules on a configuration built in code (tests, tools).

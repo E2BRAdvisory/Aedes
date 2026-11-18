@@ -99,7 +99,8 @@ type hooks struct {
 	// Force receives (or is closed) on the second termination signal: the shutdown is
 	// abandoned and run returns at once.
 	Force <-chan struct{}
-	// Reload delivers SIGHUP: the configuration is re-read (only ai.* is hot-reloadable).
+	// Reload delivers SIGHUP: with ai.hot_reload on the configuration is re-read (only ai.*
+	// is hot-reloadable), otherwise the signal is ignored.
 	Reload <-chan os.Signal
 	// Ready is called once the main listener is bound, before the first request is served.
 	Ready func(addr net.Addr)
@@ -122,6 +123,9 @@ type hooks struct {
 	// WebFS is the bundle the web handler serves; nil (production) is the one embedded in
 	// the binary. Tests pin it so that they do not depend on backend/internal/web/dist.
 	WebFS fs.FS
+	// BodyReadTimeout replaces the request-body read deadline of the HTTP server (0 keeps the
+	// production default); tests shorten it.
+	BodyReadTimeout time.Duration
 	// After is time.After: the timer of the hard exit.
 	After func(d time.Duration) <-chan time.Time
 }
@@ -315,9 +319,17 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// reloadConfig is the SIGHUP handler. Only ai.* is hot-reloadable (config.Live); a failed
-// reload keeps the running configuration and /readyz reports it.
+// reloadConfig is the SIGHUP handler ([03] 3.3). The signal is honoured only when the
+// configuration in use has ai.hot_reload: true; otherwise it is ignored with one info line,
+// the file is not read and nothing (ai.* included) is adopted. With the flag on, only ai.* is
+// hot-reloadable (config.Live); a failed reload keeps the running configuration and /readyz
+// reports it. The optional mtime polling (ai.hot_reload_poll_seconds) belongs to P3-T01: the
+// key is accepted and reported as not yet supported at load time.
 func reloadConfig(ctx context.Context, live *config.Live, logger *slog.Logger) {
+	if !live.Config().AI.HotReload {
+		logger.Info("SIGHUP ignored: ai.hot_reload is false")
+		return
+	}
 	snap, err := live.Reload(ctx)
 	if err != nil {
 		logger.Error("configuration reload failed: keeping the running configuration", slog.String("error", err.Error()))
@@ -578,6 +590,9 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		return nil, fmt.Errorf("http: cors: %w", err)
 	}
 	opts := []httpserver.Option{httpserver.WithMiddleware(ipAllow, secHeaders, embedHeaders, cors)}
+	if h.BodyReadTimeout > 0 {
+		opts = append(opts, httpserver.WithBodyReadTimeout(h.BodyReadTimeout))
+	}
 	if cfg.Log.HashRoomIDs {
 		opts = append(opts, httpserver.WithAccessLogPathRedactor(middleware.RoomPathRedactor(
 			func(id string) string { return logging.HashRoomIDWithKey(roomKey, id) })))

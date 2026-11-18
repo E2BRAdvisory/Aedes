@@ -87,14 +87,14 @@ func (l *legacyAPI) meetings(w http.ResponseWriter, r *http.Request) {
 		for _, s := range rooms {
 			m[string(s.ID)] = map[string]MeetingPeer{}
 		}
-		writeJSON(w, MeetingsLegacyMapResponse{Meetings: m})
+		writeJSON(w, r, MeetingsLegacyMapResponse{Meetings: m})
 		return
 	}
 	out := make([]Meeting, 0, len(rooms))
 	for _, s := range rooms {
 		out = append(out, Meeting{RoomID: string(s.ID), PeerCount: s.Members, Peers: []MeetingPeer{}, Busy: s.Busy})
 	}
-	writeJSON(w, MeetingsResponse{Meetings: out})
+	writeJSON(w, r, MeetingsResponse{Meetings: out})
 }
 
 // MeetingResponse is schema MeetingResponse of [04].
@@ -114,5 +114,5 @@ func (l *legacyAPI) meeting(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, r, protocol.CodeInternal, "", nil)
 		return
 	}
-	writeJSON(w, MeetingResponse{Meeting: base + "/join/" + id})
+	writeJSON(w, r, MeetingResponse{Meeting: base + "/join/" + id})
 }

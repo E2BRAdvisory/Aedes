@@ -192,5 +192,5 @@ func (l *legacyAPI) token(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, TokenResponse{Token: tok})
+	writeJSON(w, r, TokenResponse{Token: tok})
 }

@@ -72,5 +72,5 @@ func (l *legacyAPI) activeRooms(w http.ResponseWriter, r *http.Request) {
 	for _, s := range rooms[lo:hi] {
 		out = append(out, ActiveRoom{ID: string(s.ID), Peers: s.Members, Join: base + "/join/" + string(s.ID)})
 	}
-	writeJSON(w, ActiveRoomsResponse{ActiveRooms: out})
+	writeJSON(w, r, ActiveRoomsResponse{ActiveRooms: out})
 }

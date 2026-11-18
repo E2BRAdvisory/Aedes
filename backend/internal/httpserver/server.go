@@ -26,13 +26,18 @@ import (
 	"github.com/E2BRAdvisory/aedes/backend/internal/httpserver/middleware"
 )
 
-// Server timeouts ([05] P1-T04). There is deliberately no ReadTimeout or
-// WriteTimeout: they would cut the long-lived responses (SSE streams) and
-// hijacked connections (WebSocket); slow headers and idle keep-alives are
-// bounded instead.
+// Server timeouts ([05] P1-T04). There is deliberately no http.Server ReadTimeout or
+// WriteTimeout: the write one would cut the long-lived responses (SSE streams) and the
+// read one the hijacked connections (WebSocket). Slow headers and idle keep-alives are
+// bounded by the two below; a slow request body by BodyReadTimeout, applied per request
+// by middleware.BodyReadDeadline (it only covers delivering the body and is lifted at its
+// end, so it never ends a response).
 const (
 	ReadHeaderTimeout = 10 * time.Second
 	IdleTimeout       = 120 * time.Second
+	// BodyReadTimeout is how long a client has to send the body of a request. The JSON bodies
+	// of the API are at most a few KiB (api.MaxJSONBodyBytes), so 15 s is generous.
+	BodyReadTimeout = 15 * time.Second
 	// MaxHeaderBytes bounds the request line and headers (the net/http default
 	// is 1 MiB): far above any legitimate cookie or token, far below abuse.
 	MaxHeaderBytes = 64 << 10
@@ -56,8 +61,36 @@ type Server struct {
 type Option func(*options)
 
 type options struct {
-	mw     []func(http.Handler) http.Handler
-	logOpt []middleware.LogOption
+	mw          []func(http.Handler) http.Handler
+	logOpt      []middleware.LogOption
+	bodyTimeout time.Duration
+}
+
+// bodyDeadlineSkip exempts the AI routes (audio uploads answered with long SSE streams, matched
+// by path segment: /api/v1/ai and below, not /api/v1/aix) and the WebSocket handshake (a GET to
+// exactly /ws that asks for Upgrade: websocket). Nothing else is exempt, whatever its headers.
+func bodyDeadlineSkip(r *http.Request) bool {
+	p := r.URL.Path
+	if p == "/api/v1/ai" || strings.HasPrefix(p, "/api/v1/ai/") {
+		return true
+	}
+	return p == "/ws" && r.Method == http.MethodGet && headerHasToken(r.Header, "Upgrade", "websocket")
+}
+
+func headerHasToken(h http.Header, name, token string) bool {
+	for _, v := range h.Values(name) {
+		for _, t := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(t), token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// WithBodyReadTimeout replaces BodyReadTimeout (tests); d <= 0 turns the deadline off.
+func WithBodyReadTimeout(d time.Duration) Option {
+	return func(o *options) { o.bodyTimeout = d }
 }
 
 // WithAccessLogPathRedactor sets the path redactor of the access log and of the
@@ -77,8 +110,8 @@ func WithMiddleware(mw ...func(http.Handler) http.Handler) Option {
 }
 
 // New builds the server around handler. The chain, outermost first, is
-// RequestID, RealIP (server.trusted_proxies), AccessLog, Recover, the
-// WithMiddleware ones, the trailing-slash redirect, handler.
+// RequestID, RealIP (server.trusted_proxies), AccessLog, Recover, the body
+// read deadline, the WithMiddleware ones, the trailing-slash redirect, handler.
 //
 // logger must be the redacting logger of internal/logging (nil means
 // slog.Default). New does not fail: an invalid server.trusted_proxies entry
@@ -91,7 +124,7 @@ func New(cfg config.ServerConfig, logger *slog.Logger, handler http.Handler, opt
 	if handler == nil {
 		handler = http.NotFoundHandler()
 	}
-	var o options
+	o := options{bodyTimeout: BodyReadTimeout}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -107,6 +140,7 @@ func New(cfg config.ServerConfig, logger *slog.Logger, handler http.Handler, opt
 	for i := len(o.mw) - 1; i >= 0; i-- {
 		h = o.mw[i](h)
 	}
+	h = middleware.BodyReadDeadline(o.bodyTimeout, bodyDeadlineSkip)(h)
 	h = middleware.Recover(logger, o.logOpt...)(h)
 	h = middleware.AccessLog(logger, o.logOpt...)(h)
 	h = realIP(h)
