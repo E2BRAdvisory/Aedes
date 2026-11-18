@@ -139,6 +139,10 @@ func TestValidateRules(t *testing.T) {
 			c.Webhook.URL = "https://u:p@h.example.com/x"
 			c.Webhook.Secret = Secret(good)
 		}, "webhook.url"},
+		{"webhook unknown event", func(c *Config) { c.Webhook.Events = []string{"join", "peer.joined"} }, "webhook.events[1]"},
+		{"webhook every known event", func(c *Config) {
+			c.Webhook.Events = []string{"join", "disconnect", "room.created", "room.closed", "recording.started"}
+		}, ""},
 		{"webhook workers zero", func(c *Config) { c.Webhook.Workers = 0 }, "webhook.workers"},
 		{"slack needs secret", func(c *Config) { c.Integrations.Slack.Enabled = true }, "integrations.slack.signing_secret"},
 		{"mattermost needs url and token", func(c *Config) { c.Integrations.Mattermost.Enabled = true }, "integrations.mattermost.server_url"},

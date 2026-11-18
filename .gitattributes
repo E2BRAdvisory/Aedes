@@ -8,3 +8,4 @@ frontend/public/vbg/*.tflite binary
 
 # Binary assets with a recorded SHA-256 (frontend/public/rnnoise.wasm.provenance.txt).
 frontend/public/rnnoise.wasm binary
+backend/internal/webhook/testdata/golden/** -text

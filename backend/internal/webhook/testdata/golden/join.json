@@ -1,0 +1,34 @@
+{
+  "event": "join",
+  "event_id": "0193a1f2-9e3a-7d4c-9f22-3c4d5e6f7081",
+  "api_version": "1",
+  "data": {
+    "timestamp": "2026-11-16T10:00:00.123Z",
+    "room_id": "project-alpha",
+    "channel": "project-alpha",
+    "peer_id": "0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f",
+    "peer_uuid": "5f0c8a1e-2b3d-4c5e-8f9a-0b1c2d3e4f50",
+    "peer_name": "Alice",
+    "peer_avatar": false,
+    "peer_role": "presenter",
+    "peer_presenter": true,
+    "peer_video": true,
+    "peer_audio": true,
+    "peer_video_status": true,
+    "peer_audio_status": false,
+    "peer_screen_status": false,
+    "peer_hand_status": false,
+    "peer_rec_status": false,
+    "peer_privacy_status": false,
+    "peer_info": {
+      "browserName": "Chrome",
+      "browserVersion": "142",
+      "isDesktopDevice": true,
+      "isMobileDevice": false,
+      "isTabletDevice": false,
+      "osName": "macOS",
+      "osVersion": "15"
+    },
+    "peer_geo": null
+  }
+}

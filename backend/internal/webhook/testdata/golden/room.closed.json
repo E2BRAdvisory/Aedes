@@ -1,0 +1,13 @@
+{
+  "event": "room.closed",
+  "event_id": "0193a1f2-9e3a-7d4c-9f22-3c4d5e6f7081",
+  "api_version": "1",
+  "data": {
+    "timestamp": "2026-11-16T10:45:00.000Z",
+    "room_id": "project-alpha",
+    "parent_room_id": null,
+    "reason": "empty",
+    "duration_seconds": 2702,
+    "peak_peers": 5
+  }
+}

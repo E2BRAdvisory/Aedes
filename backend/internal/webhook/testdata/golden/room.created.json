@@ -1,0 +1,12 @@
+{
+  "event": "room.created",
+  "event_id": "0193a1f2-9e3a-7d4c-9f22-3c4d5e6f7081",
+  "api_version": "1",
+  "data": {
+    "timestamp": "2026-11-16T09:59:58.001Z",
+    "room_id": "project-alpha",
+    "parent_room_id": null,
+    "created_by_peer_id": "0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f",
+    "access_policy": "password"
+  }
+}

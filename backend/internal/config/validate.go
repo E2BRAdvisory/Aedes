@@ -475,6 +475,10 @@ func (v *validator) api(c *Config) {
 	}
 }
 
+// webhookEvents is the closed set of webhook.events ([04] webhooks). It is a copy of
+// webhook.AllEvents (config cannot import webhook); a test keeps the two equal.
+var webhookEvents = []string{"join", "disconnect", "room.created", "room.closed", "recording.started"}
+
 func (v *validator) webhook(c *Config) {
 	w := &c.Webhook
 	if w.Enabled {
@@ -490,6 +494,11 @@ func (v *validator) webhook(c *Config) {
 		}
 		if len(w.Events) == 0 {
 			v.errorf("webhook.events", "must list at least one event")
+		}
+	}
+	for i, e := range w.Events {
+		if !contains(webhookEvents, e) {
+			v.errorf(fmt.Sprintf("webhook.events[%d]", i), "unknown event (allowed: %s)", strings.Join(webhookEvents, ", "))
 		}
 	}
 	v.positive("webhook.timeout", w.Timeout)

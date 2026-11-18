@@ -556,6 +556,7 @@ func TestLoadDefaultsFollowSpec(t *testing.T) {
 		{"webhook.workers", cfg.Webhook.Workers, 4, "[01] 3.x (webhook.dispatcher workers default 4)"},
 		{"webhook.events", cfg.Webhook.Events, []string{"join", "disconnect"}, "[04] (join/disconnect payload compatibility; room.created and others opt-in)"},
 		{"webhook.enabled", cfg.Webhook.Enabled, false, "[01] 6.3"},
+		{"webhook.allow_private_networks", cfg.Webhook.AllowPrivateNetworks, false, "[03] 3.9 (SSRF protection on outbound requests: private networks denied unless the operator opts in)"},
 		// [03] 2.2 reference block (P3-T01). The gateway itself is off by default (conservative: no third party).
 		{"ai.enabled", cfg.AI.Enabled, false, "conservative: the [03] 2.2 example shows true, but no AI endpoint is contacted unless configured"},
 		{"ai.request_timeout_seconds", cfg.AI.RequestTimeoutSeconds, 60, "[03] 2.2"},

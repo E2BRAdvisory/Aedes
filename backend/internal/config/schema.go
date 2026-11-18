@@ -369,6 +369,10 @@ type WebhookConfig struct {
 	// QueueSize bounds pending deliveries (drop-oldest).
 	QueueSize int `yaml:"queue_size"`
 	Workers   int `yaml:"workers"`
+	// AllowPrivateNetworks lets the receiver resolve to a private (RFC 1918 / ULA / loopback)
+	// address. Off by default: the webhook URL is checked against SSRF on every attempt.
+	// Link-local and cloud-metadata addresses are refused regardless.
+	AllowPrivateNetworks bool `yaml:"allow_private_networks"`
 }
 
 // IntegrationsConfig is chat-platform slash commands.

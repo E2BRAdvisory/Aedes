@@ -1,0 +1,27 @@
+{
+  "event": "join",
+  "event_id": "0193a1f2-9e3a-7d4c-9f22-3c4d5e6f7081",
+  "api_version": "1",
+  "data": {
+    "timestamp": "2026-11-16T10:00:00.123Z",
+    "room_id": "project-alpha",
+    "channel": "project-alpha",
+    "peer_id": "p2",
+    "peer_name": "Bob",
+    "peer_avatar": "https://example.com/a.png",
+    "peer_role": "guest",
+    "peer_presenter": false,
+    "peer_video": false,
+    "peer_audio": false,
+    "peer_video_status": false,
+    "peer_audio_status": false,
+    "peer_screen_status": false,
+    "peer_hand_status": false,
+    "peer_rec_status": false,
+    "peer_privacy_status": false,
+    "peer_geo": {
+      "city": "Milano",
+      "country": "IT"
+    }
+  }
+}

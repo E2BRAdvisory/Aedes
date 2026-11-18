@@ -1,0 +1,15 @@
+{
+  "event": "disconnect",
+  "event_id": "0193a1f2-9e3a-7d4c-9f22-3c4d5e6f7081",
+  "api_version": "1",
+  "data": {
+    "timestamp": "2026-11-16T10:42:07.550Z",
+    "room_id": "project-alpha",
+    "peer_id": "0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f",
+    "peer": "0193a1f2-7c1e-7b2a-9f00-1a2b3c4d5e6f",
+    "peer_name": "Alice",
+    "reason": "left",
+    "legacy_reason": "client namespace disconnect",
+    "duration_seconds": 2527
+  }
+}

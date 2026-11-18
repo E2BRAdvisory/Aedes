@@ -42,10 +42,12 @@ import (
 	"github.com/E2BRAdvisory/aedes/backend/internal/httpserver/middleware"
 	"github.com/E2BRAdvisory/aedes/backend/internal/logging"
 	"github.com/E2BRAdvisory/aedes/backend/internal/observability"
+	"github.com/E2BRAdvisory/aedes/backend/internal/room"
 	"github.com/E2BRAdvisory/aedes/backend/internal/signaling"
 	"github.com/E2BRAdvisory/aedes/backend/internal/tunnel"
 	"github.com/E2BRAdvisory/aedes/backend/internal/turn"
 	"github.com/E2BRAdvisory/aedes/backend/internal/web"
+	"github.com/E2BRAdvisory/aedes/backend/internal/webhook"
 )
 
 // Exit codes of the process.
@@ -127,6 +129,10 @@ type hooks struct {
 	// BodyReadTimeout replaces the request-body read deadline of the HTTP server (0 keeps the
 	// production default); tests shorten it.
 	BodyReadTimeout time.Duration
+	// OnEvents receives the room-event fan-out (the sink the RoomManager is given in
+	// P2-T26). Tests publish through it, e.g. from a real room.NewManager, to prove the
+	// consumers are connected.
+	OnEvents func(room.EventSink)
 	// After is time.After: the timer of the hard exit.
 	After func(d time.Duration) <-chan time.Time
 	// Tunnel replaces tunnel.Start (P6-T11); tests inject a fake provider.
@@ -286,8 +292,11 @@ run:
 		if h.OnDraining != nil {
 			h.OnDraining()
 		}
+		shutdownStart := time.Now()
 		// P2-T26: the room manager is told to shut down here (hubs notify their peers
-		// and close the sockets) before the HTTP drain, with its own 6 s budget.
+		// and close the sockets) before the HTTP drain, with its own 6 s budget. The
+		// webhook flush below must stay AFTER the hubs: they publish the last PeerLeft
+		// (server_shutdown) events while they close.
 		// The metrics listener stops in parallel with the HTTP drain, so that the two
 		// budgets do not add up beyond server.shutdown_timeout.
 		mcancel()
@@ -303,6 +312,16 @@ run:
 			if err := <-metricsDone; err != nil {
 				logger.Warn("metrics listener shutdown", slog.String("error", err.Error()))
 			}
+		}
+		// [01] 3.9: after the hubs and the HTTP drain, the queued webhook deliveries get a
+		// last, bounded chance (3 s, ending by the 9/10 mark of the shutdown); what is left is
+		// dropped and counted. The dispatcher itself is closed by the closers.
+		if a.webhook != nil {
+			fctx, fcancel := flushContext(context.WithoutCancel(ctx), total, time.Since(shutdownStart))
+			if err := a.webhook.Flush(fctx); err != nil {
+				logger.Warn("webhook flush incomplete: the remaining deliveries are dropped")
+			}
+			fcancel()
 		}
 	}()
 	select {
@@ -361,6 +380,9 @@ type app struct {
 
 	// events is the fan-out handed to the room manager in P2-T26.
 	events *fanoutSink
+	// webhook is the outbound webhook dispatcher; nil unless webhook.enabled. It is flushed
+	// during the shutdown and closed by the closers.
+	webhook *webhook.Dispatcher
 
 	closers []func()
 	once    sync.Once
@@ -387,10 +409,25 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 			a.close() // release what was built before the failing step
 		}
 	}()
+	var sinks []namedSink
+	if cfg.Webhook.Enabled {
+		wcfg := webhook.FromConfig(cfg.Webhook)
+		wcfg.UserAgent = webhook.DefaultUserAgent // [04]: exactly "Aedes-Webhook/1"
+		wcfg.Metrics = a.metrics
+		wcfg.Logger = logger
+		d, werr := webhook.New(rctx, wcfg)
+		if werr != nil {
+			return nil, fmt.Errorf("webhook: %w", werr)
+		}
+		a.webhook = d
+		a.closers = append(a.closers, d.Close)
+		// The directory (peer profiles, room facts) arrives with the manager wiring (P2-T26).
+		sinks = append(sinks, namedSink{name: "webhook", sink: newWebhookSink(d, nil)})
+	}
 	a.events = newEventSinks(func(name string, recovered any) {
 		a.metrics.EventSinkDropped(name)
 		logger.Error("event sink panicked: event dropped", slog.String("sink", name), slog.Any("panic", recovered))
-	})
+	}, sinks...)
 
 	// 3. keyring.
 	kr, err := auth.NewKeyring(cfg.Auth.Secret)
@@ -623,6 +660,9 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		if err = h.AfterBuild(); err != nil {
 			return nil, fmt.Errorf("after build: %w", err)
 		}
+	}
+	if h.OnEvents != nil {
+		h.OnEvents(a.events)
 	}
 	return a, nil
 }
