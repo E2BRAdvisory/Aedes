@@ -2,6 +2,10 @@
  * Singleton wiring between the components of `src/app` / `src/features` and the engine in `src/core` (the only file
  * of `src/app` allowed to import core values, 01 section 2.6). APPEND-ONLY: every task adds its own block.
  */
+import { DocumentPip, isEmbeddedPage, isVideoInPip, isVideoPipSupported, toggleVideoPip } from '../core/media/pip';
+import { WakeLockController } from '../core/media/wakeLock';
+import { fullscreenElement, isFullscreenActive, isFullscreenSupported, subscribeFullscreen, toggleFullscreen } from '../core/media/fullscreen';
+import { downloadBlob, snapshotFileName, snapshotRoom, snapshotVideo } from '../core/media/snapshot';
 import { createPagesApi, type PagesApi } from './pagesApi';
 import type { JoinParams } from './joinParams';
 import { isInternalPath, matchRoute, navigate } from './navigation';
@@ -346,4 +350,86 @@ export function openLoginPage(url: string | undefined): boolean {
   if (url === undefined || !isSafeLoginUrl(url)) return false;
   window.location.assign(url);
   return true;
+}
+
+// P5-T19 — picture-in-picture, Document PiP, wake lock, snapshots, fullscreen.
+// Defaults are the browser-backed helpers of `core/media` (they degrade to "unsupported" when an API is missing);
+// tests and the app shell can replace them with `setMediaTools`.
+
+export type { PipResult, DocumentPipResult } from '../core/media/pip';
+export type { FullscreenResult } from '../core/media/fullscreen';
+export type { SnapshotResult } from '../core/media/snapshot';
+export type { WakeLockState } from '../core/media/wakeLock';
+
+export interface MediaTools {
+  videoPip: {
+    isSupported(video: HTMLVideoElement | null): boolean;
+    isActive(video: HTMLVideoElement | null): boolean;
+    toggle(video: HTMLVideoElement | null): ReturnType<typeof toggleVideoPip>;
+  };
+  documentPip: Pick<DocumentPip, 'isSupported' | 'isOpen' | 'getContainer' | 'subscribe' | 'open' | 'close' | 'dispose'>;
+  wakeLock: Pick<WakeLockController, 'isSupported' | 'getState' | 'isManual' | 'subscribe' | 'setManual' | 'setAuto' | 'dispose'>;
+  fullscreen: {
+    isSupported(el: HTMLElement | null): boolean;
+    isActive(el: HTMLElement | null): boolean;
+    toggle(el: HTMLElement | null): ReturnType<typeof toggleFullscreen>;
+    subscribe(cb: () => void): () => void;
+    /** Identity of the fullscreen element, for `useSyncExternalStore` snapshots. */
+    current(): Element | null;
+  };
+  snapshot: {
+    video: typeof snapshotVideo;
+    room: typeof snapshotRoom;
+    fileName: typeof snapshotFileName;
+    download(blob: Blob, fileName: string): void;
+  };
+  isEmbedded(): boolean;
+}
+
+function defaultMediaTools(): MediaTools {
+  return {
+    videoPip: {
+      isSupported: (v) => isVideoPipSupported(v),
+      isActive: (v) => isVideoInPip(v),
+      toggle: (v) => toggleVideoPip(v),
+    },
+    documentPip: new DocumentPip(),
+    wakeLock: new WakeLockController(),
+    fullscreen: {
+      isSupported: (el) => isFullscreenSupported(el),
+      isActive: (el) => isFullscreenActive(el),
+      toggle: (el) => toggleFullscreen(el),
+      subscribe: (cb) => subscribeFullscreen(cb),
+      current: () => fullscreenElement(),
+    },
+    snapshot: { video: snapshotVideo, room: snapshotRoom, fileName: snapshotFileName, download: (b, n) => { downloadBlob(b, n); } },
+    isEmbedded: () => isEmbeddedPage(),
+  };
+}
+
+let mediaTools: MediaTools | null = null;
+
+/** Lazily built so that importing the module touches no browser API. */
+export function getMediaTools(): MediaTools {
+  mediaTools ??= defaultMediaTools();
+  return mediaTools;
+}
+
+/** Injection point (and test seam). `null` restores the defaults. Returns the previous tools (not disposed). */
+export function setMediaTools(tools: MediaTools | null): MediaTools | null {
+  const previous = mediaTools;
+  mediaTools = tools;
+  return previous;
+}
+
+/** Room exit: closes the Document PiP window and releases the wake lock of the current tools. */
+export function disposeMediaTools(): void {
+  mediaTools?.documentPip.dispose();
+  mediaTools?.wakeLock.dispose();
+  mediaTools = null;
+}
+
+/** Builds a Document PiP controller (tests inject a fake window; the app uses the default tools). */
+export function createDocumentPip(options?: ConstructorParameters<typeof DocumentPip>[0]): DocumentPip {
+  return new DocumentPip(options);
 }
