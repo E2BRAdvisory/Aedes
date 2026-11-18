@@ -1,0 +1,838 @@
+package signaling
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
+	"github.com/E2BRAdvisory/aedes/backend/internal/buildinfo"
+	"github.com/E2BRAdvisory/aedes/backend/internal/config"
+	"github.com/E2BRAdvisory/aedes/backend/internal/logging"
+	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
+	"github.com/E2BRAdvisory/aedes/backend/internal/room"
+)
+
+// Transport constants (02 sections 1.1, 1.8, 4.2, 4.4, 4.8).
+const (
+	// Path is where the handler is mounted.
+	Path = "/ws"
+	// Subprotocol is the only one spoken.
+	Subprotocol = "aedes.v1"
+	// HandshakeTimeout is the time from upgrade to session.hello / session.resume.
+	HandshakeTimeout = 10 * time.Second
+	// IdleTimeout is the time from welcome to room.join before the 4012 close.
+	IdleTimeout = 10 * time.Minute
+	// DefaultMaxConnsPerIP is the per-IP connection ceiling.
+	DefaultMaxConnsPerIP = 20
+	// ShutdownFlush is the wait between session.shutdown and the 4010 close.
+	ShutdownFlush = time.Second
+
+	defaultWriteTimeout = 10 * time.Second
+	defaultPingEvery    = 15 * time.Second
+	defaultPongTimeout  = 10 * time.Second
+	clientIdleProbeMs   = 20000
+	clientProbeTimeout  = 10000
+	maxFailedResumes    = 3
+	maxConsecutiveBad   = 3
+	// preHandshakeReadLimit bounds a frame before the welcome: a hello is a few hundred bytes.
+	preHandshakeReadLimit = protocol.DefaultMessageMaxBytes
+)
+
+// WelcomeSource supplies what session.welcome announces. Implemented by cmd/server
+// (P2-T26) over the live configuration and internal/turn; all methods are pure CPU.
+type WelcomeSource interface {
+	Features() protocol.Features
+	Limits() protocol.Limits
+	// ICE returns the ICE configuration with fresh ephemeral TURN credentials for peerID.
+	ICE(peerID string, now time.Time) protocol.ICEConfig
+}
+
+// Router receives every frame that follows the handshake, in arrival order, from the
+// reader goroutine of the connection. The frame is already decoded (stages 1-4 of 02
+// section 2.8) and env.SenderID is the session's peerId. Route MUST NOT block on a hub
+// (use a bounded Submit with a timeout) and must reply through c.Send. P2-T08/P2-T09 implement it.
+type Router interface {
+	Route(ctx context.Context, s *Session, c room.PeerConn, env protocol.Envelope)
+}
+
+// RoomPort is how the session layer tells the room layer about the life of a session.
+// All methods MUST return quickly and must not block on a hub: they are called from the
+// reader goroutine and from the grace timer.
+type RoomPort interface {
+	// ConnectionLost: the connection of s is gone and s entered the resume grace
+	// (members get room.peer.updated{connection:"reconnecting"}).
+	ConnectionLost(s *Session)
+	// ConnectionResumed: s was re-bound to a new connection, after session.welcome was
+	// queued (the hub sends room.joined{resumed:true} and the grace buffer).
+	ConnectionResumed(s *Session)
+	// SessionEnded: s is over (grace expired, client left, shutdown, abuse): remove its
+	// membership (room.peer.left) if it has one.
+	SessionEnded(s *Session)
+}
+
+// Options are the dependencies of the handler. Every field marked required is validated
+// by NewHandler: a missing one is an error, never a silent default.
+type Options struct {
+	// Signaling is the signaling configuration section. MaxConnsPerIP <= 0 means 20.
+	Signaling config.SignalingConfig
+	// PublicURL is server.public_url; its origin is the first entry of the Origin allow-list.
+	PublicURL string
+	// EmbedOrigins is http.embed.origins (never http.cors.origins).
+	EmbedOrigins []string
+	// NodeID is the optional instance id announced in session.welcome.server.node.
+	NodeID string
+
+	// Tickets (required) is the connect-ticket registry.
+	Tickets *TicketRegistry
+	// Welcome (required) supplies features, limits and ICE servers.
+	Welcome WelcomeSource
+	// Rooms (required) receives session life-cycle events.
+	Rooms RoomPort
+	// Router (required) receives the frames after the handshake.
+	Router Router
+	// ClientIP (required) returns the resolved client address; ok=false (unresolvable or a
+	// trusted proxy itself) refuses the upgrade. cmd/server adapts middleware.ClientIP/ClientIPDegraded.
+	ClientIP func(*http.Request) (netip.Addr, bool)
+	// Draining (required) reports the shutdown flag: while true upgrades get 503 Retry-After: 2.
+	Draining func() bool
+	// RateLimit (required) is the `ws_upgrade` class middleware of the rate limiter.
+	RateLimit func(http.Handler) http.Handler
+	// IPAllow is the optional route-level IP allow-list middleware (the global chain
+	// already applies it to every route; nil adds nothing).
+	IPAllow func(http.Handler) http.Handler
+
+	// Clock drives every timer (handshake, idle, grace, heartbeat); nil = room.RealClock.
+	Clock room.Clock
+	// Logger; nil = slog.Default() is NOT used: a nil logger discards.
+	Logger *slog.Logger
+}
+
+// Handler is the WebSocket upgrade handler and the owner of every connection goroutine.
+type Handler struct {
+	opts     Options
+	cfg      config.SignalingConfig
+	clock    room.Clock
+	log      *slog.Logger
+	origins  originPolicy
+	sessions *SessionRegistry
+	ips      *ipLimiter
+	chain    http.Handler
+	accept   func(http.ResponseWriter, *http.Request, *websocket.AcceptOptions) (*websocket.Conn, error)
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu     sync.Mutex
+	closed bool
+	conns  map[*wsConn]struct{}
+	wg     sync.WaitGroup
+}
+
+// ErrOptions marks an invalid Options.
+var ErrOptions = errors.New("signaling: invalid options")
+
+// NewHandler validates the options and returns the handler. ctx is the lifetime of
+// the handler: every goroutine it starts ends when ctx is cancelled or Shutdown returns.
+func NewHandler(ctx context.Context, opts Options) (*Handler, error) {
+	switch {
+	case opts.Tickets == nil:
+		return nil, fmt.Errorf("%w: Tickets is required", ErrOptions)
+	case opts.Welcome == nil:
+		return nil, fmt.Errorf("%w: Welcome is required", ErrOptions)
+	case opts.Rooms == nil:
+		return nil, fmt.Errorf("%w: Rooms is required", ErrOptions)
+	case opts.Router == nil:
+		return nil, fmt.Errorf("%w: Router is required", ErrOptions)
+	case opts.ClientIP == nil:
+		return nil, fmt.Errorf("%w: ClientIP is required", ErrOptions)
+	case opts.Draining == nil:
+		return nil, fmt.Errorf("%w: Draining is required", ErrOptions)
+	case opts.RateLimit == nil:
+		return nil, fmt.Errorf("%w: the ws_upgrade rate limit middleware is required", ErrOptions)
+	}
+	h := &Handler{accept: websocket.Accept, opts: opts, cfg: opts.Signaling, clock: opts.Clock, log: opts.Logger, conns: make(map[*wsConn]struct{})}
+	if h.clock == nil {
+		h.clock = room.RealClock{}
+	}
+	if h.log == nil {
+		h.log = slog.New(slog.DiscardHandler)
+	}
+	var bad []string
+	h.origins, bad = newOriginPolicy(opts.PublicURL, opts.EmbedOrigins, opts.Signaling.AllowedOrigins, opts.Signaling.AllowMissingOrigin)
+	if len(bad) > 0 {
+		h.log.Warn("signaling: ignoring unusable origin entries", slog.Int("count", len(bad)))
+	}
+	maxIP := opts.Signaling.MaxConnsPerIP
+	if maxIP <= 0 {
+		maxIP = DefaultMaxConnsPerIP
+	}
+	h.ips = newIPLimiter(maxIP)
+	grace := opts.Signaling.ResumeGrace.Std()
+	h.sessions = NewSessionRegistry(h.clock, WithResumeGrace(grace), WithSessionEnded(opts.Rooms.SessionEnded))
+	h.ctx, h.cancel = context.WithCancel(ctx)
+
+	var next http.Handler = http.HandlerFunc(h.serve)
+	next = opts.RateLimit(next)
+	if opts.IPAllow != nil {
+		next = opts.IPAllow(next)
+	}
+	h.chain = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if opts.Draining() || h.isClosed() {
+			writeHTTPError(w, r, http.StatusServiceUnavailable, protocol.CodeServerShuttingDown, "server is shutting down", 2*time.Second)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+	return h, nil
+}
+
+// Mux is the part of a router the handler needs (chi.Router and *http.ServeMux both fit).
+type Mux interface {
+	Handle(pattern string, handler http.Handler)
+}
+
+// Register builds the handler and mounts it at Path. It fails when a required
+// option, in particular the ws_upgrade rate limit middleware, is missing.
+func Register(ctx context.Context, mux Mux, opts Options) (*Handler, error) {
+	h, err := NewHandler(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	mux.Handle(Path, h)
+	return h, nil
+}
+
+// Sessions exposes the session registry (resume, grace; used by the router and by tests).
+func (h *Handler) Sessions() *SessionRegistry { return h.sessions }
+
+// ServeHTTP implements http.Handler: draining, IP allow-list, rate class, then the upgrade.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.chain.ServeHTTP(w, r) }
+
+func (h *Handler) isClosed() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.closed
+}
+
+// track registers a connection for shutdown; false once the handler is closed.
+func (h *Handler) track(c *wsConn) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return false
+	}
+	h.conns[c] = struct{}{}
+	h.wg.Add(1)
+	return true
+}
+
+func (h *Handler) untrack(c *wsConn) {
+	h.mu.Lock()
+	delete(h.conns, c)
+	h.mu.Unlock()
+	h.wg.Done()
+}
+
+// serve is one connection, from the upgrade request to its end. It runs on the
+// goroutine of the HTTP server, which is the reader of the connection.
+// serve ends with the connection; its context derives from the handler lifetime, not from the
+// request (the request context ends with the hijack), which is what contextcheck dislikes.
+//
+//nolint:contextcheck
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeHTTPError(w, r, http.StatusMethodNotAllowed, protocol.CodeProtocolInvalidEnvelope, "method not allowed", 0)
+		return
+	}
+	// The ticket is a bearer secret in the query: take it and scrub the request so that
+	// nothing downstream (access log, error log) can print it.
+	ticket := r.URL.Query().Get("t")
+	r.URL.RawQuery = ""
+	r.RequestURI = r.URL.Path
+
+	ip, ok := h.opts.ClientIP(r)
+	if !ok || !ip.IsValid() {
+		writeHTTPError(w, r, http.StatusForbidden, protocol.CodeAuthIPNotAllowed, "client address not allowed", 0)
+		return
+	}
+	ip = ip.Unmap().WithZone("")
+	ctx := logging.WithRemoteIP(r.Context(), ip.String())
+
+	if !h.origins.allows(r.Header) {
+		h.log.WarnContext(ctx, "signaling: origin refused", slog.String("origin", originForLog(r.Header.Get("Origin"))))
+		writeHTTPError(w, r, http.StatusForbidden, protocol.CodeAuthForbidden, "origin not allowed", 0)
+		return
+	}
+	release, ok := h.ips.acquire(ip)
+	if !ok {
+		writeHTTPError(w, r, http.StatusTooManyRequests, protocol.CodeRateLimited, "too many connections from this address", time.Second)
+		return
+	}
+	defer release()
+
+	opts := &websocket.AcceptOptions{
+		Subprotocols: []string{Subprotocol},
+		// The Origin decision is ours alone and was taken above (h.origins.allows, with the
+		// registry error body). The library's check matches host patterns only, ignores the
+		// scheme and the default-port rules and answers with a plain-text 403: running both
+		// would give two verdicts. Accept is reached only after allows() passed.
+		InsecureSkipVerify:   true,
+		CompressionMode:      websocket.CompressionDisabled,
+		CompressionThreshold: 1024,
+	}
+	if h.cfg.Compression == "no_context_takeover" {
+		opts.CompressionMode = websocket.CompressionNoContextTakeover
+	}
+	ws, err := h.accept(w, r, opts)
+	if err != nil {
+		// Accept already answered (403 / 400 / 426); nothing about the request is logged.
+		h.log.DebugContext(ctx, "signaling: upgrade refused", slog.String("reason", "accept"))
+		return
+	}
+
+	connCtx, cancel := context.WithCancel(h.ctx)
+	defer cancel()
+	c := newWSConn(connCtx, cancel, ws, ip, h)
+	connCtx = logging.WithConnID(connCtx, string(c.id))
+	connCtx = logging.WithRemoteIP(connCtx, ip.String())
+	if !h.track(c) {
+		_ = ws.Close(websocket.StatusCode(protocol.CloseServerShutdown), "server_shutdown")
+		return
+	}
+	defer h.untrack(c)
+
+	// The ticket is burned by the first attempt, whatever happens next (02 section 1.4).
+	ident, terr := h.opts.Tickets.Consume(ticket, ip)
+	switch {
+	case ws.Subprotocol() != Subprotocol:
+		c.closeDirect(protocol.CloseUnsupportedVersion, "unsupported_version")
+		return
+	case terr != nil:
+		h.log.InfoContext(connCtx, "signaling: connect ticket refused", logging.ErrCode(protocol.CodeOf(terr)))
+		c.closeDirect(protocol.CloseAuthFailed, "auth_failed")
+		return
+	}
+	h.run(connCtx, c, ident)
+}
+
+// run is the life of an accepted connection: handshake, then the read loop.
+func (h *Handler) run(ctx context.Context, c *wsConn, ident auth.ConnectIdentity) {
+	log := logging.FromContext(ctx, h.log)
+	c.start(h) //nolint:contextcheck // the writer and the heartbeat use the connection context
+	defer c.finish()
+
+	var sess *Session
+	var handshaken atomic.Bool
+	hs := h.clock.AfterFunc(HandshakeTimeout, func() {
+		if !handshaken.Load() {
+			c.Close(protocol.CloseHandshakeTimeout, "handshake_timeout")
+		}
+	})
+	defer func() { hs.Stop() }()
+
+	var idle room.Timer
+	defer func() {
+		if idle != nil {
+			idle.Stop()
+		}
+	}()
+	var readErr error
+	defer func() {
+		if sess == nil {
+			return
+		}
+		h.afterConn(ctx, c, sess, readErr)
+	}()
+	defer func() {
+		// A panic in the reader (decoder, router) closes with 1011 and the session
+		// enters grace (02 section 3.7). Runs before afterConn, which reads the close code.
+		if p := recover(); p != nil {
+			log.Error("signaling: panic in connection goroutine", slog.String("panic_type", fmt.Sprintf("%T", p)))
+			c.Close(protocol.CloseInternalError, "internal_error")
+		}
+	}()
+
+	c.ws.SetReadLimit(preHandshakeReadLimit)
+	failed := 0
+	for sess == nil {
+		var data []byte
+		if data, readErr = c.read(ctx); readErr != nil {
+			return
+		}
+		env, err := protocol.DecodeEnvelopeFor(data, protocol.TypeLimitsOf(protocol.C2S))
+		if err != nil || env.ValidateFromClient() != nil {
+			// A frame that is not a decodable envelope before the handshake is "malformed
+			// traffic": no tolerance, the first one closes the connection.
+			h.fatal(c, protocol.Envelope{}, protocol.CodeOf(err), "malformed message", protocol.CloseProtocolError)
+			return
+		}
+		switch env.Type {
+		case "session.hello":
+			s, ok := h.hello(ctx, c, ident, env)
+			if !ok {
+				return
+			}
+			sess = s
+		case "session.resume":
+			// From the first resume on the absolute 10 s of the upgrade no longer applies: what
+			// is left is "nothing valid within 10 s of this attempt" = 4011 (02 section 1.8).
+			hs.Stop()
+			hs = h.clock.AfterFunc(HandshakeTimeout, func() {
+				if !handshaken.Load() {
+					c.Close(protocol.CloseSessionExpired, "session_expired")
+				}
+			})
+			s, ok, retry := h.resume(ctx, c, ident, env)
+			if !ok && !retry {
+				return
+			}
+			if !ok {
+				failed++
+				if failed >= maxFailedResumes {
+					h.fatal(c, protocol.Envelope{}, protocol.CodeProtocolNotReady, "too many failed resumes", protocol.CloseProtocolError)
+					return
+				}
+				continue
+			}
+			sess = s
+		default:
+			h.fatal(c, env, protocol.CodeProtocolNotReady, "handshake required", protocol.CloseProtocolError)
+			return
+		}
+	}
+	handshaken.Store(true)
+	hs.Stop()
+	c.ws.SetReadLimit(int64(h.maxFrame()))
+	log = log.With(slog.String(logging.KeyPeerID, sess.PeerID()))
+	log.Debug("signaling: session established")
+
+	idle = h.clock.AfterFunc(IdleTimeout, func() { c.Close(protocol.CloseIdleTimeout, "idle_timeout") })
+	sess.ArmIdle(idle) // stopped by Session.SetMembership(non-nil): the join must have succeeded
+	bad := 0
+	for {
+		var data []byte
+		if data, readErr = c.read(ctx); readErr != nil {
+			return
+		}
+		env, err := protocol.DecodeEnvelopeFor(data, protocol.TypeLimitsOf(protocol.C2S))
+		if err == nil {
+			err = env.ValidateFromClient()
+		}
+		if err != nil {
+			bad++
+			if bad >= maxConsecutiveBad {
+				h.fatal(c, protocol.Envelope{}, protocol.CodeOf(err), "too many malformed messages", protocol.CloseProtocolError)
+				return
+			}
+			h.sessionError(c, env, err)
+			continue
+		}
+		bad = 0
+		if sess.Conn() != room.PeerConn(c) {
+			continue // superseded by a resume (4007 is on its way): nothing of this connection is routed
+		}
+		switch env.Type {
+		case "session.hello", "session.resume":
+			h.ack(c, env.ID, &protocol.ErrorBody{Code: protocol.CodeProtocolDuplicateHandshake, Message: "handshake already completed"})
+			continue
+		}
+		env.SenderID = sess.PeerID() // always the server's word
+		h.opts.Router.Route(ctx, sess, c, env)
+	}
+}
+
+func (h *Handler) maxFrame() int {
+	if n := h.cfg.MaxFrameBytes; n > 0 {
+		return n
+	}
+	return protocol.EnvelopeMaxBytes
+}
+
+// afterConn runs when the connection of an established session is over: the session
+// ends at once (client left, abuse, shutdown) or enters the resume grace.
+func (h *Handler) afterConn(ctx context.Context, c *wsConn, s *Session, readErr error) {
+	code := -1
+	if cc, ok := c.closeCode(); ok {
+		code = int(cc)
+	} else if readErr != nil {
+		code = int(websocket.CloseStatus(readErr))
+	}
+	if h.sessions.Detach(s, c, gracefulClose(code)) {
+		h.opts.Rooms.ConnectionLost(s)
+	}
+	logging.FromContext(ctx, h.log).Debug("signaling: connection ended", slog.Int("close_code", code))
+}
+
+// gracefulClose tells whether a close leaves the session resumable. Codes that mean the
+// session is finished (client left, protocol error, kick, ban, room closed, abuse,
+// shutdown, expired, idle) end it; everything else (network loss, slow consumer,
+// internal error, heartbeat) is a connection loss.
+func gracefulClose(code int) bool {
+	switch code {
+	case 1000, 1001, 4000, 4004, 4005, 4006, 4009, 4010, 4011, 4012:
+		return false
+	}
+	return true
+}
+
+// hello handles session.hello: it creates the session and answers session.welcome.
+func (h *Handler) hello(ctx context.Context, c *wsConn, ident auth.ConnectIdentity, env protocol.Envelope) (*Session, bool) {
+	spec, _ := protocol.Lookup(protocol.C2S, "session.hello")
+	p, err := spec.DecodePayload(env.Payload, protocol.ValidateOptions{})
+	if err != nil {
+		h.fail(c, env, protocol.BodyOf(err), protocol.CloseProtocolError)
+		return nil, false
+	}
+	hello := p.(*protocol.SessionHello)
+	if hello.Protocol.Major != protocol.ProtocolMajor {
+		h.fail(c, env, protocol.ErrorBody{Code: protocol.CodeProtocolVersionUnsupported, Message: "protocol version not supported"}, protocol.CloseUnsupportedVersion)
+		return nil, false
+	}
+	ver := SanitizeClientVersion(hello.Client.App, hello.Client.Version)
+	s, tok, err := h.sessions.Create(ident, c.RemoteIP(), c, ver)
+	if err != nil {
+		h.fail(c, env, protocol.BodyOf(err), protocol.CloseInternalError)
+		return nil, false
+	}
+	if !h.sendWelcome(c, env, s, tok, false, hello.Protocol) {
+		h.sessions.Detach(s, c, false)
+		return nil, false
+	}
+	return s, true
+}
+
+// resume handles session.resume. retry is true when the failure leaves the connection
+// open for another attempt (session.resume_unknown / session.resume_expired).
+func (h *Handler) resume(ctx context.Context, c *wsConn, ident auth.ConnectIdentity, env protocol.Envelope) (s *Session, ok, retry bool) {
+	spec, _ := protocol.Lookup(protocol.C2S, "session.resume")
+	p, err := spec.DecodePayload(env.Payload, protocol.ValidateOptions{})
+	if err != nil {
+		h.fail(c, env, protocol.BodyOf(err), protocol.CloseProtocolError)
+		return nil, false, false
+	}
+	rs := p.(*protocol.SessionResume)
+	if rs.Protocol.Major != protocol.ProtocolMajor {
+		h.fail(c, env, protocol.ErrorBody{Code: protocol.CodeProtocolVersionUnsupported, Message: "protocol version not supported"}, protocol.CloseUnsupportedVersion)
+		return nil, false, false
+	}
+	s, tok, old, err := h.sessions.Resume(rs.ResumeToken, ident, c, SanitizeClientVersion(rs.Client.App, rs.Client.Version))
+	if err != nil {
+		var ce *protocol.CodedError
+		if errors.As(err, &ce) && (ce.Code == protocol.CodeSessionResumeUnknown || ce.Code == protocol.CodeSessionResumeExpired) {
+			h.ack(c, env.ID, &protocol.ErrorBody{Code: ce.Code, Message: ce.Message})
+			return nil, false, true
+		}
+		h.fail(c, env, protocol.ErrorBody{Code: protocol.CodeServerBusy, Message: "temporarily unavailable"}, protocol.CloseInternalError)
+		return nil, false, false
+	}
+	if old != nil {
+		// Duplicate tab / half-open TCP: the older connection is told and closed (4007).
+		h.sessionErrorTo(old, protocol.SessionError{ErrorBody: protocol.ErrorBody{Code: protocol.CodeSessionSuperseded, Message: "session resumed elsewhere"}, Fatal: true})
+		old.Close(protocol.CloseSuperseded, "superseded")
+	}
+	if !h.sendWelcome(c, env, s, tok, true, rs.Protocol) {
+		// Keep the session resumable: the new connection never got its welcome. Members must
+		// see "reconnecting" again, as for any connection loss.
+		if h.sessions.Detach(s, c, true) {
+			h.opts.Rooms.ConnectionLost(s)
+		}
+		return nil, false, false
+	}
+	h.opts.Rooms.ConnectionResumed(s)
+	return s, true, false
+}
+
+func (h *Handler) sendWelcome(c *wsConn, req protocol.Envelope, s *Session, token string, resumed bool, client protocol.ProtocolVersion) bool {
+	now := h.clock.Now()
+	id := s.Identity()
+	w := protocol.SessionWelcome{
+		SessionID:     s.ID(),
+		PeerID:        s.PeerID(),
+		ResumeToken:   token,
+		ResumeGraceMs: h.sessions.Grace().Milliseconds(),
+		Resumed:       resumed,
+		ServerTime:    now.UnixMilli(),
+		Protocol:      protocol.ProtocolVersion{Major: protocol.ProtocolMajor, Minor: negotiateMinor(client.Minor, protocol.ProtocolMinor)},
+		Server:        protocol.ServerMeta{Version: buildinfo.String(), Node: h.opts.NodeID},
+		Identity:      identitySummary(id),
+		Features:      h.opts.Welcome.Features(),
+		Limits:        h.opts.Welcome.Limits(),
+		ICE:           h.opts.Welcome.ICE(s.PeerID(), now),
+		Heartbeat: protocol.HeartbeatConfig{
+			PingIntervalMs:       int(h.pingEvery().Milliseconds()),
+			ClientIdleProbeMs:    clientIdleProbeMs,
+			ClientProbeTimeoutMs: clientProbeTimeout,
+		},
+	}
+	return h.send(c, "session.welcome", req.ID, w)
+}
+
+// negotiateMinor is the minor version both sides speak: the lower of the two.
+func negotiateMinor(client, server int) int { return min(client, server) }
+
+func (h *Handler) pingEvery() time.Duration {
+	if d := h.cfg.PingInterval.Std(); d > 0 {
+		return d
+	}
+	return defaultPingEvery
+}
+
+// identitySummary is the part of the ticket identity the client may see.
+func identitySummary(id auth.ConnectIdentity) protocol.IdentitySummary {
+	p := id.Principal
+	sum := protocol.IdentitySummary{Kind: protocol.IdentityAnonymous, PresenterHint: p.Presenter || id.PresenterRoom != ""}
+	switch p.Source {
+	case auth.SourceHostUser:
+		sum.Kind = protocol.IdentityHostUser
+	case auth.SourceOIDC:
+		sum.Kind = protocol.IdentityOIDC
+	case auth.SourcePeerJWT:
+		sum.Kind = protocol.IdentityPeerJWT
+	}
+	if sum.Kind != protocol.IdentityAnonymous && !p.IsAnonymous() {
+		sum.Authenticated = true
+		sum.DisplayName = p.Name
+		sum.NameLocked = p.LockName
+	}
+	return sum
+}
+
+// ---- outbound helpers (all non-blocking) ----
+
+// encode builds one frame: a fresh UUIDv7 id, the server clock, ackOf when answering.
+func (h *Handler) encode(typ protocol.MessageType, ackOf string, payload any) ([]byte, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("signaling: encode %s: %w", typ, err)
+	}
+	return json.Marshal(protocol.Envelope{
+		ID: logging.NewID(), Type: typ, Payload: raw, Timestamp: h.clock.Now().UnixMilli(), AckOf: ackOf,
+	})
+}
+
+func (h *Handler) send(c room.PeerConn, typ protocol.MessageType, ackOf string, payload any) bool {
+	b, err := h.encode(typ, ackOf, payload)
+	if err != nil {
+		h.log.Error("signaling: encode failed", logging.MsgType(string(typ)))
+		return false
+	}
+	return c.Send(room.OutboundFrame{Bytes: b})
+}
+
+// ack answers a request with a failure.
+func (h *Handler) ack(c room.PeerConn, reqID string, e *protocol.ErrorBody) {
+	if reqID == "" {
+		return
+	}
+	h.send(c, "ack", reqID, protocol.Ack{OK: false, Error: e})
+}
+
+// fail answers a handshake request with a failure and closes with code.
+func (h *Handler) fail(c *wsConn, req protocol.Envelope, e protocol.ErrorBody, code protocol.CloseCode) {
+	h.ack(c, req.ID, &e)
+	c.Close(code, closeReason(code))
+}
+
+// fatal sends session.error{fatal:true} and closes with code.
+func (h *Handler) fatal(c *wsConn, req protocol.Envelope, ec protocol.ErrorCode, msg string, code protocol.CloseCode) {
+	if ec == "" {
+		ec = protocol.CodeProtocolInvalidEnvelope
+	}
+	h.sessionErrorTo(c, protocol.SessionError{ErrorBody: protocol.ErrorBody{Code: ec, Message: msg}, RefID: req.ID, RefType: req.Type, Fatal: true})
+	c.Close(code, closeReason(code))
+}
+
+func (h *Handler) sessionErrorTo(c room.PeerConn, se protocol.SessionError) {
+	h.send(c, "session.error", "", se)
+}
+
+// sessionError reports a decode failure of a post-handshake frame (non-fatal).
+func (h *Handler) sessionError(c room.PeerConn, env protocol.Envelope, err error) {
+	b := protocol.BodyOf(err)
+	h.sessionErrorTo(c, protocol.SessionError{ErrorBody: b, RefID: env.ID, RefType: env.Type})
+}
+
+func closeReason(code protocol.CloseCode) string {
+	if n := code.Name(); n != "" {
+		return n
+	}
+	return "closed"
+}
+
+// originForLog makes an attacker-supplied Origin safe to log: cut at any query or fragment
+// (where a copied secret would sit), control characters replaced, bounded.
+func originForLog(v string) string {
+	if i := strings.IndexAny(v, "?#"); i >= 0 {
+		v = v[:i]
+	}
+	b := []byte(truncate(v, 200))
+	for i, c := range b {
+		if c < 0x20 || c > 0x7e {
+			b[i] = '_'
+		}
+	}
+	return string(b)
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// ---- shutdown ----
+
+// Shutdown ends the handler (02 section 4.8): no new upgrades, session.shutdown to every
+// connection with a per-connection reconnectAfterMs in [1000, 5000], a flush wait of
+// ShutdownFlush, then every connection is closed with 4010 and every session ended.
+// It returns when all connection goroutines are gone or ctx expires (then the
+// remaining connections are cut). It is idempotent.
+func (h *Handler) Shutdown(ctx context.Context) error {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return h.wait(ctx)
+	}
+	h.closed = true
+	conns := make([]*wsConn, 0, len(h.conns))
+	for c := range h.conns {
+		conns = append(conns, c)
+	}
+	h.mu.Unlock()
+
+	for _, c := range conns {
+		h.send(c, "session.shutdown", "", protocol.SessionShutdown{
+			Reason: "restart", Message: "server restarting", ReconnectAfterMs: reconnectJitterMs(),
+		})
+	}
+	if len(conns) > 0 {
+		flushed := make(chan struct{})
+		t := h.clock.AfterFunc(ShutdownFlush, func() { close(flushed) })
+		select {
+		case <-flushed:
+		case <-ctx.Done():
+			t.Stop()
+		}
+	}
+	for _, c := range conns {
+		c.Close(protocol.CloseServerShutdown, "server_shutdown")
+	}
+	h.sessions.EndAll()
+	return h.wait(ctx)
+}
+
+// wait blocks until every connection is gone; on ctx expiry it cancels the lifetime
+// context (cutting the sockets) and waits for the goroutines to notice.
+func (h *Handler) wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() { h.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		h.cancel()
+		return nil
+	case <-ctx.Done():
+		h.cancel()
+		<-done
+		return fmt.Errorf("signaling: shutdown: %w", ctx.Err())
+	}
+}
+
+func reconnectJitterMs() int64 {
+	span := int64(protocol.ReconnectAfterMaxMs - protocol.ReconnectAfterMinMs + 1)
+	n, err := rand.Int(rand.Reader, big.NewInt(span))
+	if err != nil {
+		return protocol.ReconnectAfterMinMs
+	}
+	return protocol.ReconnectAfterMinMs + n.Int64()
+}
+
+// ---- per-IP connection ceiling ----
+
+// ipLimiter counts live connections per client address (IPv6 per /64). A counter is
+// removed at zero, so the map never outgrows the number of live connections.
+type ipLimiter struct {
+	mu  sync.Mutex
+	max int
+	m   map[netip.Addr]int
+}
+
+func newIPLimiter(max int) *ipLimiter { return &ipLimiter{max: max, m: make(map[netip.Addr]int)} }
+
+func ipKey(ip netip.Addr) netip.Addr {
+	if ip.Is4() {
+		return ip
+	}
+	p, err := ip.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.Addr()
+}
+
+// acquire takes a slot; the returned release is idempotent.
+func (l *ipLimiter) acquire(ip netip.Addr) (release func(), ok bool) {
+	k := ipKey(ip)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.m[k] >= l.max {
+		return nil, false
+	}
+	l.m[k]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if l.m[k] <= 1 {
+				delete(l.m, k)
+			} else {
+				l.m[k]--
+			}
+		})
+	}, true
+}
+
+// ---- HTTP error body ----
+
+// writeHTTPError writes the flat error body of 04 (`code`, `message`, `requestId`);
+// signaling cannot import httpserver/middleware, so it mirrors WriteError.
+func writeHTTPError(w http.ResponseWriter, r *http.Request, status int, code protocol.ErrorCode, msg string, retry time.Duration) {
+	body := struct {
+		Code      protocol.ErrorCode `json:"code"`
+		Message   string             `json:"message"`
+		Details   map[string]any     `json:"details,omitempty"`
+		RequestID string             `json:"requestId"`
+	}{Code: code, Message: msg, RequestID: logging.RequestID(r.Context())}
+	hd := w.Header()
+	if retry > 0 {
+		ms := max(retry.Milliseconds(), 1)
+		body.Details = map[string]any{"retryAfterMs": ms}
+		hd.Set("Retry-After", strconv.FormatInt((ms+999)/1000, 10))
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		b = []byte(`{"code":"internal","message":"internal error","requestId":""}`)
+		status = http.StatusInternalServerError
+	}
+	hd.Set("Content-Type", "application/json; charset=utf-8")
+	hd.Set("Cache-Control", "no-store")
+	hd.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(b, '\n')) // a failed write means the client is gone
+}
