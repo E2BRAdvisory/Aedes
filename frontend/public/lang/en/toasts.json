@@ -1,5 +1,6 @@
 {
   "Banned {{name}}": "Banned {{name}}",
+  "Camera moved to the {{corner}}": "Camera moved to the {{corner}}",
   "Connection to {{name}} failed": "Connection to {{name}} failed",
   "Full screen is not available here.": "Full screen is not available here.",
   "Full screen was refused by the browser.": "Full screen was refused by the browser.",
@@ -22,6 +23,7 @@
   "There is no video to float yet.": "There is no video to float yet.",
   "Turned off every camera": "Turned off every camera",
   "Turned off the camera of {{name}}": "Turned off the camera of {{name}}",
+  "Your tile is hidden": "Your tile is hidden",
   "error.ai.budget_exceeded": "The AI usage limit for this room has been reached.",
   "error.ai.byok_disabled": "Using your own AI key is turned off.",
   "error.ai.byok_invalid_key": "The AI key is not valid.",

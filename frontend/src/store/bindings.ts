@@ -20,6 +20,7 @@ import { peersStore } from './peersStore';
 import { roomStore } from './roomStore';
 import { settingsStore } from './settingsStore';
 import { uiStore } from './uiStore';
+import { viewStore } from './viewStore'; // P5-T21
 import type { ChatBody, DCChatMsg } from '../core/signaling/protocol.gen';
 
 export interface BindOptions {
@@ -37,6 +38,7 @@ export function resetRoomScopedStores(options: { keepRoom?: boolean } = {}): voi
   collabStore.getState().reset();
   aiStore.getState().resetRoom();
   uiStore.getState().resetRoom();
+  viewStore.getState().resetRoom(); // P5-T21
   if (!options.keepRoom) roomStore.getState().resetRoom();
 }
 

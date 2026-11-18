@@ -6,7 +6,7 @@ export { Drawer, type DrawerProps } from './Drawer';
 export { ToastViewport, useToasts, type ToastViewportProps } from './Toast';
 export { createToastQueue, toastQueue, DEFAULT_DURATION_MS, type Toast, type ToastKind, type ToastOptions, type ToastQueue, type ToastQueueOptions } from './toastQueue';
 export { Tooltip, type TooltipProps } from './Tooltip';
-export { Menu, MenuCheckboxItem, MenuItem, MenuSeparator, type MenuCheckboxItemProps, type MenuItemProps, type MenuProps } from './Menu';
+export { Menu, MenuCheckboxItem, MenuItem, MenuRadioItem, MenuSeparator, type MenuCheckboxItemProps, type MenuItemProps, type MenuProps, type MenuRadioItemProps } from './Menu';
 export { Tab, TabList, TabPanel, Tabs, type TabListProps, type TabPanelProps, type TabProps, type TabsProps } from './Tabs';
 export { Switch, type SwitchProps } from './Switch';
 export { Slider, type SliderProps } from './Slider';

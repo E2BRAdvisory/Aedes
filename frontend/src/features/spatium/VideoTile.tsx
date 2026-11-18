@@ -8,6 +8,7 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { AvatarFallback } from './AvatarFallback';
 import type { TileDescriptor } from './layout';
 import { useAttachStream } from './media';
+import { useTouchZoom } from './useTouchZoom';
 import { TileConnection, TileStatus, useTileStateLabels, type TileFlags } from './TileStatus';
 import { TileMenu, type TileMenuItem } from './TileMenu';
 
@@ -96,6 +97,9 @@ export const VideoTile = memo(function VideoTile({ tile, variant = 'grid', pinne
 
   const videoRef = useRef<HTMLVideoElement>(null);
   useAttachStream(videoRef, stream);
+  // P5-T21: pinch / pan / menu zoom of the picture (a shared screen and the stage tile are pinchable)
+  const tileRef = useRef<HTMLDivElement>(null);
+  const zoom = useTouchZoom(tileRef, { tileId: tile.id, enabled: kind === 'screen' || variant === 'stage', mounted: peer !== null });
 
   useEffect(() => {
     tileProbe.onCommit?.(tile.id);
@@ -128,6 +132,7 @@ export const VideoTile = memo(function VideoTile({ tile, variant = 'grid', pinne
   const mirrored = self && kind === 'cam' && mirrorSetting;
   return (
     <div
+      ref={tileRef}
       className="sp-tile"
       role="group"
       aria-label={shown}
@@ -162,6 +167,11 @@ export const VideoTile = memo(function VideoTile({ tile, variant = 'grid', pinne
         <TileStatus {...flags} />
         <TileMenu participant={name} items={menuItems} />
       </div>
+      {zoom.scale > 1 && (
+        <button type="button" className="sp-tile__zoom" onClick={zoom.reset} aria-label={t('Reset zoom', { ns: 'buttons' })}>
+          <span aria-hidden="true">{`${zoom.scale.toFixed(1)}×`}</span>
+        </button>
+      )}
       <div className="sp-tile__bottom">
         <span className="sp-tile__name" dir="auto">
           {shown}

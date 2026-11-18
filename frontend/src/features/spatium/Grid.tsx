@@ -6,10 +6,14 @@ import { useMediaStore } from '../../store/mediaStore';
 import { peersStore, usePeersStore, type PeersState } from '../../store/peersStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { uiStore, useUIStore } from '../../store/uiStore';
+import { useViewStore, viewStore } from '../../store/viewStore';
 import { announce, usePrefersReducedMotion } from '../../ui';
+import { toScreenCameraMode } from './layouts';
 import { computeGrid, GRID_GAP_PX, parseTileId, pickStage, ratioValue, tileIdOf, type TileDescriptor } from './layout';
 import { MediaUnlockContext, type MediaUnlockRegistry } from './media';
 import { PeerAudio } from './PeerAudio';
+import { ScreenCameraLayout } from './ScreenCameraLayout';
+import { ScreenStage } from './ScreenStage';
 import type { TileMenuItem } from './TileMenu';
 import { useElementSize } from './useElementSize';
 import { VideoTile } from './VideoTile';
@@ -66,7 +70,7 @@ export function Grid({ mediaUnlock, tileMenuItems }: GridProps) {
 
   // Descriptors are cached per id so that tiles whose id did not change get the very same object (their `memo` holds).
   const [descriptors] = useState(() => new Map<string, TileDescriptor>());
-  const tiles = useMemo(() => {
+  const allTiles = useMemo(() => {
     const ids = [...baseIds];
     if (selfId !== null && selfScreen) ids.splice(1, 0, tileIdOf(selfId, 'screen'));
     const out: TileDescriptor[] = [];
@@ -82,6 +86,27 @@ export function Grid({ mediaUnlock, tileMenuItems }: GridProps) {
     return out;
   }, [baseIds, selfId, selfScreen, descriptors]);
 
+  // P5-T21: "hide me" drops the own camera tile from the view (the own screen share stays); focus and zoom of vanished tiles go.
+  const hideSelf = useViewStore((s) => s.hideSelf);
+  const focusedId = useViewStore((s) => s.focusedTile);
+  const screenCameraMode = toScreenCameraMode(useSettingsStore((s) => s.screenCameraLayout));
+  const mobile = useUIStore((s) => s.layout.mobile);
+  // A camera that is off is not worth a floating preview: its avatar tile stays an ordinary tile in the strip.
+  const liveCams = usePeersStore(useShallow((s) => [...s.peers.values()].filter((p) => p.status.video && p.streams.cam !== undefined).map((p) => p.peerId)));
+  const selfCamLive = useMediaStore((s) => s.local.cam.enabled && s.local.cam.stream !== null);
+  const tiles = useMemo(() => (hideSelf ? allTiles.filter((tile) => !(tile.self && tile.kind === 'cam')) : allTiles), [allTiles, hideSelf]);
+  const tileKey = tiles.map((tile) => tile.id).join('|');
+  useEffect(() => {
+    viewStore.getState().pruneTiles(tileKey === '' ? [] : tileKey.split('|'));
+  }, [tileKey]);
+  useEffect(
+    () => () => {
+      viewStore.getState().resetRoom();
+    },
+    [],
+  );
+  const focusValid = focusedId !== null && tiles.length > 1 && tiles.some((tile) => tile.id === focusedId);
+
   // The remembered speaker may have left (or the room changed): only a current remote peer counts.
   const speaker = activeSpeaker !== null && remoteIds.includes(activeSpeaker) ? activeSpeaker : null;
 
@@ -91,9 +116,15 @@ export function Grid({ mediaUnlock, tileMenuItems }: GridProps) {
     if (pinnedId !== null && !pinValid && uiStore.getState().pinnedTile === pinnedId) uiStore.getState().pin(null);
   }, [pinnedId, pinValid]);
 
-  const stageId = pickStage({ view, tiles, pinned: pinValid ? pinnedId : null, speaker });
+  const stageId = pickStage({ view, tiles, pinned: focusValid ? focusedId : pinValid ? pinnedId : null, speaker });
   const staged = stageId === null ? null : (tiles.find((tile) => tile.id === stageId) ?? null);
-  const strip = staged === null ? [] : tiles.filter((tile) => tile.id !== staged.id);
+  const focused = staged !== null && focusValid && staged.id === focusedId;
+  // Screen + camera of the same sharer share the stage in pip / split (desktop); on mobile the camera is a thumbnail.
+  const companion =
+    staged !== null && staged.kind === 'screen' && screenCameraMode !== 'separate' && !mobile && !focused
+      ? (tiles.find((tile) => tile.kind === 'cam' && tile.peerId === staged.peerId && (tile.self ? selfCamLive : liveCams.includes(tile.peerId))) ?? null)
+      : null;
+  const strip = staged === null || focused ? [] : tiles.filter((tile) => tile.id !== staged.id && tile.id !== companion?.id);
 
   const layout = useMemo(() => computeGrid(tiles.length, size.width, size.height, ratioValue(aspect)), [tiles.length, size.width, size.height, aspect]);
 
@@ -116,6 +147,11 @@ export function Grid({ mediaUnlock, tileMenuItems }: GridProps) {
 
   // Arrow keys / Home / End move focus between tiles (the tiles are the focus stops; each also holds its menu button).
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === 'Escape' && focusValid && !event.defaultPrevented) {
+      event.preventDefault();
+      viewStore.getState().focus(null);
+      return;
+    }
     const target = event.target;
     if (!(target instanceof HTMLElement) || !target.hasAttribute('data-sp-tile')) return;
     const all = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-sp-tile]')];
@@ -141,6 +177,7 @@ export function Grid({ mediaUnlock, tileMenuItems }: GridProps) {
         className="sp-root"
         data-testid="sp-root"
         data-mode={staged ? 'stage' : 'grid'}
+        data-focus={focused ? 'true' : 'false'}
         data-scroll={layout.scroll ? 'true' : 'false'}
         data-ratio={aspect}
         data-fit={fit}
@@ -150,13 +187,33 @@ export function Grid({ mediaUnlock, tileMenuItems }: GridProps) {
         aria-label={t('Participants', { ns: 'labels' })}
         onKeyDown={onKeyDown}
       >
-        {staged ? (
+        {staged && staged.kind === 'screen' && mobile ? (
+          <ScreenStage stage={renderTile(staged, 'stage')} strip={strip.map((tile) => renderTile(tile, 'strip'))} />
+        ) : staged && companion && screenCameraMode !== 'separate' ? (
+          <div className="sp-stage-layout">
+            <div className="sp-stage">
+              <ScreenCameraLayout mode={screenCameraMode} screen={renderTile(staged, 'stage')} camera={renderTile(companion, 'strip')} />
+            </div>
+            {strip.length > 0 && <div className="sp-strip">{strip.map((tile) => renderTile(tile, 'strip'))}</div>}
+          </div>
+        ) : staged ? (
           <div className="sp-stage-layout">
             <div className="sp-stage">{renderTile(staged, 'stage')}</div>
-            <div className="sp-strip">{strip.map((tile) => renderTile(tile, 'strip'))}</div>
+            {!focused && <div className="sp-strip">{strip.map((tile) => renderTile(tile, 'strip'))}</div>}
           </div>
         ) : (
           <div className="sp-grid">{tiles.map((tile) => renderTile(tile, 'grid'))}</div>
+        )}
+        {hideSelf && (
+          <button
+            type="button"
+            className="sp-show-self"
+            onClick={() => {
+              viewStore.getState().setHideSelf(false);
+            }}
+          >
+            {t('Show my tile', { ns: 'buttons' })}
+          </button>
         )}
         <div className="sp-audio" aria-hidden="true">
           {remoteIds.map((id) => (

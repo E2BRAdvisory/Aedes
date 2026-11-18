@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IconButton } from './IconButton';
 import { EllipsisIcon } from './icons';
-import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from './Menu';
+import { Menu, MenuCheckboxItem, MenuItem, MenuRadioItem, MenuSeparator } from './Menu';
 
 afterEach(() => {
   cleanup();
@@ -287,5 +287,57 @@ describe('Menu', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(() => render(<MenuItem>Orphan</MenuItem>)).toThrow(/inside <Menu>/);
     spy.mockRestore();
+  });
+});
+
+describe('MenuRadioItem (P5-T21)', () => {
+  it('is a menuitemradio reachable with the arrow keys, closes on choice and ignores a disabled option', async () => {
+    const user = userEvent.setup();
+    const pick = vi.fn();
+    render(
+      <Menu label="Fit" trigger={<button type="button">open</button>}>
+        <MenuItem>first</MenuItem>
+        <div role="group" aria-label="Choice">
+          <MenuRadioItem checked={false} onSelect={() => {
+              pick('a');
+            }}>
+            A
+          </MenuRadioItem>
+          <MenuRadioItem checked disabled onSelect={() => {
+              pick('b');
+            }}>
+            B
+          </MenuRadioItem>
+        </div>
+      </Menu>,
+    );
+    await user.click(screen.getByRole('button', { name: 'open' }));
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: 'A' }));
+    expect(screen.getByRole('menuitemradio', { name: 'B' }).getAttribute('aria-checked')).toBe('true');
+    await user.click(screen.getByRole('menuitemradio', { name: 'B' }));
+    expect(pick).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('menuitemradio', { name: 'A' }));
+    expect(pick).toHaveBeenCalledWith('a');
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+});
+
+describe('range input inside a menu (P5-T21)', () => {
+  it('is reached by the arrow keys when enabled and skipped when disabled', async () => {
+    const user = userEvent.setup();
+    render(
+      <Menu label="Tile" trigger={<button type="button">open</button>}>
+        <MenuItem>first</MenuItem>
+        <input type="range" aria-label="Off" disabled />
+        <input type="range" aria-label="On" />
+        <MenuItem>last</MenuItem>
+      </Menu>,
+    );
+    await user.click(screen.getByRole('button', { name: 'open' }));
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(screen.getByRole('slider', { name: 'On' }));
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'last' }));
   });
 });

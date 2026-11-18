@@ -551,3 +551,29 @@ export function createEffectsService(options: { bus: Pick<EventBus, 'emit'>; ios
     },
   };
 }
+
+// ---- P5-T21: tile view commands ------------------------------------------------------------------------------------
+
+/**
+ * Commands of the tile view menu that leave the browser. The default is inert (the local blur still shows), the real
+ * wiring registers `setViewCommands` next to the other room commands.
+ */
+export interface ViewCommands {
+  /** Publishes `peer.status{privacy}` (blur of the own tile as seen by the others). Rejects when it could not be sent. */
+  setPrivacy(on: boolean): Promise<void>;
+}
+
+export const nullViewCommands: ViewCommands = {
+  setPrivacy: () => Promise.resolve(),
+};
+
+/** Read at call time; replace the member with `setViewCommands`. */
+export const viewServices: { commands: ViewCommands } = { commands: nullViewCommands };
+
+/** Injection point for the view wiring. Returns the previous commands. */
+export function setViewCommands(commands: ViewCommands | null): ViewCommands {
+  const previous = viewServices.commands;
+  viewServices.commands = commands ?? nullViewCommands;
+  return previous;
+}
+// ---- end P5-T21 ----------------------------------------------------------------------------------------------------

@@ -40,7 +40,7 @@ export interface MenuProps {
   trigger: ReactElement<TriggerProps>;
   /** Accessible name of the menu (already translated). */
   label: string;
-  /** `MenuItem`, `MenuCheckboxItem`, `MenuSeparator`. */
+  /** `MenuItem`, `MenuCheckboxItem`, `MenuRadioItem`, `MenuSeparator`. */
   children: ReactNode;
   /** Controlled state. Omit it for an uncontrolled menu. */
   open?: boolean;
@@ -53,7 +53,8 @@ export interface MenuProps {
 }
 
 type FocusTarget = 'first' | 'last';
-const ITEM_SELECTOR = '[role="menuitem"]:not([aria-disabled="true"]), [role="menuitemcheckbox"]:not([aria-disabled="true"])';
+const ITEM_SELECTOR =
+  '[role="menuitem"]:not([aria-disabled="true"]), [role="menuitemcheckbox"]:not([aria-disabled="true"]), [role="menuitemradio"]:not([aria-disabled="true"]), input[type="range"]:not(:disabled)';
 
 /**
  * Dropdown menu (WAI-ARIA menu button pattern): Enter, Space or ArrowDown open it on the first item, ArrowUp on the
@@ -312,6 +313,41 @@ export function MenuCheckboxItem({ checked, onCheckedChange, disabled = false, c
       onClick={() => {
         if (disabled) return;
         onCheckedChange(!checked);
+        if (closeOnSelect) close(true);
+      }}
+    >
+      <span className="ae-menu__check">{checked && <CheckIcon size={16} />}</span>
+      {icon !== undefined && <span className="ae-menu__icon">{icon}</span>}
+      <span className="ae-menu__label">{children}</span>
+      {shortcut !== undefined && <span className="ae-menu__shortcut">{shortcut}</span>}
+    </button>
+  );
+}
+
+export interface MenuRadioItemProps extends ItemBaseProps {
+  checked: boolean;
+  onSelect: () => void;
+  /** Default true: choosing an option usually ends the interaction. */
+  closeOnSelect?: boolean;
+}
+
+/** One option of a group (put the options of a group in a `role="group"` with a name). */
+export function MenuRadioItem({ checked, onSelect, disabled = false, closeOnSelect = true, icon, shortcut, children }: MenuRadioItemProps) {
+  const { close } = useMenu();
+  return (
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={checked}
+      tabIndex={-1}
+      aria-disabled={disabled ? true : undefined}
+      className="ae-menu__item"
+      onPointerMove={(event) => {
+        if (!disabled && document.activeElement !== event.currentTarget) event.currentTarget.focus();
+      }}
+      onClick={() => {
+        if (disabled) return;
+        onSelect();
         if (closeOnSelect) close(true);
       }}
     >

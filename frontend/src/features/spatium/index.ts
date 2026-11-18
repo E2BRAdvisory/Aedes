@@ -11,3 +11,12 @@ export { SnapshotAction, useTileSnapshotItem } from './SnapshotAction';
 export { FullscreenAction, useTileFullscreenItem } from './FullscreenAction';
 export { DocumentPipAction, useTilePipItem, type DocumentPipActionProps } from './PipAction';
 export { findTileVideo, listTileVideos } from './tileVideo';
+
+
+// ---- P5-T21 ----
+export { ScreenCameraLayout, type ScreenCameraLayoutProps } from './ScreenCameraLayout';
+export { ScreenStage, type ScreenStageProps } from './ScreenStage';
+export { useTouchZoom, type TouchZoom, type TouchZoomOptions } from './useTouchZoom';
+export { composeTileMenuItems, setOwnPrivacy, useTileViewMenuItems } from './TileViewMenu';
+export { toScreenCameraMode, fromScreenCameraMode, type ScreenCameraMode } from './layouts';
+// ---- end P5-T21 ----
