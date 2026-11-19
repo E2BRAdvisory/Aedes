@@ -444,6 +444,11 @@ export class DataChannelMux {
 
   // ---- state ------------------------------------------------------------------------------------------------
 
+  /** Effective `maxMessageSize` of the peer's connection (7.1: `0`/unknown = 64 KiB), capped at 64 KiB: the frame budget of the Yjs layer. */
+  maxFrameBytes(peerId: string): number {
+    return Math.min(DEFAULT_MAX_MESSAGE_SIZE, effectiveMaxMessageSize(this.peers.get(peerId)?.session.maxMessageSize));
+  }
+
   isOpen(peerId: string, role: ChannelRole = 'collab'): boolean {
     return this.peers.get(peerId)?.channels[role]?.open === true;
   }

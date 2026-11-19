@@ -37,6 +37,9 @@ import type { DataChannelMux } from '../core/webrtc/DataChannelMux'; // P5-T04
 import type { SignalingClient as FileSignalingClient } from '../core/signaling/SignalingClient'; // P5-T04
 import { transferStore } from '../store/transferStore'; // P5-T04
 import { peersStore } from '../store/peersStore'; // P5-T04
+import type { EditorSession, EditorSessionOptions, EditorSignals } from '../core/collab/yjs/EditorSession';
+import { isSafeMediaUrl } from '../core/signaling/safeUrl';
+import { collabStore } from '../store/collabStore';
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -1366,3 +1369,168 @@ export function buildFileTransfer(wiring: FileTransferWiring): FileTransferHandl
   return { commands, dispose };
 }
 // ---- end P5-T04 ----------------------------------------------------------------------------------------------------
+// ---- P5-T07: collaborative editor (Yjs over DataChannel) -----------------------------------------------------------
+
+export type { EditorSession, EditorSessionOptions, EditorSignals, EditorState } from '../core/collab/yjs/EditorSession';
+
+/**
+ * Yjs and the provider are about 100 KiB and TipTap about 550 KiB: neither is in the main bundle. The session is
+ * created on demand, with a dynamic `import()`, by the first thing that needs it (the editor panel, a `meta` peer frame
+ * is not enough: nobody who never opened the editor holds a document).
+ */
+let editorSession: EditorSession | null = null;
+let editorLoading: Promise<EditorSession> | null = null;
+/** Bumped by every bind/unbind: a session still loading for an older wiring is discarded. */
+let editorEpoch = 0;
+
+interface EditorWiring {
+  mux: DataChannelMux;
+  /** Listeners of the live session for the `editor.open` / `editor.lock` messages of channel 0. */
+  open: Set<(peerId: string) => void>;
+  lock: Set<(peerId: string, locked: boolean) => void>;
+}
+let editorWiring: EditorWiring | null = null;
+
+const presenterLevel = (role: string | undefined): boolean => role === 'host' || role === 'presenter';
+const roleOf = (peerId: string): string | undefined => peersStore.getState().peers.get(peerId)?.role;
+
+/** The live session, or null while none was created (or after exit). */
+export function getEditorSession(): EditorSession | null {
+  return editorSession;
+}
+
+/**
+ * The editor session of the room, created on first use. Without `bindEditor` it is an inert local session (the editor
+ * works on its own, nothing is sent). Concurrent callers share one session.
+ */
+export function loadEditorSession(): Promise<EditorSession> {
+  if (editorSession) return Promise.resolve(editorSession);
+  if (editorLoading) return editorLoading;
+  const epoch = editorEpoch;
+  const wiring = editorWiring;
+  const loading = Promise.all([import('../core/collab/yjs/EditorSession'), import('../core/collab/yjs/DataChannelYProvider')]).then(([sessionMod, providerMod]) => {
+    if (epoch !== editorEpoch) {
+      // the room was left (or re-bound) while the chunk was loading: nobody is waiting for this session any more
+      throw new Error('editor_session_cancelled');
+    }
+    const signals: EditorSignals | null = wiring
+      ? {
+          onOpen: (fn) => {
+            wiring.open.add(fn);
+            return () => void wiring.open.delete(fn);
+          },
+          onLock: (fn) => {
+            wiring.lock.add(fn);
+            return () => void wiring.lock.delete(fn);
+          },
+          sendOpen: () => {
+            wiring.mux.broadcast({ t: 'editor.open' }).catch(() => undefined);
+          },
+          sendLock: (locked) => {
+            wiring.mux.broadcast({ t: 'editor.lock', locked }).catch(() => undefined);
+          },
+        }
+      : null;
+    const session = new sessionMod.EditorSession(
+      wiring
+        ? {
+            transport: providerMod.muxTransport(wiring.mux),
+            signals,
+            isPresenter: (peerId) => presenterLevel(roleOf(peerId)),
+            isLocalPresenter: () => presenterLevel(peersStore.getState().self?.role),
+            nameOf: (peerId) => peersStore.getState().peers.get(peerId)?.name,
+            onOpenRequested: () => {
+              collabStore.getState().setEditor({ open: true, openForAll: true });
+            },
+            hasPresenter: () => [...peersStore.getState().peers.values()].some((p) => presenterLevel(p.role)),
+            initialLocked: collabStore.getState().editor.locked,
+            initialOpenForAll: collabStore.getState().editor.openForAll,
+          }
+        : { transport: null, isPresenter: () => false, isLocalPresenter: () => true },
+    );
+    const self = peersStore.getState().self;
+    if (self) session.setLocalUser(self.peerId, self.name);
+    if (wiring) {
+      session.subscribe((st) => {
+        collabStore.getState().setEditor({ locked: st.locked, openForAll: st.openForAll });
+      });
+    }
+    editorSession = session;
+    editorLoading = null;
+    return session;
+  });
+  // nobody may be waiting when the room is left mid-load: the cancellation must not surface as an unhandled rejection
+  loading.catch(() => undefined);
+  editorLoading = loading;
+  return loading;
+}
+
+/** Builds a session with explicit options (kept out of the facade state: the caller owns and destroys it). Tests and embedders. */
+export async function createEditorSession(options: EditorSessionOptions): Promise<EditorSession> {
+  const mod = await import('../core/collab/yjs/EditorSession');
+  return new mod.EditorSession(options);
+}
+
+/** Destroys the session (providers, listeners, Yjs documents) and cancels a load in progress. Idempotent. */
+export function disposeEditorSession(): void {
+  editorEpoch++;
+  editorLoading = null;
+  const s = editorSession;
+  editorSession = null;
+  s?.destroy();
+}
+
+/** Test seam: installs a ready session (the caller keeps ownership until `disposeEditorSession`). */
+export function setEditorSession(session: EditorSession | null): void {
+  disposeEditorSession();
+  editorSession = session;
+}
+
+/** Link policy of the editor: absolute http(s) URL with a public host (`core/signaling/safeUrl`), 2048 chars at most. */
+export function isSafeEditorLink(url: string): boolean {
+  return url.length > 0 && url.length <= 2048 && isSafeMediaUrl(url);
+}
+
+/**
+ * Room wiring (P4-T19 calls it once the mux exists, and keeps the returned function for the teardown): presenters are
+ * the roles `host`/`presenter` of `peersStore`, names come from the same store (server-attested), `editor.open` and
+ * `editor.lock` of presenters reach `collabStore`. `room.exit` and the returned function destroy the session.
+ */
+export function bindEditor(mux: DataChannelMux, bus: EventBus): () => void {
+  disposeEditorSession();
+  const wiring: EditorWiring = { mux, open: new Set(), lock: new Set() };
+  editorWiring = wiring;
+  const offs = [
+    mux.on('editor.open', (peerId) => {
+      if (!presenterLevel(roleOf(peerId))) return;
+      collabStore.getState().setEditor({ open: true, openForAll: true });
+      for (const fn of [...wiring.open]) fn(peerId);
+    }),
+    mux.on('editor.lock', (peerId, m) => {
+      for (const fn of [...wiring.lock]) fn(peerId, m.locked);
+      if (presenterLevel(roleOf(peerId))) collabStore.getState().setEditor({ locked: m.locked });
+    }),
+    bus.on('room.peer.left', ({ payload }) => {
+      editorSession?.peerLeft(payload.peerId);
+    }),
+    // a role change (promotion / demotion) changes what the local user may do
+    peersStore.subscribe(() => {
+      editorSession?.refresh();
+    }),
+  ];
+  let done = false;
+  const unbind = (): void => {
+    if (done) return;
+    done = true;
+    for (const off of offs) off();
+    if (editorWiring === wiring) editorWiring = null;
+    disposeEditorSession();
+  };
+  offs.push(bus.on('room.exit', unbind));
+  return unbind;
+}
+/** Saves a text document the user asked to export (file name chosen by the caller; no document content in logs). */
+export function saveEditorFile(content: string, fileName: string, mime: string): void {
+  downloadBlob(new Blob([content], { type: mime }), fileName);
+}
+// ---- end P5-T07 ----------------------------------------------------------------------------------------------------
