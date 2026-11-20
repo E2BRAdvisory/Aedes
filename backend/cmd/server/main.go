@@ -38,9 +38,11 @@ import (
 	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
 	"github.com/E2BRAdvisory/aedes/backend/internal/buildinfo"
 	"github.com/E2BRAdvisory/aedes/backend/internal/config"
+	"github.com/E2BRAdvisory/aedes/backend/internal/geoip"
 	"github.com/E2BRAdvisory/aedes/backend/internal/httpserver"
 	"github.com/E2BRAdvisory/aedes/backend/internal/httpserver/middleware"
 	"github.com/E2BRAdvisory/aedes/backend/internal/logging"
+	"github.com/E2BRAdvisory/aedes/backend/internal/notify"
 	"github.com/E2BRAdvisory/aedes/backend/internal/observability"
 	"github.com/E2BRAdvisory/aedes/backend/internal/room"
 	"github.com/E2BRAdvisory/aedes/backend/internal/signaling"
@@ -129,6 +131,13 @@ type hooks struct {
 	// BodyReadTimeout replaces the request-body read deadline of the HTTP server (0 keeps the
 	// production default); tests shorten it.
 	BodyReadTimeout time.Duration
+	// OnPeers receives the function the room manager wiring (P2-T26) uses to attach the
+	// source of peer profiles (webhook directory) and of peer facts (client address, OS,
+	// browser, notify parameter). Tests attach fakes through it; main() never sets it.
+	OnPeers func(attach func(webhookDirectory, peerFactsSource))
+	// OnApp receives the wired application at the end of newApp (tests inspect which
+	// components were built and what the closers did); main() never sets it.
+	OnApp func(*app)
 	// OnEvents receives the room-event fan-out (the sink the RoomManager is given in
 	// P2-T26). Tests publish through it, e.g. from a real room.NewManager, to prove the
 	// consumers are connected.
@@ -380,6 +389,14 @@ type app struct {
 
 	// events is the fan-out handed to the room manager in P2-T26.
 	events *fanoutSink
+	// peers is the late-bound source of peer profiles and client addresses: the room
+	// manager wiring (P2-T26) calls attachPeers once it exists.
+	peers *peerBinding
+	// geo is the IP geolocation resolver (peer_geo of the join webhook); nil unless
+	// geoip.enabled. The connection layer can warm it with a.geo.Prefetch(ip) at the upgrade.
+	geo *geoip.Resolver
+	// notifier sends the first-join email; nil unless notify.email.enabled.
+	notifier *notify.Notifier
 	// webhook is the outbound webhook dispatcher; nil unless webhook.enabled. It is flushed
 	// during the shutdown and closed by the closers.
 	webhook *webhook.Dispatcher
@@ -409,7 +426,18 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 			a.close() // release what was built before the failing step
 		}
 	}()
+	a.peers = &peerBinding{}
 	var sinks []namedSink
+	if cfg.GeoIP.Enabled {
+		gcfg := geoip.FromConfig(cfg.GeoIP)
+		gcfg.Logger = logger
+		g, gerr := geoip.New(rctx, gcfg)
+		if gerr != nil {
+			return nil, gerr // already prefixed "geoip: "
+		}
+		a.geo = g
+		a.closers = append(a.closers, g.Close)
+	}
 	if cfg.Webhook.Enabled {
 		wcfg := webhook.FromConfig(cfg.Webhook)
 		wcfg.UserAgent = webhook.DefaultUserAgent // [04]: exactly "Aedes-Webhook/1"
@@ -421,8 +449,20 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		}
 		a.webhook = d
 		a.closers = append(a.closers, d.Close)
-		// The directory (peer profiles, room facts) arrives with the manager wiring (P2-T26).
-		sinks = append(sinks, namedSink{name: "webhook", sink: newWebhookSink(d, nil)})
+		// The directory (peer profiles, room facts) arrives with the manager wiring (P2-T26)
+		// through attachPeers; peer_geo is added on top of it from the geo-IP cache.
+		sinks = append(sinks, namedSink{name: "webhook", sink: newWebhookSink(d, geoDirectory{inner: a.peers, facts: a.peers, geo: a.geo})})
+	}
+	if cfg.Notify.Email.Enabled {
+		ncfg := notify.FromConfig(cfg.Notify.Email, cfg.Server.PublicURL)
+		ncfg.Logger = logger
+		nn, nerr := notify.New(rctx, ncfg)
+		if nerr != nil {
+			return nil, nerr // already prefixed "notify: "
+		}
+		a.notifier = nn
+		a.closers = append(a.closers, nn.Close)
+		sinks = append(sinks, namedSink{name: "notify", sink: newNotifySink(nn, a.peers)})
 	}
 	a.events = newEventSinks(func(name string, recovered any) {
 		a.metrics.EventSinkDropped(name)
@@ -664,8 +704,21 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	if h.OnEvents != nil {
 		h.OnEvents(a.events)
 	}
+	if h.OnPeers != nil {
+		h.OnPeers(a.attachPeers)
+	}
+	if h.OnApp != nil {
+		h.OnApp(a)
+	}
 	return a, nil
 }
+
+// attachPeers connects the room manager's view of its members to the consumers of room
+// events: dir feeds the webhook join/room.created payloads, facts the email alert and the
+// geo-IP lookup. Either may be nil. It is called once, by the manager wiring (P2-T26), and
+// both implementations must be safe for the sink goroutine (see webhookDirectory,
+// peerFactsSource).
+func (a *app) attachPeers(dir webhookDirectory, facts peerFactsSource) { a.peers.attach(dir, facts) }
 
 // clientIP adapts the RealIP middleware for the handlers of api: the client address, and
 // false when it is missing or degraded (the resolved address is a trusted proxy, which

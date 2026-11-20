@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/E2BRAdvisory/aedes/backend/internal/geoip"
+	"github.com/E2BRAdvisory/aedes/backend/internal/notify"
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 	"github.com/E2BRAdvisory/aedes/backend/internal/room"
 	"github.com/E2BRAdvisory/aedes/backend/internal/webhook"
@@ -221,6 +225,184 @@ func (w *webhookSink) roomClosed(id room.RoomID, at time.Time, reason string) we
 		delete(w.rooms, id)
 	}
 	return d
+}
+
+// ---- peer facts, email alert and geo-IP (P2-T25) ----
+
+// peerFacts is what the room events do not carry about a joining peer and the alert, the geo
+// lookup and the `join` webhook need: the profile the browser declared and the client address.
+type peerFacts struct {
+	Name    string
+	OS      string
+	Browser string
+	// IP is the real client address: the one behind trusted proxies (middleware.ClientIP at the
+	// upgrade), never the proxy's own. The zero Addr means "unknown".
+	IP netip.Addr
+	// Notify is the `notify` join parameter (nil when the join did not carry it).
+	Notify *bool
+}
+
+// peerFactsSource supplies the facts of a peer that has just joined. The implementation
+// (P2-T26, from the manager's member snapshots) must be safe to call from the sink goroutine
+// and must never touch hub state or block. ok=false means "unknown".
+type peerFactsSource interface {
+	PeerFacts(roomID room.RoomID, peer room.PeerID) (peerFacts, bool)
+}
+
+// peerBinding is the late-bound pair of sources the room manager supplies when it is wired
+// (P2-T26 calls app.attachPeers): until then every lookup answers "unknown". It is read from
+// the sink goroutine and written once from the wiring goroutine, hence the atomics.
+type peerBinding struct {
+	dir   atomic.Pointer[webhookDirectory]
+	facts atomic.Pointer[peerFactsSource]
+}
+
+func (b *peerBinding) attach(dir webhookDirectory, facts peerFactsSource) {
+	if dir != nil {
+		b.dir.Store(&dir)
+	}
+	if facts != nil {
+		b.facts.Store(&facts)
+	}
+}
+
+// PeerFacts implements peerFactsSource.
+func (b *peerBinding) PeerFacts(roomID room.RoomID, peer room.PeerID) (peerFacts, bool) {
+	if f := b.facts.Load(); f != nil {
+		return (*f).PeerFacts(roomID, peer)
+	}
+	return peerFacts{}, false
+}
+
+// PeerJoin implements webhookDirectory.
+func (b *peerBinding) PeerJoin(roomID room.RoomID, peer room.PeerID) (webhook.JoinData, bool) {
+	if d := b.dir.Load(); d != nil {
+		return (*d).PeerJoin(roomID, peer)
+	}
+	return webhook.JoinData{}, false
+}
+
+// RoomInfo implements webhookDirectory.
+func (b *peerBinding) RoomInfo(roomID room.RoomID) (webhook.RoomCreatedData, bool) {
+	if d := b.dir.Load(); d != nil {
+		return (*d).RoomInfo(roomID)
+	}
+	return webhook.RoomCreatedData{}, false
+}
+
+var _ webhookDirectory = (*peerBinding)(nil)
+
+// geoDirectory adds peer_geo to the join template of the wrapped directory. It never blocks
+// and never waits for the geo service: the answer is attached when the cache already holds
+// it (a previous join or connection of the same address warmed it), otherwise the lookup is
+// started in the background for the next one and the field stays null, as the contract says
+// ("never blocks the join"; [04] PeerGeo "null when the lookup has not answered").
+type geoDirectory struct {
+	inner webhookDirectory
+	facts peerFactsSource
+	geo   *geoip.Resolver // nil: the lookup is off
+}
+
+var _ webhookDirectory = geoDirectory{}
+
+func (g geoDirectory) PeerJoin(roomID room.RoomID, peer room.PeerID) (webhook.JoinData, bool) {
+	tpl, ok := g.inner.PeerJoin(roomID, peer)
+	if g.geo == nil || tpl.PeerGeo != nil {
+		return tpl, ok
+	}
+	facts, known := g.facts.PeerFacts(roomID, peer)
+	if !known || !geoip.Eligible(facts.IP) {
+		return tpl, ok
+	}
+	if geo, hit := g.geo.Peek(facts.IP); hit {
+		tpl.PeerGeo, ok = geo, true
+	} else {
+		g.geo.Prefetch(facts.IP)
+	}
+	return tpl, ok
+}
+
+func (g geoDirectory) RoomInfo(roomID room.RoomID) (webhook.RoomCreatedData, bool) {
+	return g.inner.RoomInfo(roomID)
+}
+
+// alertSender is the part of *notify.Notifier the sink uses.
+type alertSender interface {
+	FirstJoin(notify.JoinInfo) bool
+}
+
+// notifySink sends the operator alert on the first join of a room. The first join is decided
+// here, on the delivery goroutine, from the ordered stream of events (notify.FirstJoinTracker),
+// so it is correct however many peers join at once: the hubs serialise the joins of a room
+// and the tracker serialises the rest. Breakout sub-rooms never alert (their parent did).
+// It never blocks: FirstJoin only queues.
+type notifySink struct {
+	out   alertSender
+	facts peerFactsSource
+	first *notify.FirstJoinTracker
+
+	mu        sync.Mutex
+	breakouts map[room.RoomID]struct{}
+}
+
+var _ room.EventSink = (*notifySink)(nil)
+
+func newNotifySink(out alertSender, facts peerFactsSource) *notifySink {
+	return &notifySink{out: out, facts: facts, first: notify.NewFirstJoinTracker(), breakouts: map[room.RoomID]struct{}{}}
+}
+
+func (n *notifySink) isBreakout(id room.RoomID) bool {
+	if protocol.IsBreakoutID(string(id)) {
+		return true
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, ok := n.breakouts[id]
+	return ok
+}
+
+// Publish implements room.EventSink.
+func (n *notifySink) Publish(e room.Event) {
+	if u, ok := e.(interface{ Unwrap() room.Event }); ok {
+		e = u.Unwrap()
+	}
+	switch ev := e.(type) {
+	case room.RoomCreated:
+		n.roomCreated(ev.Room(), ev.Breakout)
+	case room.RoomClosed:
+		n.roomClosed(ev.Room())
+	case room.PeerJoined:
+		n.peerJoined(ev.Room(), ev.Peer, ev.At())
+	}
+}
+
+func (n *notifySink) roomCreated(id room.RoomID, breakout bool) {
+	if !breakout {
+		return
+	}
+	n.mu.Lock()
+	n.breakouts[id] = struct{}{}
+	n.mu.Unlock()
+}
+
+func (n *notifySink) roomClosed(id room.RoomID) {
+	n.first.Closed(string(id))
+	n.mu.Lock()
+	delete(n.breakouts, id)
+	n.mu.Unlock()
+}
+
+func (n *notifySink) peerJoined(id room.RoomID, peer room.PeerID, at time.Time) {
+	if n.isBreakout(id) || !n.first.First(string(id)) {
+		return
+	}
+	info := notify.JoinInfo{RoomID: string(id), At: at}
+	// Without facts the alert still goes out (room and date): a room opened is worth the
+	// mail even when the profile of the peer is gone already.
+	if f, ok := n.facts.PeerFacts(id, peer); ok {
+		info.UserName, info.OS, info.Browser, info.Notify = f.Name, f.OS, f.Browser, f.Notify
+	}
+	n.out.FirstJoin(info)
 }
 
 // ---- shutdown ----
