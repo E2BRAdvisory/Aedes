@@ -138,8 +138,16 @@ type Handler struct {
 
 	mu     sync.Mutex
 	closed bool
-	conns  map[*wsConn]struct{}
+	conns  map[*conn]struct{}
 	wg     sync.WaitGroup
+
+	// deadlines drives the write and ping deadlines of every connection; nil = real time.
+	// Tests inject a fake one.
+	deadlines room.Clock
+	// closeFlush overrides the 1 s close flush window (tests); 0 = default.
+	closeFlush time.Duration
+	// wrapSocket, when set, wraps the accepted socket (tests inject faults).
+	wrapSocket func(socket) socket
 }
 
 // ErrOptions marks an invalid Options.
@@ -164,7 +172,7 @@ func NewHandler(ctx context.Context, opts Options) (*Handler, error) {
 	case opts.RateLimit == nil:
 		return nil, fmt.Errorf("%w: the ws_upgrade rate limit middleware is required", ErrOptions)
 	}
-	h := &Handler{accept: websocket.Accept, opts: opts, cfg: opts.Signaling, clock: opts.Clock, log: opts.Logger, conns: make(map[*wsConn]struct{})}
+	h := &Handler{accept: websocket.Accept, opts: opts, cfg: opts.Signaling, clock: opts.Clock, log: opts.Logger, conns: make(map[*conn]struct{})}
 	if h.clock == nil {
 		h.clock = room.RealClock{}
 	}
@@ -229,7 +237,7 @@ func (h *Handler) isClosed() bool {
 }
 
 // track registers a connection for shutdown; false once the handler is closed.
-func (h *Handler) track(c *wsConn) bool {
+func (h *Handler) track(c *conn) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -240,7 +248,7 @@ func (h *Handler) track(c *wsConn) bool {
 	return true
 }
 
-func (h *Handler) untrack(c *wsConn) {
+func (h *Handler) untrack(c *conn) {
 	h.mu.Lock()
 	delete(h.conns, c)
 	h.mu.Unlock()
@@ -307,9 +315,14 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request) {
 
 	connCtx, cancel := context.WithCancel(h.ctx)
 	defer cancel()
-	c := newWSConn(connCtx, cancel, ws, ip, h)
-	connCtx = logging.WithConnID(connCtx, string(c.id))
+	id := room.ConnID(logging.NewID())
+	connCtx = logging.WithConnID(connCtx, string(id))
 	connCtx = logging.WithRemoteIP(connCtx, ip.String())
+	var sock socket = ws
+	if h.wrapSocket != nil {
+		sock = h.wrapSocket(ws)
+	}
+	c := newConn(connCtx, cancel, sock, h.connParams(id, ip))
 	if !h.track(c) {
 		_ = ws.Close(websocket.StatusCode(protocol.CloseServerShutdown), "server_shutdown")
 		return
@@ -331,9 +344,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // run is the life of an accepted connection: handshake, then the read loop.
-func (h *Handler) run(ctx context.Context, c *wsConn, ident auth.ConnectIdentity) {
+func (h *Handler) run(ctx context.Context, c *conn, ident auth.ConnectIdentity) {
 	log := logging.FromContext(ctx, h.log)
-	c.start(h) //nolint:contextcheck // the writer and the heartbeat use the connection context
+	c.start() //nolint:contextcheck // the writer and the heartbeat use the connection context
 	defer c.finish()
 
 	var sess *Session
@@ -373,6 +386,10 @@ func (h *Handler) run(ctx context.Context, c *wsConn, ident auth.ConnectIdentity
 		var data []byte
 		if data, readErr = c.read(ctx); readErr != nil {
 			return
+		}
+		if c.isClosing() {
+			c.noteInboundDropped() // a close is pending (4002, ...): no session is created any more
+			continue
 		}
 		env, err := protocol.DecodeEnvelopeFor(data, protocol.TypeLimitsOf(protocol.C2S))
 		if err != nil || env.ValidateFromClient() != nil {
@@ -429,6 +446,10 @@ func (h *Handler) run(ctx context.Context, c *wsConn, ident auth.ConnectIdentity
 		if data, readErr = c.read(ctx); readErr != nil {
 			return
 		}
+		if c.isClosing() {
+			c.noteInboundDropped() // a close is pending: nothing more is routed (02 section 5.2, R9)
+			continue
+		}
 		env, err := protocol.DecodeEnvelopeFor(data, protocol.TypeLimitsOf(protocol.C2S))
 		if err == nil {
 			err = env.ValidateFromClient()
@@ -456,6 +477,16 @@ func (h *Handler) run(ctx context.Context, c *wsConn, ident auth.ConnectIdentity
 	}
 }
 
+// connParams is the configuration of one connection (signaling.* of the live config).
+func (h *Handler) connParams(id room.ConnID, ip netip.Addr) connParams {
+	return connParams{
+		ID: id, IP: ip, Log: h.log, Clock: h.clock, DeadlineClock: h.deadlines,
+		MaxMessages: h.cfg.OutboundQueue.Messages, MaxBytes: h.cfg.OutboundQueue.Bytes,
+		WriteTimeout: h.cfg.WriteTimeout.Std(), PingEvery: h.pingEvery(), PongTimeout: h.cfg.PongTimeout.Std(),
+		CloseFlush: h.closeFlush,
+	}
+}
+
 func (h *Handler) maxFrame() int {
 	if n := h.cfg.MaxFrameBytes; n > 0 {
 		return n
@@ -465,12 +496,15 @@ func (h *Handler) maxFrame() int {
 
 // afterConn runs when the connection of an established session is over: the session
 // ends at once (client left, abuse, shutdown) or enters the resume grace.
-func (h *Handler) afterConn(ctx context.Context, c *wsConn, s *Session, readErr error) {
+func (h *Handler) afterConn(ctx context.Context, c *conn, s *Session, readErr error) {
 	code := -1
 	if cc, ok := c.closeCode(); ok {
 		code = int(cc)
 	} else if readErr != nil {
 		code = int(websocket.CloseStatus(readErr))
+		if errors.Is(readErr, websocket.ErrMessageTooBig) {
+			code = int(protocol.CloseMessageTooBig) // the library sent the 1009 itself
+		}
 	}
 	if h.sessions.Detach(s, c, gracefulClose(code)) {
 		h.opts.Rooms.ConnectionLost(s)
@@ -482,6 +516,14 @@ func (h *Handler) afterConn(ctx context.Context, c *wsConn, s *Session, readErr 
 // session is finished (client left, protocol error, kick, ban, room closed, abuse,
 // shutdown, expired, idle) end it; everything else (network loss, slow consumer,
 // internal error, heartbeat) is a connection loss.
+//
+// DECISION TO CONFIRM: 01 line ~758 and R7 name only room.leave, 1000/1001, kick/ban
+// and grace expiry as ending a session. Here 4000, 4006, 4009, 4010, 4011 and 4012 end
+// it too, because the client reactions of 02 section 1.8 never resume after them:
+// 4000 reconnects with a fresh session (the resume token is discarded), 4009 likewise,
+// 4006 offers a fresh rejoin, 4010 expects a fresh session after a restart, 4011 and
+// 4012 mean there is nothing to resume. Holding a 30 s grace for a session that cannot
+// come back would only keep a ghost peer in the room.
 func gracefulClose(code int) bool {
 	switch code {
 	case 1000, 1001, 4000, 4004, 4005, 4006, 4009, 4010, 4011, 4012:
@@ -491,7 +533,7 @@ func gracefulClose(code int) bool {
 }
 
 // hello handles session.hello: it creates the session and answers session.welcome.
-func (h *Handler) hello(ctx context.Context, c *wsConn, ident auth.ConnectIdentity, env protocol.Envelope) (*Session, bool) {
+func (h *Handler) hello(ctx context.Context, c *conn, ident auth.ConnectIdentity, env protocol.Envelope) (*Session, bool) {
 	spec, _ := protocol.Lookup(protocol.C2S, "session.hello")
 	p, err := spec.DecodePayload(env.Payload, protocol.ValidateOptions{})
 	if err != nil {
@@ -518,7 +560,7 @@ func (h *Handler) hello(ctx context.Context, c *wsConn, ident auth.ConnectIdenti
 
 // resume handles session.resume. retry is true when the failure leaves the connection
 // open for another attempt (session.resume_unknown / session.resume_expired).
-func (h *Handler) resume(ctx context.Context, c *wsConn, ident auth.ConnectIdentity, env protocol.Envelope) (s *Session, ok, retry bool) {
+func (h *Handler) resume(ctx context.Context, c *conn, ident auth.ConnectIdentity, env protocol.Envelope) (s *Session, ok, retry bool) {
 	spec, _ := protocol.Lookup(protocol.C2S, "session.resume")
 	p, err := spec.DecodePayload(env.Payload, protocol.ValidateOptions{})
 	if err != nil {
@@ -557,7 +599,7 @@ func (h *Handler) resume(ctx context.Context, c *wsConn, ident auth.ConnectIdent
 	return s, true, false
 }
 
-func (h *Handler) sendWelcome(c *wsConn, req protocol.Envelope, s *Session, token string, resumed bool, client protocol.ProtocolVersion) bool {
+func (h *Handler) sendWelcome(c *conn, req protocol.Envelope, s *Session, token string, resumed bool, client protocol.ProtocolVersion) bool {
 	now := h.clock.Now()
 	id := s.Identity()
 	w := protocol.SessionWelcome{
@@ -643,13 +685,13 @@ func (h *Handler) ack(c room.PeerConn, reqID string, e *protocol.ErrorBody) {
 }
 
 // fail answers a handshake request with a failure and closes with code.
-func (h *Handler) fail(c *wsConn, req protocol.Envelope, e protocol.ErrorBody, code protocol.CloseCode) {
+func (h *Handler) fail(c *conn, req protocol.Envelope, e protocol.ErrorBody, code protocol.CloseCode) {
 	h.ack(c, req.ID, &e)
 	c.Close(code, closeReason(code))
 }
 
 // fatal sends session.error{fatal:true} and closes with code.
-func (h *Handler) fatal(c *wsConn, req protocol.Envelope, ec protocol.ErrorCode, msg string, code protocol.CloseCode) {
+func (h *Handler) fatal(c *conn, req protocol.Envelope, ec protocol.ErrorCode, msg string, code protocol.CloseCode) {
 	if ec == "" {
 		ec = protocol.CodeProtocolInvalidEnvelope
 	}
@@ -710,7 +752,7 @@ func (h *Handler) Shutdown(ctx context.Context) error {
 		return h.wait(ctx)
 	}
 	h.closed = true
-	conns := make([]*wsConn, 0, len(h.conns))
+	conns := make([]*conn, 0, len(h.conns))
 	for c := range h.conns {
 		conns = append(conns, c)
 	}

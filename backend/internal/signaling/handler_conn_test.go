@@ -1,7 +1,6 @@
 package signaling
 
 import (
-	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -23,81 +22,6 @@ func (*t07Conn) ID() room.ConnID                  { return "c" }
 func (*t07Conn) Send(room.OutboundFrame) bool     { return true }
 func (*t07Conn) Close(protocol.CloseCode, string) {}
 func (*t07Conn) RemoteIP() netip.Addr             { return netip.Addr{} }
-
-func t07Queue(msgs, bytes int) *wsConn {
-	_, cancel := context.WithCancel(context.Background())
-	return &wsConn{maxMsgs: msgs, maxBytes: bytes, wake: make(chan struct{}, 1), cancel: cancel}
-}
-
-func TestHandlerOutboundQueue(t *testing.T) {
-	frame := func(n int, drop bool) room.OutboundFrame {
-		return room.OutboundFrame{Bytes: make([]byte, n), Droppable: drop}
-	}
-	t.Run("droppables are discarded oldest first", func(t *testing.T) {
-		c := t07Queue(3, 1<<20)
-		for _, d := range []bool{true, false, true} {
-			if !c.Send(frame(10, d)) {
-				t.Fatal("send")
-			}
-		}
-		if !c.Send(frame(10, false)) {
-			t.Fatal("a non-droppable must evict a droppable")
-		}
-		if len(c.q) != 3 || c.q[0].droppable != false || c.closing {
-			t.Fatalf("queue: %+v closing=%v", c.q, c.closing)
-		}
-	})
-	t.Run("full of non-droppables: 4008 and false", func(t *testing.T) {
-		c := t07Queue(2, 1<<20)
-		c.Send(frame(1, false))
-		c.Send(frame(1, false))
-		if c.Send(frame(1, false)) {
-			t.Fatal("expected false")
-		}
-		if code, ok := c.closeCode(); !ok || code != protocol.CloseSlowConsumer {
-			t.Fatalf("close %v %v", code, ok)
-		}
-		if c.Send(frame(1, false)) {
-			t.Fatal("Send after close must fail")
-		}
-	})
-	t.Run("byte ceiling", func(t *testing.T) {
-		c := t07Queue(100, 100)
-		if !c.Send(frame(60, false)) || c.Send(frame(60, false)) {
-			t.Fatal("second frame must overflow the byte budget")
-		}
-		if code, _ := c.closeCode(); code != protocol.CloseSlowConsumer {
-			t.Fatalf("close %v", code)
-		}
-	})
-	t.Run("a droppable frame that does not fit is dropped, not fatal", func(t *testing.T) {
-		c := t07Queue(1, 1<<20)
-		c.Send(frame(1, false))
-		if !c.Send(frame(1, true)) {
-			t.Fatal("droppable overflow must not fail")
-		}
-		if _, closing := c.closeCode(); closing || len(c.q) != 1 {
-			t.Fatal("queue disturbed")
-		}
-	})
-	t.Run("oversized frame refused without closing", func(t *testing.T) {
-		c := t07Queue(10, 8<<20)
-		if c.Send(frame(protocol.OutboundEnvelopeMaxBytes+1, false)) {
-			t.Fatal("expected false")
-		}
-		if _, closing := c.closeCode(); closing {
-			t.Fatal("must not close")
-		}
-	})
-	t.Run("Close is idempotent and keeps the first code", func(t *testing.T) {
-		c := t07Queue(10, 100)
-		c.Close(protocol.CloseAbuse, "a")
-		c.Close(protocol.CloseKicked, "b")
-		if code, _ := c.closeCode(); code != protocol.CloseAbuse {
-			t.Fatalf("code %v", code)
-		}
-	})
-}
 
 func TestHandlerGracefulClose(t *testing.T) {
 	for code, want := range map[int]bool{
