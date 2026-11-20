@@ -39,6 +39,7 @@ func TestHandlerIdleStoppedByMembershipOnly(t *testing.T) {
 	e := newT07(t)
 	c := e.connect()
 	_, w := e.handshake(c)
+	e.settled(c) // the idle timer exists, so SetMembership below has a timer to stop
 	e.clk.Advance(IdleTimeout - time.Second)
 	e.h.Sessions().Get(w.SessionID).SetMembership(t07Member{"r"}) // join succeeded later
 	e.clk.Advance(time.Hour)

@@ -381,6 +381,15 @@ func (e *t07Env) waitTimers(n int) {
 	}
 }
 
+// settled routes one session.ping: once the router has it the server is in its reader
+// loop, so the handshake timer is stopped and the idle timer is armed. The welcome reaches
+// the client before that point, so tests that advance the clock after e.handshake call it.
+func (e *t07Env) settled(c *websocket.Conn) {
+	e.t.Helper()
+	t07Send(e.t, c, "session.ping", nil)
+	t07Next(e.t, e)
+}
+
 func t07Eventually(t *testing.T, what string, f func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(t07Wait)
@@ -804,6 +813,7 @@ func TestHandshake(t *testing.T) {
 		e := newT07(t)
 		c := e.connect()
 		e.handshake(c)
+		e.settled(c)
 		e.clk.Advance(HandshakeTimeout * 2)
 		t07Send(t, c, "session.ping", nil)
 		if env := t07Next(t, e); env.Env.Type != "session.ping" {
@@ -968,7 +978,7 @@ func TestHandlerIdleTimeout(t *testing.T) {
 		e := newT07(t)
 		c := e.connect()
 		e.handshake(c)
-		e.waitTimers(2) // idle timer + heartbeat ticker
+		e.settled(c)
 		e.clk.Advance(IdleTimeout - time.Second)
 		t07Send(t, c, "session.ping", nil) // does not reset the idle timer
 		t07Next(t, e)

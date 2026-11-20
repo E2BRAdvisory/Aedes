@@ -1145,6 +1145,7 @@ func TestHeartbeatThroughTheHandler(t *testing.T) {
 		e, dl := setup(t)
 		c := e.connect()
 		_, w := e.handshake(c)
+		e.settled(c)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go func() { // the library answers pings while a Read is pending
@@ -1171,7 +1172,7 @@ func TestHeartbeatThroughTheHandler(t *testing.T) {
 		e, dl := setup(t)
 		c := e.connect()
 		_, w := e.handshake(c) // from now on the client never reads: no pong
-		e.waitTimers(2)
+		e.settled(c)
 		e.clk.Advance(15 * time.Second)
 		t07Eventually(t, "ping in flight", func() bool { return dl.Pending() == 1 })
 		dl.Advance(defaultPongTimeout)
