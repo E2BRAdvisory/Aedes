@@ -5,7 +5,7 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
-## [1.10.0] - Unreleased
+## [1.10.0] - 2026-11-20
 
 ### Added
 - Signaling router pipeline: size, JSON depth and envelope checks, known-type and session-state checks, de-duplication
@@ -15,6 +15,23 @@ memory, so installing a release restarts the server and ends running meetings.
   as files, ingress, network policy, and coturn as a host-network DaemonSet (P6-T09).
 - Self-hosting guide, README, example webhook receiver (a standalone Go module that verifies `X-Aedes-Signature`),
   release checklist, MIT `LICENSE` and this changelog (P6-T10).
+
+### Changed
+- Compose and Kubernetes guidance for `server.trusted_proxies`: trust only the proxy itself (the pinned Compose gateway as
+  a `/32`, or the ingress controller's pod addresses), never a range that contains clients or other workloads. The
+  comments of `docker/.env.example` and `docker/docker-compose.yml` follow the guide; no key was renamed or removed.
+
+### Not yet available
+- The WebSocket signaling endpoint `/ws` is not mounted in the server yet. The connection layer, the router pipeline of
+  this release and the room handling are implemented and tested on their own, and are wired into the server in a later
+  release (task P2-T26). Until then a browser cannot join a room: the server serves the web app, the REST API, TURN
+  credentials and the health endpoints, and `POST /api/v1/session/connect-token` issues tickets for an endpoint that
+  answers 404.
+
+### Upgrade note
+Aedes keeps room state in memory. Upgrading restarts the server: running meetings end, browsers reconnect and rejoin,
+and anything held only by the server (polls in progress, the lobby queue, runtime room locks, whiteboard snapshots) is
+lost. Plan the upgrade for a quiet moment. See "Upgrades and restarts" in `docs/self-hosting.md`.
 
 ## [1.9.0] - 2026-11-20
 

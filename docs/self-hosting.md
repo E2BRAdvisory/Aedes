@@ -89,6 +89,10 @@ docker compose -f docker/docker-compose.yml ps    # both services "healthy"
 
 Open `http://localhost:3000`, create a room, and join it from a second browser window.
 
+> **Current development releases:** the WebSocket signaling endpoint (`/ws`) is not wired into the server yet (see
+> "Not yet available" in [CHANGELOG.md](../CHANGELOG.md)). The stack starts and serves the web app, the REST API and
+> TURN, but joining a room does not work until that lands.
+
 Useful afterwards:
 
 ```sh

@@ -99,7 +99,7 @@ Where: local for the build, VM and devices for the smoke test. This item cannot 
 Build from the tag, not from a working tree:
 
 ```sh
-git switch --detach <tag-candidate-commit>      # the commit to be tagged; the tag does not exist yet
+git switch --detach <tag-candidate-commit>      # the commit to be tagged (or a clean checkout already at it); no tag yet
 VERSION=<tag>; COMMIT=$(git rev-parse --short HEAD)
 docker build -f docker/Dockerfile -t aedes:$VERSION \
   --build-arg VERSION=$VERSION --build-arg COMMIT=$COMMIT --build-arg CREATED=$(git log -1 --format=%cI) .
@@ -111,7 +111,8 @@ docker compose -f docker/docker-compose.yml -f docker/docker-compose.desktop.yml
 
 - [ ] `--version` prints the tag and the commit; the image is under the size limit.
 - [ ] Both compose files validate.
-- [ ] TURN against a real coturn (needs Docker, can run locally): start the stack, then
+- [ ] TURN against a real coturn (needs Docker, can run locally): start the stack (on Docker Desktop with
+      `-f docker/docker-compose.desktop.yml`, otherwise 3478 is not reachable from the host), then
       `AEDES_TEST_TURN_ADDR=127.0.0.1:3478 AEDES_TEST_TURN_SECRET=<TURN_SECRET of the stack> go -C backend test -race -count=1 -tags integration -run TestCoturnAllocation ./internal/turn/...`
       passes.
 
@@ -165,7 +166,8 @@ Where: local.
 - [ ] The version is **stamped at build time** from the `VERSION` build argument (`-ldflags -X ...buildinfo.Version`); there
       is no version constant to edit in the code, and `backend/internal/buildinfo/buildinfo.go` keeps the `dev` default.
       The image of item 4 printed `<tag>` for `--version`, and so does a binary built the same way:
-      `go -C backend build -ldflags "-X github.com/E2BRAdvisory/aedes/backend/internal/buildinfo.Version=<tag>" -o bin/aedes ./cmd/server && backend/bin/aedes --version`.
+      `go -C backend build -ldflags "-X github.com/E2BRAdvisory/aedes/backend/internal/buildinfo.Version=<tag> -X github.com/E2BRAdvisory/aedes/backend/internal/buildinfo.Commit=$(git rev-parse --short HEAD)" -o bin/aedes ./cmd/server && backend/bin/aedes --version`
+      (prints `aedes <tag> (<commit>)`; `backend/bin/` is ignored by git).
 - [ ] Protocol version. Compare the signaling message types of the previous release with this one:
 
       ```sh
