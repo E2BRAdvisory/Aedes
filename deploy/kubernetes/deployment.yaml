@@ -1,0 +1,168 @@
+# The Aedes server: signaling, rooms, auth, TURN credentials, AI gateway. It never touches media (that flows browser to
+# browser, or through coturn).
+#
+# ONE REPLICA, strategy Recreate (decision of [01] OQ-1)
+#   * A room lives in exactly one process and nothing is persisted. With two ready pods behind the Service, peers of the
+#     same room land on different pods and see different rooms; and the ingress cannot pin a room to a pod, because the
+#     WebSocket ticket (GET /ws?t=...) is not bound to a room. Do not raise `replicas` and do not add an HPA.
+#   * RollingUpdate would run the old and the new pod together for a while (the same split). Recreate stops the old pod
+#     first, so a restart or an upgrade is one short gap, never two live copies.
+#   * A restart empties every room. What the clients see: the old pod gets SIGTERM, /readyz turns 503, it sends
+#     session.shutdown{reason:"restart", reconnectAfterMs} (1-5 s, random per client) and closes the sockets with 4010
+#     after 1 s; the browsers reconnect, find the new pod and join again (session.resume is refused by the new process,
+#     the client falls back to session.hello + room.join). Calls stay up while they reconnect (media is peer to peer).
+#     Plan upgrades outside meetings, and do not expect the room state (lobby, polls, whiteboard) to survive.
+#
+# Shutdown budget: server.shutdown_timeout (10 s, config.yaml) + a margin = terminationGracePeriodSeconds 15. There is no
+# preStop sleep: the server answers /readyz 503 and refuses new WebSocket upgrades (503, Retry-After 2) the moment it gets
+# SIGTERM, which is the behaviour a preStop sleep would buy time for, and the image (distroless) has no `sleep` binary.
+#
+# PodDisruptionBudget: not applied (see the commented manifest at the end of this file).
+#
+# Hardening (the pod meets the "restricted" Pod Security level, which the aedes namespace enforces): non-root (the uid of the distroless "nonroot" user), read-
+# only root filesystem (the server writes nothing: state is in memory, logs go to stdout), no privilege escalation, no
+# capabilities, default seccomp profile, no service account token (the server never talks to the Kubernetes API).
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aedes
+  namespace: aedes
+  labels:
+    app.kubernetes.io/name: aedes
+    app.kubernetes.io/component: server
+    app.kubernetes.io/part-of: aedes
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aedes
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aedes
+        app.kubernetes.io/component: server
+        app.kubernetes.io/part-of: aedes
+    spec:
+      terminationGracePeriodSeconds: 15
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: aedes
+          # No pipeline publishes this image: nobody pushes ghcr.io/e2bradvisory/aedes:* for you. Build it from the
+          # repository root (docker/Dockerfile) and push it to a registry your cluster can pull from, then put that
+          # reference here:
+          #   docker build -f docker/Dockerfile -t REGISTRY/aedes:1.9.0 --build-arg VERSION=1.9.0 \
+          #                --build-arg COMMIT=$(git rev-parse --short HEAD) .
+          #   docker push REGISTRY/aedes:1.9.0
+          # Pin a version tag (never "latest"); pin the digest too (REGISTRY/aedes:1.9.0@sha256:...) once you have it
+          # from `docker push`. Add imagePullSecrets to the pod spec for a private registry.
+          image: ghcr.io/e2bradvisory/aedes:1.9.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: AEDES_CONFIG
+              value: /etc/aedes/config.yaml
+            # Secrets as files (the *_FILE form of the configuration loader), from the Secret aedes-secrets.
+            - name: AEDES_AUTH_SECRET_FILE
+              value: /run/secrets/aedes/auth-secret
+            - name: AEDES_TURN_SECRET_FILE
+              value: /run/secrets/aedes/turn-secret
+            # Go runtime: stay under the container limit (90 %) instead of being OOM-killed. Keep it in line with the limit.
+            - name: GOMEMLIMIT
+              value: 900MiB
+            # More providers/keys: AEDES_AI_PROVIDERS_<ID>_API_KEY_FILE from another Secret, never a literal value.
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+            timeoutSeconds: 3
+          livenessProbe:
+            # 200 while the process runs, also while draining: a restart must not be triggered by a shutdown in progress.
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 3
+          readinessProbe:
+            # 503 while draining or when the last configuration reload failed.
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+            timeoutSeconds: 3
+          # A starting point, not a measurement: a room of 6 is signaling only (no media), so the footprint is small.
+          # Measure with your load (docs/benchmarks) and adjust, and keep GOMEMLIMIT below the memory limit.
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: config
+              mountPath: /etc/aedes
+              readOnly: true
+            - name: secrets
+              mountPath: /run/secrets/aedes
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: aedes-config
+            items:
+              - key: config.yaml
+                path: config.yaml
+        - name: secrets
+          secret:
+            secretName: aedes-secrets
+            defaultMode: 0440
+            items:
+              - key: auth-secret
+                path: auth-secret
+              - key: turn-secret
+                path: turn-secret
+
+# ---- PodDisruptionBudget (documented, not applied) ----------------------------------------------------------------
+# A PDB protects against voluntary evictions (kubectl drain, node upgrades, autoscaler). With ONE replica the only useful
+# value is maxUnavailable: 0 / minAvailable: 1, and that makes the pod impossible to evict: `kubectl drain` waits forever
+# and node upgrades stall. The other value (maxUnavailable: 1) allows what it was meant to prevent, so it adds nothing.
+# The honest trade-off for a single process that cannot be replicated: no PDB, and a drain restarts Aedes on another node
+# (rooms are emptied and the clients reconnect, as in a rolling restart). If you prefer to be asked first, apply this and
+# remember to delete it before draining the node:
+#
+#   apiVersion: policy/v1
+#   kind: PodDisruptionBudget
+#   metadata: {name: aedes, namespace: aedes}
+#   spec:
+#     minAvailable: 1
+#     selector:
+#       matchLabels:
+#         app.kubernetes.io/name: aedes
+#         app.kubernetes.io/component: server
+#
+# coturn (DaemonSet) needs none: DaemonSet pods are not evicted by `kubectl drain`, and a restart drops only the relayed
+# calls, whose browsers redo ICE on their own.

@@ -1,0 +1,28 @@
+# ClusterIP in front of the single Aedes pod; the Ingress (ingress.yaml) is the way in from outside. TLS ends at the
+# ingress controller (WebRTC needs a secure context), so the Service speaks plain HTTP to the pod.
+#
+# No sessionAffinity: with one pod it would do nothing, and the room-to-process rule of [01] OQ-1 cannot be met with client
+# IP affinity anyway (the same person may reach the ingress from several addresses, and two peers of one room never share
+# one). The Service selects the pod by label, so a Recreate rollout leaves it with no endpoints for a few seconds, which is
+# the 503 the clients retry on.
+apiVersion: v1
+kind: Service
+metadata:
+  name: aedes
+  namespace: aedes
+  labels:
+    app.kubernetes.io/name: aedes
+    app.kubernetes.io/component: server
+    app.kubernetes.io/part-of: aedes
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: aedes
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+      # HTTP/1.1 with Upgrade: some controllers (and Istio) pick the protocol from this field.
+      appProtocol: http

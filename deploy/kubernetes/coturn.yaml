@@ -1,0 +1,297 @@
+# coturn, the TURN relay of a full-mesh WebRTC deployment, as a DaemonSet with hostNetwork on the nodes labelled
+# aedes/turn=true:   kubectl label node <node> aedes/turn=true
+#
+# Aedes never relays media: browsers do, and coturn carries only the traffic of the peers that cannot reach each other
+# directly. Aedes mints ephemeral credentials (use-auth-secret) from the TURN secret; coturn verifies them with the same
+# secret. Same image, configuration and entrypoint as docker/docker-compose.yml.
+#
+# Why hostNetwork: each allocation takes one UDP relay port from a range of ~16000 (49152-65535 by default) and a
+# Service or hostPort cannot publish a range that size. The pod therefore uses the network of the node and binds
+# 3478/udp, 3478/tcp and the relay range ON EVERY ADDRESS OF THE NODE. Consequences:
+#   * Open in the firewall / security group of the labelled nodes: 3478/udp, 3478/tcp and TURN_MIN_PORT-TURN_MAX_PORT/udp.
+#   * Label as few nodes as you need (one is enough for a handful of rooms; several nodes make several TURN servers:
+#     the example config advertises ONE name, so put one DNS name with an A record per labelled node in turn_urls).
+#   * Only this pod uses hostNetwork. It lives in its own namespace, aedes-turn, whose Pod Security level is "privileged"
+#     for that reason (config.yaml); the aedes namespace enforces "restricted". Nothing else belongs in aedes-turn.
+#   * The namespace has its own Secret, aedes-turn-secret, with the TURN secret only (never the root secret of the
+#     server). It must hold the same value as turn-secret in aedes-secrets: rotate both together (see config.yaml).
+#   * NetworkPolicy does not apply to hostNetwork pods: the firewall of the node is the control for coturn.
+#   * Behind a 1:1 NAT (most cloud VMs: the node sees only its private address) set `turn-external-ip` in the ConfigMap
+#     aedes-turn-settings below. It is one value for the whole DaemonSet, so under NAT label exactly one node; several
+#     nodes work as they are only when each has its public address on its own interface (no NAT).
+#   * Inside a private network (the browsers reach coturn on a LAN address), coturn must be allowed to relay to itself:
+#     `turn-allowed-peer-ip` = its own private address (it takes precedence over the denied ranges).
+#
+# The denied-peer-ip rules are the third copy of the SSRF policy (ai.IsDeniedAddr, webhook.IsDeniedAddr): without them an
+# authenticated user could make coturn connect to the node's metadata endpoint, the pod network, the LAN. They are in the
+# ConfigMap below, a verbatim copy of docker/coturn/turnserver.conf (a test keeps the two identical: change both or none).
+# The file carries no secret: the entrypoint appends it at start-up on a memory-backed volume, read from the Secret aedes-turn-secret.
+#
+# TLS ("turns:") is off, as in the compose file: see the commented lines of the configuration for what it takes.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aedes-turn-settings
+  namespace: aedes-turn
+  labels:
+    app.kubernetes.io/name: coturn
+    app.kubernetes.io/part-of: aedes
+data:
+  # All optional; empty means "not set". The relay range must be inside what the firewall opens.
+  turn-external-ip: ""
+  turn-allowed-peer-ip: ""
+  turn-min-port: "49152"
+  turn-max-port: "65535"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aedes-turn-config
+  namespace: aedes-turn
+  labels:
+    app.kubernetes.io/name: coturn
+    app.kubernetes.io/part-of: aedes
+data:
+  turnserver.conf: |
+    # coturn configuration for Aedes (the TURN relay of a full-mesh WebRTC deployment).
+    #
+    # Aedes never relays media: the browsers do, and coturn only carries the traffic of the peers that cannot reach each
+    # other directly. Aedes mints ephemeral credentials at join time (username "<expiryUnix>:<peerId>", password
+    # base64(HMAC-SHA1(secret, username))) and coturn verifies them with the same secret: no user database, no static
+    # password anywhere (coturn "use-auth-secret", the TURN REST API scheme).
+    #
+    # THIS FILE CONTAINS NO SECRET. The compose entrypoint (docker/docker-compose.yml) copies it to a private tmpfs and
+    # appends, from the environment of the container:
+    #   static-auth-secret=${TURN_SECRET}     required, >= 32 characters, the same value as AEDES_TURN_SECRET of aedes
+    #   external-ip=${TURN_EXTERNAL_IP}       optional: public address when the host sits behind a 1:1 NAT (e.g. a cloud VM)
+    #   min-port / max-port                   from TURN_MIN_PORT / TURN_MAX_PORT (default 49152-65535)
+    #   allowed-peer-ip=${TURN_ALLOWED_PEER_IP}   optional, see "denied-peer-ip" below
+    # Run coturn by hand? Add those lines yourself; never put the secret in a file that is committed.
+
+    # --- Authentication ------------------------------------------------------------------------------------------------
+    # (use-auth-secret already selects the long-term credential mechanism; adding lt-cred-mech only makes coturn warn.)
+    use-auth-secret
+    # Clients learn the realm from coturn's 401 answer; Aedes does not need to know it (turn.realm is not read yet).
+    realm=aedes
+    # Nonces live 10 minutes: a captured Allocate cannot be replayed later.
+    stale-nonce=600
+    fingerprint
+
+    # --- Listeners -----------------------------------------------------------------------------------------------------
+    listening-port=3478
+    # Plain UDP/TCP only. TLS ("turns:", useful behind restrictive firewalls) needs a certificate for the public host name:
+    #   tls-listening-port=5349
+    #   cert=/etc/coturn/tls/fullchain.pem      (mount the certificate read-only; the container user is "nobody")
+    #   pkey=/etc/coturn/tls/privkey.pem
+    #   no-tlsv1
+    #   no-tlsv1_1
+    # then drop the two lines below and add "turns:<host>:5349" to turn.turn_urls of the Aedes configuration.
+    no-tls
+    # DTLS is off by default in coturn 4.19 (it needs --dtls); do not add it.
+
+    # --- Hardening -----------------------------------------------------------------------------------------------------
+    # Clients choose the peer address of a relay: without these rules coturn is a proxy into the network it runs in (an
+    # authenticated user could reach 169.254.169.254, the Docker bridge, the office LAN...). Deny every range that is not
+    # the public Internet. Relays between two browsers go through the relay addresses of coturn itself; when coturn has a
+    # private address of its own (a LAN installation), allow exactly that address with TURN_ALLOWED_PEER_IP, which the
+    # entrypoint appends as "allowed-peer-ip" (it takes precedence over the denials).
+    no-multicast-peers
+    # Loopback peers (127.0.0.0/8, ::1) are refused by default since coturn 4.5: the old "no-loopback-peers" directive no
+    # longer exists (4.19 reports it as a bad configuration line) and "allow-loopback-peers" must never be set. The loopback
+    # ranges are also listed below, so that the rule survives a change of that default and is visible here.
+    # WebRTC uses UDP relays only: RFC 6062 TCP allocations (TURN into arbitrary TCP peers) are not needed.
+    no-tcp-relay
+    denied-peer-ip=0.0.0.0-0.255.255.255
+    denied-peer-ip=10.0.0.0-10.255.255.255
+    denied-peer-ip=100.64.0.0-100.127.255.255
+    denied-peer-ip=127.0.0.0-127.255.255.255
+    denied-peer-ip=169.254.0.0-169.254.255.255
+    denied-peer-ip=172.16.0.0-172.31.255.255
+    denied-peer-ip=192.0.0.0-192.0.0.255
+    denied-peer-ip=192.0.2.0-192.0.2.255
+    denied-peer-ip=192.88.99.0-192.88.99.255
+    denied-peer-ip=192.168.0.0-192.168.255.255
+    denied-peer-ip=198.18.0.0-198.19.255.255
+    denied-peer-ip=198.51.100.0-198.51.100.255
+    denied-peer-ip=203.0.113.0-203.0.113.255
+    denied-peer-ip=240.0.0.0-255.255.255.255
+    denied-peer-ip=::1
+    denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+    denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+    denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255
+    # IPv6 ranges that reach IPv4 or local networks through a translator, or that are not routable: NAT64 local-use
+    # 64:ff9b:1::/48 (RFC 8215; 64:ff9b:1::a00:1 is 10.0.0.1 behind a NAT64 gateway), documentation 2001:db8::/32, and the
+    # discard prefix 100::/64. (The well-known NAT64 prefix 64:ff9b::/96 is not denied: IPv6-only clients may legitimately
+    # relay through it; add it here if no NAT64 gateway of yours should be reachable through TURN.)
+    denied-peer-ip=64:ff9b:1::-64:ff9b:1:ffff:ffff:ffff:ffff:ffff
+    denied-peer-ip=2001:db8::-2001:db8:ffff:ffff:ffff:ffff:ffff:ffff
+    denied-peer-ip=100::-100::ffff:ffff:ffff:ffff
+
+    # --- Limits --------------------------------------------------------------------------------------------------------
+    # One credential belongs to one browser and opens one allocation per peer connection: a 8-person mesh needs 7, and
+    # an ICE restart briefly doubles one. 16 per user leaves room for that and stops a leaked credential from exhausting
+    # the server.
+    user-quota=16
+    # Concurrent allocations on the whole server. Worst case, every pair relays: 7 allocations per peer, 56 for a room of 8
+    # people, so 1200 is about 21 such rooms (far more when most pairs connect directly, as they usually do).
+    total-quota=1200
+    # Bytes per second per session and direction: 1 MB/s = 8 Mbit/s, above a 720p camera plus a screen share.
+    max-bps=1000000
+    # Optional global cap on the sum of all sessions (bytes per second; 125000000 = 1 Gbit/s):
+    #   bps-capacity=125000000
+    max-allocate-lifetime=3600
+
+    # --- Hygiene -------------------------------------------------------------------------------------------------------
+    # CLI (telnet admin), web admin and the software attribute are off by default in coturn 4.19; do not turn them on.
+    # State lives on tmpfs: the root filesystem of the container is read-only.
+    pidfile=/run/coturn/turnserver.pid
+    userdb=/run/coturn/turndb
+    log-file=stdout
+    simple-log
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: coturn
+  namespace: aedes-turn
+  labels:
+    app.kubernetes.io/name: coturn
+    app.kubernetes.io/component: turn
+    app.kubernetes.io/part-of: aedes
+spec:
+  revisionHistoryLimit: 3
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: coturn
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: coturn
+        app.kubernetes.io/component: turn
+        app.kubernetes.io/part-of: aedes
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      nodeSelector:
+        aedes/turn: "true"
+      terminationGracePeriodSeconds: 10
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65533
+        fsGroup: 65533
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: coturn
+          # Same image as docker/docker-compose.yml (tag and digest).
+          image: coturn/coturn:4.19.2-alpine3.24@sha256:974824bdefa8759b7aa4508daf5066fdd9f5411e925055b6132fb2904aecca01
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              umask 077
+              secret=$(cat /run/secrets/turn/turn-secret)
+              if [ "${#secret}" -lt 32 ]; then
+                echo "coturn: the turn-secret of the Secret aedes-turn-secret must be at least 32 characters (openssl rand -hex 32)" >&2
+                exit 1
+              fi
+              conf=/run/coturn/turnserver.conf
+              {
+                cat /etc/coturn/turnserver.conf
+                printf 'static-auth-secret=%s\n' "$secret"
+                printf 'min-port=%s\nmax-port=%s\n' "$TURN_MIN_PORT" "$TURN_MAX_PORT"
+                if [ -n "${TURN_EXTERNAL_IP:-}" ]; then printf 'external-ip=%s\n' "$TURN_EXTERNAL_IP"; fi
+                if [ -n "${TURN_ALLOWED_PEER_IP:-}" ]; then printf 'allowed-peer-ip=%s\n' "$TURN_ALLOWED_PEER_IP"; fi
+              } > "$conf"
+              unset secret
+              exec turnserver -c "$conf"
+          env:
+            # Settings, not secrets. The secret is a file (above), never an environment variable.
+            - name: TURN_EXTERNAL_IP
+              valueFrom:
+                configMapKeyRef: {name: aedes-turn-settings, key: turn-external-ip, optional: true}
+            - name: TURN_ALLOWED_PEER_IP
+              valueFrom:
+                configMapKeyRef: {name: aedes-turn-settings, key: turn-allowed-peer-ip, optional: true}
+            - name: TURN_MIN_PORT
+              valueFrom:
+                configMapKeyRef: {name: aedes-turn-settings, key: turn-min-port}
+            - name: TURN_MAX_PORT
+              valueFrom:
+                configMapKeyRef: {name: aedes-turn-settings, key: turn-max-port}
+          ports:
+            # With hostNetwork the pod binds these on the node; they are declared for the scheduler (a node where the
+            # port is taken is skipped) and for documentation. The relay range is not declared (thousands of ports).
+            - {name: turn-udp, containerPort: 3478, hostPort: 3478, protocol: UDP}
+            - {name: turn-tcp, containerPort: 3478, hostPort: 3478, protocol: TCP}
+          startupProbe:
+            exec:
+              command: [turnutils_stunclient, -p, "3478", 127.0.0.1]
+            periodSeconds: 2
+            failureThreshold: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            # A STUN binding request to the local listener (no credentials): non-zero exit when coturn does not answer.
+            exec:
+              command: [turnutils_stunclient, -p, "3478", 127.0.0.1]
+            periodSeconds: 30
+            failureThreshold: 3
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: "2"
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65533
+            capabilities:
+              drop: [ALL]
+              # The coturn binary carries a file capability (cap_net_bind_service): without it in the bounding set exec
+              # fails with "Operation not permitted". The ports are above 1024, so the process never uses it.
+              add: [NET_BIND_SERVICE]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: config
+              mountPath: /etc/coturn
+              readOnly: true
+            - name: secret
+              mountPath: /run/secrets/turn
+              readOnly: true
+            - name: run
+              mountPath: /run/coturn
+      volumes:
+        - name: config
+          configMap:
+            name: aedes-turn-config
+            items:
+              - key: turnserver.conf
+                path: turnserver.conf
+        - name: secret
+          secret:
+            secretName: aedes-turn-secret
+            defaultMode: 0440
+            items:
+              - key: turn-secret
+                path: turn-secret
+        # The rendered configuration (it holds the secret) and the coturn state: memory only, gone with the pod.
+        - name: run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi

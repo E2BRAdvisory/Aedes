@@ -1,0 +1,134 @@
+# Aedes on Kubernetes: namespace and server configuration (apply this file first; kubectl applies a directory in file
+# name order, which is also fine here because Kubernetes retries what depends on a missing object).
+#
+#   kubectl apply -f deploy/kubernetes/
+#
+# Quick start, in this order:
+#   1. Create the secrets (see "Secrets" below). The server refuses to start without them, and so does coturn.
+#   2. Edit the ConfigMap below: server.public_url, turn.turn_urls (the address the BROWSERS use to reach coturn) and,
+#      above all, server.trusted_proxies (the pod addresses of YOUR ingress controller: the example value is only right
+#      for k3s; a wrong value is not silent, see the comment at the key).
+#   3. Label the node(s) that run coturn:   kubectl label node <node> aedes/turn=true   (see coturn.yaml)
+#   4. Edit the host and the ingress class in ingress.yaml, and the namespace of your ingress controller in
+#      networkpolicy.yaml, then apply.
+#
+# What this deployment is: ONE Aedes pod. A room lives in exactly one process ([01] OQ-1: no shared state, no persistent
+# storage), so two replicas behind a Service would split a room between them. A sticky-by-room ingress is not possible
+# either: the WebSocket is opened with GET /ws?t=<ticket>, and the ticket is not bound to a room (it carries no room id the
+# ingress could hash on). Scaling out needs the v2 routing of OQ-1, not an annotation. See deployment.yaml.
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aedes
+  labels:
+    app.kubernetes.io/part-of: aedes
+    # The aedes pod meets the "restricted" Pod Security level, and the namespace enforces it. coturn is NOT here: it
+    # needs hostNetwork, which "baseline" and "restricted" forbid, so it lives in its own namespace (aedes-turn).
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aedes-turn
+  labels:
+    app.kubernetes.io/part-of: aedes
+    # Only the coturn DaemonSet runs here (hostNetwork: a TURN server needs a UDP port range of ~16000 ports, see
+    # coturn.yaml). Nothing else may be deployed in this namespace: it is the one exception to "restricted". If you cannot
+    # accept even that, run coturn outside the cluster (the compose file does it with the same image and configuration).
+    pod-security.kubernetes.io/enforce: privileged
+
+# ---- Secrets -------------------------------------------------------------------------------------------------------
+# NO SECRET IS STORED IN THIS REPOSITORY, and no Secret object is part of the applied manifests: a placeholder re-applied
+# with `kubectl apply -f deploy/kubernetes/` would overwrite the real value. Create them once, by hand or with your
+# secret manager (External Secrets, Sealed Secrets, SOPS...). Two namespaces, so two objects, and the TURN secret is the
+# SAME value in both (aedes derives the ephemeral credentials from it, coturn verifies them with it):
+#
+#   TURN_SECRET="$(openssl rand -hex 32)"
+#   kubectl -n aedes create secret generic aedes-secrets \
+#     --from-literal=auth-secret="$(openssl rand -hex 32)" --from-literal=turn-secret="$TURN_SECRET"
+#   kubectl -n aedes-turn create secret generic aedes-turn-secret --from-literal=turn-secret="$TURN_SECRET"
+#
+# or, as manifests (PLACEHOLDERS: the server and coturn both refuse "CHANGE-ME", which is also shorter than the 32
+# characters they require; put real random values, never commit them):
+#
+#   apiVersion: v1
+#   kind: Secret
+#   metadata: {name: aedes-secrets, namespace: aedes}
+#   type: Opaque
+#   stringData:
+#     auth-secret: CHANGE-ME     # root secret of the server (HKDF root of every token): openssl rand -hex 32
+#     turn-secret: CHANGE-ME     # = turn-secret of aedes-turn-secret below
+#   ---
+#   apiVersion: v1
+#   kind: Secret
+#   metadata: {name: aedes-turn-secret, namespace: aedes-turn}
+#   type: Opaque
+#   stringData:
+#     turn-secret: CHANGE-ME     # coturn static-auth-secret = turn-secret of aedes-secrets above
+#
+# They reach the containers as read-only files (AEDES_AUTH_SECRET_FILE, AEDES_TURN_SECRET_FILE for aedes; coturn reads the
+# file in its entrypoint): never as environment variables, so they do not show up in `kubectl describe` or in a crash dump.
+# coturn gets only the TURN secret, never the root secret of the server.
+# Rotating the TURN secret: update BOTH objects and restart both (`kubectl -n aedes rollout restart deployment/aedes`,
+# `kubectl -n aedes-turn rollout restart daemonset/coturn`); until both are done, relays fail. Rotating auth-secret:
+# update aedes-secrets and restart the Deployment (every token and session is invalidated).
+
+# ---- Server configuration ------------------------------------------------------------------------------------------
+# A minimal subset of docker/config.example.yaml (every other key keeps its default; see that file for all of them).
+# Secrets are not here. Environment overrides (AEDES_<SECTION>_<KEY>) can be added to the container in deployment.yaml.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aedes-config
+  namespace: aedes
+  labels:
+    app.kubernetes.io/name: aedes
+    app.kubernetes.io/part-of: aedes
+data:
+  config.yaml: |
+    server:
+      listen: ":3000"
+      # Externally visible base URL: WebRTC needs a secure context, so this is the https URL of the ingress. It feeds
+      # secure cookies and the WebSocket origin check.
+      public_url: https://meet.example.com
+      # Whose X-Forwarded-For is believed. THE RULE: only addresses of PROXIES, never a range in which clients live. Put
+      # here the pod addresses of your ingress controller (its pod CIDR, or narrower; 10.42.0.0/16 is the k3s default pod
+      # network and is only an EXAMPLE: replace it). Why it matters, how the server reads the chain (RealIP): from the
+      # right, skipping every hop that is trusted; the first one that is not is the client.
+      #   * A range that contains clients (all of RFC 1918, say) makes a LAN client look like a proxy: the address comes
+      #     out "degraded" and the server refuses it on /ws (403 auth.ip_not_allowed), /login and the host credentials
+      #     of /api/v1/token, and every such request shares one rate-limit bucket.
+      #   * A range that contains other workloads lets any pod that calls the Service directly pick its own client
+      #     address (and skip the per-IP limiters). networkpolicy.yaml closes that path: only the ingress controller
+      #     namespace may reach the pod.
+      #   * A value that misses the controller is not silent either: every client then looks like the controller (one
+      #     address, one shared bucket, ws_upgrade 30/min for everybody). If /ws answers 403 or users hit 429 together,
+      #     check this list first.
+      # With a LoadBalancer or NodePort in front of the controller keep `externalTrafficPolicy: Local` on ITS Service (or
+      # use the PROXY protocol): with `Cluster` the node SNATs the traffic and the controller sees the node, not the
+      # client, so X-Forwarded-For carries the node address for everybody.
+      # A controller with hostNetwork talks to the pod from its NODE address: list the node addresses (or the node CIDR,
+      # if no client lives there) instead of the pod CIDR, and add the matching ipBlock to networkpolicy.yaml.
+      trusted_proxies: ["10.42.0.0/16"]
+      # Graceful shutdown budget. It must stay below terminationGracePeriodSeconds (15) of deployment.yaml, or the
+      # kubelet sends SIGKILL before the server has told the clients to reconnect.
+      shutdown_timeout: 10s
+
+    http:
+      # Keep it empty. The kubelet probes /healthz and /readyz from the node address, and ip_allow applies to every
+      # route, probes included: a list that does not contain your node CIDR makes the pod never Ready.
+      ip_allow: []
+
+    log:
+      level: info
+      format: json
+
+    turn:
+      # What the browsers use to reach coturn (a node with the aedes/turn=true label: its public name or address).
+      # "turns:" needs TLS on coturn (see coturn.yaml). The secret comes from AEDES_TURN_SECRET_FILE.
+      turn_urls: ["turn:turn.example.com:3478"]

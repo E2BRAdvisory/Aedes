@@ -1,0 +1,82 @@
+# Ingress for the Aedes web app, the REST API (/api/v1/*) and the signaling WebSocket (/ws). One host, one backend: the
+# single pod of deployment.yaml. TLS ends here (WebRTC needs https; the signaling then runs on wss).
+#
+# Edit before applying: the host (it must equal server.public_url of config.yaml), the TLS secret and the ingress class.
+#
+# What the controller must do for Aedes, whichever it is:
+#   * WebSocket on /ws. Heartbeat: the server pings every 15 s (signaling.ping_interval) and closes a dead connection after
+#     10 s without a pong, so a connection is never idle for more than ~15 s and even a 60 s idle timeout survives; the
+#     long timeouts below are a safety margin, not a requirement.
+#   * No response buffering on /api/v1/ai/* : the AI gateway streams Server-Sent Events and a buffering proxy delivers
+#     them in one block at the end. The server already answers its SSE streams with `X-Accel-Buffering: no`, which
+#     nginx-based controllers honour; the proxy-buffering annotation below is a second line of defence, for controllers
+#     and configurations that ignore the header.
+#   * A request body of at least 25 MiB on /api/v1/ai/*: audio upload for transcription (max_audio_bytes of the example
+#     config is 26214400). Everything else is small (JSON bodies of a few KiB) and the server applies its own limits, so
+#     one limit for the whole host is harmless.
+#   * Pass the client address in X-Forwarded-For and the scheme in X-Forwarded-Proto (all controllers do): the server
+#     believes them only from the addresses in server.trusted_proxies (config.yaml).
+#   * Do not strip or rewrite paths, do not add a path prefix: the app is served from "/".
+#
+# ingress-nginx has been announced as retired (Kubernetes SIG Network and the Security Response Committee, November
+# 2025): check its status before building on it. The alternative the Kubernetes project points to is the Gateway API:
+# a Gateway plus an HTTPRoute with host meet.example.com, path prefix / and backendRef aedes:80, with the request
+# timeout of that route disabled (timeouts.request: 0s) and TLS on the Gateway listener; the points above apply to it
+# unchanged. This file stays an Ingress because every cluster understands it. Put the namespace of whichever controller
+# you use in networkpolicy.yaml.
+#
+# The annotations below are for ingress-nginx; for the others check the documentation of your version, the needs are the
+# three above. Its defaults are 60 s for proxy-read/send-timeout and 1 MiB for the body.
+# Traefik: nothing to annotate for WebSocket or SSE (it upgrades by itself and does not buffer responses); raise the
+#   entry point's respondingTimeouts.idleTimeout and, if you use the Buffering middleware, leave it off for this route;
+#   the body limit applies only with that middleware. Use `ingressClassName: traefik`, drop the nginx annotations.
+# HAProxy Ingress (haproxy-ingress.github.io): annotate
+#   haproxy-ingress.github.io/timeout-tunnel: 1h      (WebSocket) and haproxy-ingress.github.io/timeout-client: 1h.
+#   The HAProxy Technologies controller uses haproxy.org/timeout-tunnel: 1h. Neither buffers responses.
+# Cloud load balancers (GKE Ingress, AWS ALB): raise the idle / backend timeout above 60 s (the AWS ALB idle timeout is
+#   60 s by default and the 15 s heartbeat is enough, set `alb.ingress.kubernetes.io/load-balancer-attributes:
+#   idle_timeout.timeout_seconds=3600` to be safe; GKE: BackendConfig `timeoutSec: 3600`). Both pass the SSE stream
+#   through without buffering, and WebSocket is automatic.
+# Gateway API: an HTTPRoute with a request timeout of 0s/disabled on this route (the field is `timeouts.request`), the
+#   rest is the same as above.
+#
+# TLS certificates: with cert-manager, uncomment the cluster-issuer annotation and let it create the secret `aedes-tls`;
+# otherwise create the secret yourself (kubectl -n aedes create secret tls aedes-tls --cert=... --key=...).
+#
+# The coturn relay is NOT behind this ingress: UDP does not go through an HTTP ingress. Browsers reach it directly on the
+# node address (see coturn.yaml).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aedes
+  namespace: aedes
+  labels:
+    app.kubernetes.io/name: aedes
+    app.kubernetes.io/component: server
+    app.kubernetes.io/part-of: aedes
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: 30m
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    # cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - meet.example.com
+      secretName: aedes-tls
+  rules:
+    - host: meet.example.com
+      http:
+        paths:
+          # One rule for everything (page routes, /assets, /api/v1, /ws, /healthz...), including /ws, which needs no
+          # separate path: the controller upgrades the connection on the Upgrade header.
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: aedes
+                port:
+                  name: http

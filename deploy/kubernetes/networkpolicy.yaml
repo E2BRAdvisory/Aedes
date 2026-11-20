@@ -1,0 +1,47 @@
+# Who may reach the Aedes pod: only the ingress controller. Without it any pod of the cluster can call the Service
+# (aedes.aedes.svc:80) or the pod directly, and, because server.trusted_proxies makes the server believe X-Forwarded-For
+# from the controller's addresses, a workload in the same range could pick its own client address and slip past the per-IP
+# rate limits and the IP allow-list (see the comment at trusted_proxies in config.yaml). The policy closes that path at
+# the network layer.
+#
+# Edit before applying: the namespace of YOUR ingress controller (the label kubernetes.io/metadata.name is set by
+# Kubernetes on every namespace): ingress-nginx -> ingress-nginx, Traefik -> traefik (kube-system on k3s), HAProxy
+# -> haproxy-controller, Gateway API implementations -> the namespace of the gateway pods. A wrong name locks everybody
+# out (the site answers 504 from the controller): that is the safe failure.
+#
+# Requirements and limits:
+#   * It is only enforced by a CNI that implements NetworkPolicy (Calico, Cilium, Antrea, kube-router, the k3s built-in
+#     controller...). On one that does not (plain flannel, kubenet) the object is accepted and does nothing: check with a
+#     pod of another namespace that `wget -qO- http://aedes.aedes/healthz` is refused.
+#   * kubelet probes come from the node and are not blocked by the common CNIs (Calico, Cilium and others always admit
+#     traffic from the node to its pods). If yours does block them, add an ipBlock rule for the node CIDR.
+#   * Only ingress is restricted. Egress is left open on purpose: the server calls the AI providers, webhooks, OIDC issuer,
+#     SMTP and GeoIP services you configure, which are different at every site (the server applies its own SSRF policy to
+#     them); add an egress policy if you can enumerate them.
+#   * coturn is not covered: hostNetwork pods are outside NetworkPolicy (see coturn.yaml).
+#   * A controller that runs with hostNetwork (common on bare metal: ingress-nginx as a DaemonSet) reaches the pod from
+#     the NODE address, which the namespaceSelector does not match: add an ipBlock rule for the node CIDR (and put the
+#     node addresses, not the pod CIDR, in server.trusted_proxies of config.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aedes-allow-ingress-controller
+  namespace: aedes
+  labels:
+    app.kubernetes.io/name: aedes
+    app.kubernetes.io/part-of: aedes
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: aedes
+      app.kubernetes.io/component: server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 3000
