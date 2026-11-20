@@ -114,6 +114,9 @@ type Options struct {
 	// IPAllow is the optional route-level IP allow-list middleware (the global chain
 	// already applies it to every route; nil adds nothing).
 	IPAllow func(http.Handler) http.Handler
+	// WSLimits is ratelimit.ws: the per-connection byte bucket and the abuse threshold.
+	// A zero field takes the default of 02 (512 KiB/s, burst 8 MiB, 100 violations in 60 s).
+	WSLimits config.WSRateLimits
 
 	// Clock drives every timer (handshake, idle, grace, heartbeat); nil = room.RealClock.
 	Clock room.Clock
@@ -148,6 +151,9 @@ type Handler struct {
 	closeFlush time.Duration
 	// wrapSocket, when set, wraps the accepted socket (tests inject faults).
 	wrapSocket func(socket) socket
+	// tuneLimits, when set, adjusts the resolved per-connection limits (tests shrink the
+	// message bucket, which the configuration does not carry).
+	tuneLimits func(*limitConfig)
 }
 
 // ErrOptions marks an invalid Options.
@@ -440,7 +446,12 @@ func (h *Handler) run(ctx context.Context, c *conn, ident auth.ConnectIdentity) 
 
 	idle = h.clock.AfterFunc(IdleTimeout, func() { c.Close(protocol.CloseIdleTimeout, "idle_timeout") })
 	sess.ArmIdle(idle) // stopped by Session.SetMembership(non-nil): the join must have succeeded
-	bad := 0
+
+	// The per-connection pipeline state: buckets, violation window, session.error coalescing.
+	// The router reads it from the context (pipeFrom).
+	pipe := h.newPipe()
+	ctx = withPipe(ctx, pipe)
+	limits := protocol.TypeLimitsOf(protocol.C2S)
 	for {
 		var data []byte
 		if data, readErr = c.read(ctx); readErr != nil {
@@ -450,20 +461,23 @@ func (h *Handler) run(ctx context.Context, c *conn, ident auth.ConnectIdentity) 
 			c.noteInboundDropped() // a close is pending: nothing more is routed (02 section 5.2, R9)
 			continue
 		}
-		env, err := protocol.DecodeEnvelopeFor(data, protocol.TypeLimitsOf(protocol.C2S))
+		// Stage 8, connection level: the message and byte buckets are charged on the raw frame,
+		// before anything is decoded (a flood of large frames must not cost a decode each).
+		if ok, retry := pipe.admit(len(data)); !ok {
+			h.refuse(c, pipe, data, retry)
+			continue
+		}
+		env, err := protocol.DecodeEnvelopeFor(data, limits)
 		if err == nil {
 			err = env.ValidateFromClient()
 		}
 		if err != nil {
-			bad++
-			if bad >= maxConsecutiveBad {
-				h.fatal(c, protocol.Envelope{}, protocol.CodeOf(err), "too many malformed messages", protocol.CloseProtocolError)
+			if h.undecodable(c, pipe, env, err) {
 				return
 			}
-			h.sessionError(c, env, err)
 			continue
 		}
-		bad = 0
+		pipe.decoded()
 		if sess.Conn() != room.PeerConn(c) {
 			continue // superseded by a resume (4007 is on its way): nothing of this connection is routed
 		}
@@ -475,6 +489,84 @@ func (h *Handler) run(ctx context.Context, c *conn, ident auth.ConnectIdentity) 
 		env.SenderID = sess.PeerID() // always the server's word
 		h.opts.Router.Route(ctx, sess, c, env)
 	}
+}
+
+// newPipe builds the pipeline state of a connection from ratelimit.ws.
+func (h *Handler) newPipe() *connPipe {
+	cfg := limitConfigOf(h.opts.WSLimits)
+	if h.tuneLimits != nil {
+		h.tuneLimits(&cfg)
+	}
+	p := newConnPipe(h.clock, cfg)
+	p.fatal = func(c room.PeerConn, code protocol.ErrorCode, msg string, cc protocol.CloseCode) {
+		h.fatal(c, protocol.Envelope{}, code, msg, cc)
+	}
+	return p
+}
+
+// refuse answers a frame that the message or byte bucket refused (02 section 2.8 stage 8). The
+// payload is never decoded, but the envelope is read (a shape scan and the top-level fields,
+// whatever the size of the frame) to learn the type:
+//
+//   - a request is answered with ack{rate.limited, retryAfterMs} (its terminal response,
+//     02 section 3.2), an event with a coalesced session.error; a frame whose envelope cannot
+//     be read is answered without references. All of these count as a violation (stage 9),
+//     which bounds the cost of this read: past the threshold the connection is closed with 4009;
+//   - a frame over the size limit of its type (protocol.too_large) is answered like any other
+//     and counts, droppable or not: "droppable" is what the type is allowed to lose, not a licence
+//     to send frames that exceed its limit;
+//   - a droppable type within its limit is dropped without an answer, so that a client that
+//     loses a few pointers is not punished; but every DroppableRefusalsPerViolation-th one counts
+//     as a violation, so that a sustained flood of them is not free: it ends in 4009 after about
+//     101 * DroppableRefusalsPerViolation refused frames (at most 808 at the default).
+func (h *Handler) refuse(c room.PeerConn, pipe *connPipe, data []byte, retry time.Duration) {
+	e, err := protocol.DecodeEnvelopeFor(data, protocol.TypeLimitsOf(protocol.C2S))
+	code := protocol.CodeOf(err)
+	if err != nil && code != protocol.CodeProtocolTooLarge && code != protocol.CodeProtocolUnknownType {
+		e = protocol.Envelope{} // not an envelope: nothing to refer to
+	}
+	request := false
+	if spec, ok := protocol.Lookup(protocol.C2S, e.Type); ok {
+		if spec.Droppable && err == nil {
+			if pipe.droppableRefused() && pipe.violation() {
+				pipe.abuse(c)
+			}
+			return // dropped without an answer
+		}
+		request = spec.Class == protocol.ClassRequest
+	}
+	pipe.failFrame(c, e, request, protocol.ErrorBody{Code: protocol.CodeRateLimited, Message: "rate limit exceeded", RetryAfterMs: retryAfterMs(retry)})
+	if pipe.violation() {
+		pipe.abuse(c)
+	}
+}
+
+// undecodable answers a frame that failed stages 1 to 3 and reports whether the connection
+// is being closed for it. An unknown type is answered and tolerated (forward compatibility:
+// never a reason to close, never a violation); a frame over the limit of its type is a
+// violation; a frame that is not an envelope is a violation and, three in a row, ends in 4000.
+func (h *Handler) undecodable(c room.PeerConn, pipe *connPipe, env protocol.Envelope, err error) (closing bool) {
+	body := protocol.BodyOf(err)
+	spec, known := protocol.Lookup(protocol.C2S, env.Type)
+	request := known && spec.Class == protocol.ClassRequest
+	switch body.Code {
+	case protocol.CodeProtocolUnknownType:
+		pipe.decoded()
+		pipe.failFrame(c, env, false, body)
+		return false
+	case protocol.CodeProtocolTooLarge:
+		pipe.decoded()
+	default:
+		if n := pipe.undecodable(); n >= maxConsecutiveBad {
+			h.fatal(c, protocol.Envelope{}, body.Code, "too many malformed messages", protocol.CloseProtocolError)
+			return true
+		}
+	}
+	pipe.failFrame(c, env, request, body)
+	if pipe.violation() {
+		pipe.abuse(c)
+	}
+	return false
 }
 
 // connParams is the configuration of one connection (signaling.* of the live config).
@@ -517,13 +609,14 @@ func (h *Handler) afterConn(ctx context.Context, c *conn, s *Session, readErr er
 // shutdown, expired, idle) end it; everything else (network loss, slow consumer,
 // internal error, heartbeat) is a connection loss.
 //
-// DECISION TO CONFIRM: 01 line ~758 and R7 name only room.leave, 1000/1001, kick/ban
-// and grace expiry as ending a session. Here 4000, 4006, 4009, 4010, 4011 and 4012 end
-// it too, because the client reactions of 02 section 1.8 never resume after them:
-// 4000 reconnects with a fresh session (the resume token is discarded), 4009 likewise,
-// 4006 offers a fresh rejoin, 4010 expects a fresh session after a restart, 4011 and
-// 4012 mean there is nothing to resume. Holding a 30 s grace for a session that cannot
-// come back would only keep a ghost peer in the room.
+// D-11 (decision confirmed by the user, 2026-11-20): 01 line ~758 and R7 name only
+// room.leave, 1000/1001, kick/ban and grace expiry as ending a session. Here 4000, 4006,
+// 4009, 4010, 4011 and 4012 end it too, because the client reactions of 02 section 1.8
+// never resume after them: 4000 reconnects with a fresh session (the resume token is
+// discarded), 4009 likewise, 4006 offers a fresh rejoin, 4010 expects a fresh session
+// after a restart, 4011 and 4012 mean there is nothing to resume. Holding a 30 s grace for
+// a session that cannot come back would only keep a ghost peer in the room. The grace
+// (ConnectionLost) is for a network drop and for 1009, 1011, 4007, 4008, 4013 and a missed pong.
 func gracefulClose(code int) bool {
 	switch code {
 	case 1000, 1001, 4000, 4004, 4005, 4006, 4009, 4010, 4011, 4012:
@@ -658,13 +751,7 @@ func identitySummary(id auth.ConnectIdentity) protocol.IdentitySummary {
 
 // encode builds one frame: a fresh UUIDv7 id, the server clock, ackOf when answering.
 func (h *Handler) encode(typ protocol.MessageType, ackOf string, payload any) ([]byte, error) {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("signaling: encode %s: %w", typ, err)
-	}
-	return json.Marshal(protocol.Envelope{
-		ID: logging.NewID(), Type: typ, Payload: raw, Timestamp: h.clock.Now().UnixMilli(), AckOf: ackOf,
-	})
+	return encodeFrame(h.clock, typ, ackOf, "", payload)
 }
 
 func (h *Handler) send(c room.PeerConn, typ protocol.MessageType, ackOf string, payload any) bool {
@@ -691,7 +778,7 @@ func (h *Handler) fail(c *conn, req protocol.Envelope, e protocol.ErrorBody, cod
 }
 
 // fatal sends session.error{fatal:true} and closes with code.
-func (h *Handler) fatal(c *conn, req protocol.Envelope, ec protocol.ErrorCode, msg string, code protocol.CloseCode) {
+func (h *Handler) fatal(c room.PeerConn, req protocol.Envelope, ec protocol.ErrorCode, msg string, code protocol.CloseCode) {
 	if ec == "" {
 		ec = protocol.CodeProtocolInvalidEnvelope
 	}
@@ -701,12 +788,6 @@ func (h *Handler) fatal(c *conn, req protocol.Envelope, ec protocol.ErrorCode, m
 
 func (h *Handler) sessionErrorTo(c room.PeerConn, se protocol.SessionError) {
 	h.send(c, "session.error", "", se)
-}
-
-// sessionError reports a decode failure of a post-handshake frame (non-fatal).
-func (h *Handler) sessionError(c room.PeerConn, env protocol.Envelope, err error) {
-	b := protocol.BodyOf(err)
-	h.sessionErrorTo(c, protocol.SessionError{ErrorBody: b, RefID: env.ID, RefType: env.Type})
 }
 
 func closeReason(code protocol.CloseCode) string {

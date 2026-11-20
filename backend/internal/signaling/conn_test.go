@@ -1173,6 +1173,12 @@ func TestHeartbeatThroughTheHandler(t *testing.T) {
 		c := e.connect()
 		_, w := e.handshake(c) // from now on the client never reads: no pong
 		e.settled(c)
+		// Both must hold before the clocks move (under a saturated CPU they may not yet): the heartbeat
+		// goroutine has armed its ticker (it does so itself, after c.start), and the write deadline of
+		// the welcome has been released. Otherwise the 15 s tick is missed, or the one pending
+		// deadline that "ping in flight" waits for is the welcome's and the pong timer is never fired.
+		e.waitTimers(2) // idle timer + heartbeat ticker
+		t07Eventually(t, "welcome write settled", func() bool { return dl.Pending() == 0 })
 		e.clk.Advance(15 * time.Second)
 		t07Eventually(t, "ping in flight", func() bool { return dl.Pending() == 1 })
 		dl.Advance(defaultPongTimeout)

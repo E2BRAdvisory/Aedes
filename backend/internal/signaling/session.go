@@ -305,6 +305,9 @@ const (
 	// DedupeMaxBytes bounds the cached response bytes (own bound, not in 02): 512 cached
 	// responses may otherwise hold 512 MiB for one session.
 	DedupeMaxBytes = 1 << 20
+	// DedupeMaxPending bounds the ids that are claimed and not yet settled (requests in flight)
+	// of one session; past it Claim refuses and the router answers server.busy.
+	DedupeMaxPending = 512
 	// endedTTL is how long a finished session is remembered so that a late resume is told
 	// session.resume_expired and not session.resume_unknown.
 	endedTTL = 5 * time.Minute
@@ -760,15 +763,39 @@ func (r *SessionRegistry) EndAll() {
 
 // ---- dedupe cache (02 section 3.5) ----
 
+// ClaimResult is the outcome of DedupeCache.Claim.
+type ClaimResult int
+
+// Outcomes of Claim.
+const (
+	// Claimed: the id was new and is now pending; the caller owns the message and must settle
+	// it with Remember or give it up with Forget.
+	Claimed ClaimResult = iota
+	// ClaimSeen: the id is known (settled, or pending in another execution).
+	ClaimSeen
+	// ClaimFull: the id is new but DedupeMaxPending requests of the session are in flight;
+	// nothing was claimed.
+	ClaimFull
+)
+
 // DedupeCache remembers the last DedupeMaxEntries request ids of a session for
 // DedupeWindow, mapping an id to the cached terminal response bytes (requests) or to
 // nil (events). It is safe for concurrent use.
+//
+// An id is taken with Claim, which is atomic: of two readers (the old and the new connection
+// of a session after a resume) that claim the same id at the same time, one wins. A claimed id
+// is pending until Remember settles it (the response, or nil for an event). Pending ids are
+// kept apart from the settled LRU, so that neither can push the other out: a request still
+// running never looks new because of size eviction (a large cached room.joined, a burst of
+// events), and the pending set has its own bound, DedupeMaxPending. A pending id that is
+// never settled leaves with the window like the others (swept when the bound is reached).
 type DedupeCache struct {
 	clock room.Clock
 	mu    sync.Mutex
-	ll    *list.List // front = most recent
+	ll    *list.List // settled ids, front = most recent
 	m     map[string]*list.Element
 	bytes int
+	pend  map[string]time.Time // claimed, not yet settled: id -> claim time
 }
 
 type dedupeEntry struct {
@@ -779,15 +806,29 @@ type dedupeEntry struct {
 
 // NewDedupeCache builds an empty cache.
 func NewDedupeCache(clock room.Clock) *DedupeCache {
-	return &DedupeCache{clock: clock, ll: list.New(), m: make(map[string]*list.Element)}
+	return &DedupeCache{clock: clock, ll: list.New(), m: make(map[string]*list.Element), pend: make(map[string]time.Time)}
+}
+
+// pendingLocked reports whether id is pending, dropping it when it is older than the window.
+func (d *DedupeCache) pendingLocked(id string, now time.Time) bool {
+	at, ok := d.pend[id]
+	if ok && now.Sub(at) >= DedupeWindow {
+		delete(d.pend, id)
+		return false
+	}
+	return ok
 }
 
 // Lookup reports whether id was seen within the window and returns the cached
 // response (nil for an event or a request still in flight).
 func (d *DedupeCache) Lookup(id string) (resp []byte, seen bool) {
+	now := d.clock.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.expireLocked(d.clock.Now())
+	d.expireLocked(now)
+	if d.pendingLocked(id, now) {
+		return nil, true
+	}
 	e, ok := d.m[id]
 	if !ok {
 		return nil, false
@@ -795,9 +836,36 @@ func (d *DedupeCache) Lookup(id string) (resp []byte, seen bool) {
 	return e.Value.(*dedupeEntry).resp, true
 }
 
-// Remember records id (and the response to replay, possibly nil). Remembering an
-// id again replaces its response. A response larger than DedupeMaxBytes is not kept
-// (the id is, with a nil response).
+// Claim atomically takes id (see ClaimResult). For ClaimSeen, resp is what Lookup would
+// return: the cached response, or nil while the first execution is in flight.
+func (d *DedupeCache) Claim(id string) (resp []byte, r ClaimResult) {
+	now := d.clock.Now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.expireLocked(now)
+	if d.pendingLocked(id, now) {
+		return nil, ClaimSeen
+	}
+	if e, ok := d.m[id]; ok {
+		return e.Value.(*dedupeEntry).resp, ClaimSeen
+	}
+	if len(d.pend) >= DedupeMaxPending {
+		for k, at := range d.pend { // at most DedupeMaxPending entries, and only when the bound is hit
+			if now.Sub(at) >= DedupeWindow {
+				delete(d.pend, k)
+			}
+		}
+		if len(d.pend) >= DedupeMaxPending {
+			return nil, ClaimFull
+		}
+	}
+	d.pend[id] = now
+	return nil, Claimed
+}
+
+// Remember records id (and the response to replay, possibly nil) and settles it. Remembering
+// an id again replaces its response. A response larger than DedupeMaxBytes is not kept (the
+// id is, with a nil response).
 func (d *DedupeCache) Remember(id string, resp []byte) {
 	now := d.clock.Now()
 	if len(resp) > DedupeMaxBytes {
@@ -806,6 +874,7 @@ func (d *DedupeCache) Remember(id string, resp []byte) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.expireLocked(now)
+	delete(d.pend, id)
 	if e, ok := d.m[id]; ok {
 		en := e.Value.(*dedupeEntry)
 		d.bytes += len(resp) - len(en.resp)
@@ -820,11 +889,23 @@ func (d *DedupeCache) Remember(id string, resp []byte) {
 	}
 }
 
-// Len is the number of remembered ids.
+// Forget drops id, settled or pending (and its cached response): used when a message that was
+// claimed turned out not to have been accepted, so that its retry runs instead of being
+// answered from the cache or taken for a request still in flight.
+func (d *DedupeCache) Forget(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.pend, id)
+	if e, ok := d.m[id]; ok {
+		d.removeLocked(e)
+	}
+}
+
+// Len is the number of remembered ids, pending ones included.
 func (d *DedupeCache) Len() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.ll.Len()
+	return d.ll.Len() + len(d.pend)
 }
 
 func (d *DedupeCache) expireLocked(now time.Time) {
