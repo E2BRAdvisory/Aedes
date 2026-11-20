@@ -788,7 +788,7 @@ func TestHandshake(t *testing.T) {
 	t.Run("slow handshake: 4002", func(t *testing.T) {
 		e := newT07(t)
 		c := e.connect()
-		e.waitTimers(1)
+		e.waitTimers(2) // heartbeat ticker + handshake timer (the ticker may be armed first)
 		e.clk.Advance(HandshakeTimeout - time.Millisecond)
 		select {
 		case <-time.After(50 * time.Millisecond):

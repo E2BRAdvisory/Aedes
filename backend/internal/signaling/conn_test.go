@@ -739,7 +739,7 @@ func TestConnReaderDiscardsFramesBeforeTheHandshakeAfterClose(t *testing.T) {
 	t.Cleanup(releaseGate) // registered last, so it runs before the shutdown of the test server
 	e.h.wrapSocket = func(s socket) socket { gate.socket = s; return gate }
 	c := e.connect()
-	e.waitTimers(1) // the handshake timer
+	e.waitTimers(2) // heartbeat ticker + handshake timer (the ticker may be armed first)
 	e.clk.Advance(HandshakeTimeout)
 	cnReceive(t, gate.started, "the 4002 close handshake") // closing, but the socket is still open
 	t07Send(t, c, "session.hello", t07Hello(1))

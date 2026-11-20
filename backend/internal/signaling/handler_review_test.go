@@ -61,7 +61,7 @@ func TestHandlerFailedResumeCap(t *testing.T) {
 func TestHandlerSessionExpiredAfterFailedResume(t *testing.T) {
 	e := newT07(t)
 	c := e.connect()
-	e.waitTimers(1)
+	e.waitTimers(2) // heartbeat ticker + handshake timer (the ticker may be armed first)
 	e.clk.Advance(5 * time.Second)
 	t07BadResume(t, c)
 	if env := t07Read(t, c); env.Type != "ack" {
