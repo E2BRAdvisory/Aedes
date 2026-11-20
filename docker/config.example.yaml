@@ -16,7 +16,12 @@
 #
 # SECRETS ARE NOT SET IN THIS FILE. Provide them through the environment (see docker-compose):
 #   AEDES_AUTH_SECRET   root secret, at least 32 bytes of random data:  openssl rand -hex 32
-#   AEDES_TURN_SECRET   coturn static-auth-secret (use-auth-secret), same value as in coturn.conf
+#   AEDES_TURN_SECRET   coturn static-auth-secret (use-auth-secret): the same value coturn receives as TURN_SECRET
+#                       (docker/docker-compose.yml passes TURN_SECRET of docker/.env to both)
+#
+# With docker compose this file is mounted read-only at /etc/aedes/config.yaml (AEDES_CONFIG_FILE selects another file).
+# The compose profiles (ollama, litellm, speaches, mailpit) only start containers: to use them, copy this file to
+# docker/config.yaml, enable the ai: block and uncomment the matching providers below, whose base_url use the service names.
 
 server:
   listen: ":3000"                  # host:port; override with --listen
@@ -86,7 +91,7 @@ turn:
   turn_urls: ["turn:${AEDES_TURN_HOST:-localhost}:3478"]   # must match your coturn; "turns:" for TLS
   # secret: provided by AEDES_TURN_SECRET (required while turn_urls is set)
   credential_ttl: 12h
-  realm: aedes
+  # realm: aedes                   # not read by the server yet (warns when set); the realm of coturn is in docker/coturn/turnserver.conf
   force_relay: false               # relay-only ICE (needs turn_urls)
   icetest_public: false            # let anonymous visitors use /icetest
 
@@ -173,6 +178,8 @@ integrations:
 notify:
   email:
     enabled: false
+    # Development: compose profile "mailpit" captures every message (web UI on http://127.0.0.1:8025):
+    #   smtp: {host: mailpit, port: 1025, from: aedes@example.com}
     # smtp: {host: smtp.example.com, port: 587, user: aedes, from: aedes@example.com}
     #   (password: provided by AEDES_NOTIFY_EMAIL_SMTP_PASSWORD)
     # to: [ops@example.com]
@@ -263,10 +270,13 @@ ai:
   # (^[a-z0-9][a-z0-9-]{0,62}$, never "custom"), a base_url and a default_model.
   # `capabilities` defaults to [chat, summarize, models]; add translate / transcribe as needed.
   # `models` non-empty is an allowlist; empty discovers the list through GET {base_url}/models.
+  # A provider that is listed but whose service is not running (its compose profile is off) does not stop Aedes: nothing
+  # is contacted at start-up, the provider is listed to the UI, and a request to it fails with an upstream error.
+  #
   # providers:
   #   - id: local-ollama
   #     name: "Ollama (local)"
-  #     base_url: "http://ollama:11434/v1"
+  #     base_url: "http://ollama:11434/v1"      # compose profile "ollama"
   #     default_model: "qwen2.5:14b"
   #     models: ["qwen2.5:14b", "llama3.3:70b"]
   #     system_prompt: "You are a concise technical assistant inside a video meeting."
@@ -287,9 +297,16 @@ ai:
   #     token_param: max_tokens               # max_completion_tokens for OpenAI reasoning models
   #     capabilities: [chat, summarize, models]
   #
+  #   - id: litellm
+  #     name: "LiteLLM (router)"
+  #     base_url: "http://litellm:4000/v1"      # compose profile "litellm" (docker/litellm/config.yaml)
+  #     api_key: "${LITELLM_MASTER_KEY}"        # docker/.env; the compose file passes it to this container
+  #     default_model: "aedes-chat"             # an alias of docker/litellm/config.yaml
+  #     capabilities: [chat, translate, summarize, models]
+  #
   #   - id: speaches
   #     name: "Speaches (faster-whisper, local)"
-  #     base_url: "http://speaches:8000/v1"
+  #     base_url: "http://speaches:8000/v1"     # compose profile "speaches"
   #     default_model: "Systran/faster-whisper-small"
   #     capabilities: [transcribe]
   #

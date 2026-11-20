@@ -21,7 +21,7 @@
 #     start_period: 10s
 #     retries: 3
 # `aedes healthcheck` reads the same config/env as the server (port from server.listen or --listen), GETs /healthz on
-# the loopback and exits 0 only on 200. IMPORTANT (compose, P6-T02): server.ip_allow must admit the loopback
+# the loopback and exits 0 only on 200. IMPORTANT (compose, P6-T02): http.ip_allow must admit the loopback
 # (127.0.0.1 and ::1), otherwise the probe gets 403 and the container stays unhealthy. With server.tls the
 # certificate is verified, except when the target is loopback.
 #

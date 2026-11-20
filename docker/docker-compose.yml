@@ -1,0 +1,264 @@
+# Aedes: single-host stack. Run from the repository root:
+#
+#   cp docker/.env.example docker/.env      # then fill in the two secrets (see the file)
+#   docker compose -f docker/docker-compose.yml up -d --build
+#   curl -sf http://127.0.0.1:3000/readyz
+#
+# Services
+#   aedes    the server (image built from docker/Dockerfile): signaling, rooms, auth, TURN credentials, AI gateway.
+#   coturn   the TURN relay (use-auth-secret): Aedes mints ephemeral credentials, coturn verifies them with the same secret.
+#
+# Optional profiles (nothing below starts unless asked for; Aedes boots the same without them):
+#   ollama    local LLM runtime.                  docker compose ... --profile ollama up -d
+#   litellm   OpenAI-compatible router/proxy.     docker compose ... --profile litellm up -d
+#   speaches  Whisper API (transcription).        docker compose ... --profile speaches up -d
+#   mailpit   development SMTP sink + web UI.     docker compose ... --profile mailpit up -d
+# Profiles only start the containers. To make Aedes use them, copy docker/config.example.yaml to docker/config.yaml, set
+# ai.enabled and uncomment the matching providers (their base_url already points at the service names below), then set
+# AEDES_CONFIG_FILE=./config.yaml in docker/.env. A provider that is listed but not running does not stop Aedes: nothing
+# contacts a provider at start-up, and a request to it fails with an upstream error for that request only.
+#
+# coturn and the network (read this before exposing the stack)
+#   * On Linux coturn runs with `network_mode: host`: a TURN server hands out one UDP relay port per allocation from a
+#     large range (default 49152-65535) and publishing thousands of ports through Docker's userland proxy is slow and
+#     fragile. Open in the firewall: 3478/udp, 3478/tcp and TURN_MIN_PORT-TURN_MAX_PORT/udp.
+#   * On Docker Desktop (macOS, Windows) host networking refers to the Linux VM, not to your machine (it only works
+#     after enabling "host networking" in Docker Desktop, and then with limits), so coturn would be unreachable from the
+#     browser. Use the override that publishes a small range instead:
+#       docker compose -f docker/docker-compose.yml -f docker/docker-compose.desktop.yml up -d --build
+#     (it needs Docker Compose >= 2.24 for the `!reset` tag). Relays are then only good for trying the stack: the
+#     relay address is the Docker bridge address unless TURN_EXTERNAL_IP is set.
+#   * TURN_EXTERNAL_IP (public address) is needed when the host sits behind a 1:1 NAT, as on most cloud VMs.
+#
+# TLS
+#   WebRTC needs a secure context: apart from http://localhost, browsers only allow camera and microphone over HTTPS, and
+#   the signaling then runs on wss. Aedes listens in clear text on 127.0.0.1:${AEDES_PORT:-3000} (loopback only, by
+#   default) and expects a reverse proxy to terminate TLS. Caddy needs two lines (it upgrades WebSocket by itself):
+#       meet.example.com {
+#           reverse_proxy 127.0.0.1:3000
+#       }
+#   nginx needs `proxy_http_version 1.1`, `proxy_set_header Upgrade $http_upgrade`, `proxy_set_header Connection "upgrade"`,
+#   `proxy_set_header Host $host`, `proxy_set_header X-Forwarded-For $remote_addr`, `proxy_set_header X-Forwarded-Proto $scheme`
+#   and a long `proxy_read_timeout` for /ws. Then set, in docker/.env:
+#       AEDES_SERVER_PUBLIC_URL=https://meet.example.com
+#       AEDES_SERVER_TRUSTED_PROXIES=<address of the proxy as Aedes sees it, e.g. 172.16.0.0/12>
+#   so that client addresses, secure cookies and the WebSocket origin check follow the public URL. (Without it, all
+#   clients look like the proxy.) The TURN relay uses its own TLS ("turns:", see docker/coturn/turnserver.conf).
+#
+# Secrets come from the environment (docker/.env, never committed) and are not baked into any image or file of this
+# repository. Both containers refuse to start when their secret is missing or short, and the compose file is valid
+# without .env so that `docker compose config` works on a fresh checkout.
+
+name: aedes
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  aedes:
+    image: aedes:${AEDES_VERSION:-dev}
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        VERSION: ${AEDES_VERSION:-dev}
+        COMMIT: ${AEDES_COMMIT:-unknown}
+    restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      AEDES_CONFIG: /etc/aedes/config.yaml
+      # Root secret: openssl rand -hex 32. The server refuses to start without it.
+      AEDES_AUTH_SECRET: ${AEDES_AUTH_SECRET:-}
+      # Same value as coturn's static-auth-secret (TURN_SECRET): the server derives credentials from it, never sends it.
+      AEDES_TURN_SECRET: ${TURN_SECRET:-}
+      # Address the browsers use to reach coturn (host name or IP; the turn: URL of the example config is built from it).
+      AEDES_TURN_HOST: ${AEDES_TURN_HOST:-localhost}
+      AEDES_SERVER_PUBLIC_URL: ${AEDES_SERVER_PUBLIC_URL:-http://localhost:${AEDES_PORT:-3000}}
+      # Address(es)/CIDR(s) of the reverse proxy, comma-separated: only they are believed on X-Forwarded-*. Empty = none.
+      AEDES_SERVER_TRUSTED_PROXIES: ${AEDES_SERVER_TRUSTED_PROXIES:-}
+      # Used by "${LITELLM_MASTER_KEY}" in a provider of config.yaml (profile litellm); empty when unused.
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
+    volumes:
+      - ${AEDES_CONFIG_FILE:-./config.example.yaml}:/etc/aedes/config.yaml:ro
+    ports:
+      - "${AEDES_BIND:-127.0.0.1}:${AEDES_PORT:-3000}:3000"
+    healthcheck:
+      # The image has no shell and no curl: the binary probes /healthz on the loopback (http.ip_allow must admit it).
+      test: ["CMD", "/aedes", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    stop_grace_period: 15s
+    logging: *logging
+
+  coturn:
+    image: coturn/coturn:4.19.2-alpine3.24@sha256:974824bdefa8759b7aa4508daf5066fdd9f5411e925055b6132fb2904aecca01
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    user: "65534:65533"
+    cap_drop: [ALL]
+    # The coturn binary carries a file capability (cap_net_bind_service): without it in the bounding set exec fails with
+    # "Operation not permitted". The listener ports are above 1024, so the process never uses it.
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      # The rendered configuration (it holds the secret) and the coturn state: memory only, readable by coturn alone.
+      - /run/coturn:uid=65534,gid=65533,mode=0700,size=8m
+    environment:
+      TURN_SECRET: ${TURN_SECRET:-}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
+      TURN_ALLOWED_PEER_IP: ${TURN_ALLOWED_PEER_IP:-}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49152}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-65535}
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        if [ "$${#TURN_SECRET}" -lt 32 ]; then
+          echo "coturn: TURN_SECRET must be set to at least 32 characters (openssl rand -hex 32)" >&2
+          exit 1
+        fi
+        conf=/run/coturn/turnserver.conf
+        {
+          cat /etc/coturn/turnserver.conf
+          printf 'static-auth-secret=%s\n' "$$TURN_SECRET"
+          printf 'min-port=%s\nmax-port=%s\n' "$$TURN_MIN_PORT" "$$TURN_MAX_PORT"
+          if [ -n "$${TURN_EXTERNAL_IP:-}" ]; then printf 'external-ip=%s\n' "$$TURN_EXTERNAL_IP"; fi
+          if [ -n "$${TURN_ALLOWED_PEER_IP:-}" ]; then printf 'allowed-peer-ip=%s\n' "$$TURN_ALLOWED_PEER_IP"; fi
+        } > "$$conf"
+        unset TURN_SECRET
+        exec turnserver -c "$$conf"
+    healthcheck:
+      # A STUN binding request to the local listener (no credentials needed): exits non-zero when coturn does not answer.
+      test: ["CMD", "turnutils_stunclient", "-p", "3478", "127.0.0.1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    logging: *logging
+
+  # ---- profile: ollama ---------------------------------------------------------------------------------------------
+  ollama:
+    profiles: [ollama]
+    image: ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592
+    restart: unless-stopped
+    # Root in the container, models in a volume: only no-new-privileges is applied (cap_drop / read_only not verified).
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ollama:/root/.ollama
+    # Not published: Aedes reaches it at http://ollama:11434/v1. Pull a model with
+    #   docker compose -f docker/docker-compose.yml --profile ollama exec ollama ollama pull qwen2.5:3b
+    # GPU (NVIDIA container toolkit): uncomment
+    #   deploy:
+    #     resources:
+    #       reservations:
+    #         devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    logging: *logging
+
+  # ---- profile: litellm --------------------------------------------------------------------------------------------
+  litellm:
+    profiles: [litellm]
+    image: ghcr.io/berriai/litellm:v1.110.1@sha256:81ce9f779284689bbd209a3b366060d5fc5140bf2d8b9725650f35e2409a2248
+    restart: unless-stopped
+    # Hardening: only no-new-privileges is applied. The image runs as root and writes under /app and /root, and it was not
+    # started while writing this file, so cap_drop / read_only are left out rather than guessed (same for ollama, speaches).
+    security_opt: ["no-new-privileges:true"]
+    # Refuse to start without a master key (a proxy without one answers anyone on the compose network). Not `${VAR:?}`,
+    # so that `docker compose config` stays valid without .env. Then hand over to the image's own entrypoint.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        case "$${LITELLM_MASTER_KEY:-}" in
+          sk-?*) ;;
+          *) echo "litellm: LITELLM_MASTER_KEY must be set and start with sk- (openssl rand -hex 24, prefixed with sk-)" >&2; exit 1 ;;
+        esac
+        exec docker/prod_entrypoint.sh --config /app/config.yaml --port 4000
+    environment:
+      # Bearer key Aedes presents (api_key: "${LITELLM_MASTER_KEY}" in its provider). Generate: echo sk-$(openssl rand -hex 24)
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
+      OLLAMA_API_BASE: http://ollama:11434
+      # Keys of the cloud models enabled in litellm/config.yaml, if any.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    healthcheck:
+      # python is on PATH (/app/.venv/bin); urlopen raises, hence a non-zero exit, on any non-2xx answer or no answer.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+    logging: *logging
+
+  # ---- profile: speaches (Whisper API) -----------------------------------------------------------------------------
+  speaches:
+    profiles: [speaches]
+    image: ghcr.io/speaches-ai/speaches:0.8.3-cpu@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
+    restart: unless-stopped
+    # Only no-new-privileges is applied (cap_drop / read_only not verified: the image was not started here).
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - speaches-models:/home/ubuntu/.cache/huggingface/hub
+    # Not published: Aedes reaches it at http://speaches:8000/v1 (provider "speaches" of the example config). Download the
+    # model once (it is cached in the volume):
+    #   docker compose -f docker/docker-compose.yml --profile speaches exec speaches \
+    #     curl -sf -X POST http://127.0.0.1:8000/v1/models/Systran/faster-whisper-small
+    # GPU: use the "-cuda" tag of the same version and the nvidia device reservation shown under ollama.
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    logging: *logging
+
+  # ---- profile: mailpit (development SMTP) -------------------------------------------------------------------------
+  mailpit:
+    profiles: [mailpit]
+    image: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    restart: unless-stopped
+    read_only: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      # Mailpit keeps its message database in a temporary file: memory only, capped, gone with the container.
+      - /tmp:uid=65532,gid=65532,mode=0700,size=64m
+    environment:
+      # Development only: accepts any login and plain-text SMTP, keeps messages in memory.
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports:
+      # Web UI with the captured messages; loopback only. SMTP (mailpit:1025) is reachable from the stack, not published.
+      - "127.0.0.1:8025:8025"
+    # Point Aedes at it: AEDES_NOTIFY_EMAIL_ENABLED=true plus notify.email.smtp {host: mailpit, port: 1025} in config.yaml.
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    logging: *logging
+
+volumes:
+  ollama:
+  speaches-models:

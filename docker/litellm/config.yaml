@@ -1,0 +1,32 @@
+# LiteLLM proxy configuration (compose profile `litellm`). LiteLLM turns any provider into an OpenAI-compatible endpoint;
+# Aedes talks to it as one provider (base_url http://litellm:4000/v1, api_key "${LITELLM_MASTER_KEY}", see the commented
+# provider "litellm" in docker/config.example.yaml). Model names below are the aliases Aedes lists and selects.
+#
+# Nothing in this file is a secret: keys come from the environment of the litellm container (docker/.env) through the
+# `os.environ/NAME` syntax.
+#
+# Start: docker compose -f docker/docker-compose.yml --profile ollama --profile litellm up -d
+model_list:
+  # Local model served by the `ollama` profile (pull it once: `ollama pull qwen2.5:3b`).
+  - model_name: aedes-chat
+    litellm_params:
+      model: ollama_chat/qwen2.5:3b
+      api_base: os.environ/OLLAMA_API_BASE
+
+  # Cloud models: uncomment, put the key in docker/.env and list the alias in the provider's `models` in config.yaml.
+  # - model_name: gpt-4o-mini
+  #   litellm_params:
+  #     model: openai/gpt-4o-mini
+  #     api_key: os.environ/OPENAI_API_KEY
+  # - model_name: claude-sonnet
+  #   litellm_params:
+  #     model: anthropic/claude-sonnet-4-5
+  #     api_key: os.environ/ANTHROPIC_API_KEY
+
+litellm_settings:
+  # Drop request parameters a backend does not support instead of failing the request.
+  drop_params: true
+
+general_settings:
+  # Without a master key the proxy would accept anyone on the compose network.
+  master_key: os.environ/LITELLM_MASTER_KEY

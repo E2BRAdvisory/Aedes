@@ -33,3 +33,8 @@ backend/internal/web/dist/*
 /backend/*.out
 /backend/coverage.*
 backend/**/*.test
+
+# Local deployment files of docker/docker-compose.yml (they carry secrets): start from the *.example files
+docker/.env
+docker/config.yaml
+docker/docker-compose.override.yml

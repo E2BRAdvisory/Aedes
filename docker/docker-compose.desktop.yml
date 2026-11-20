@@ -1,0 +1,26 @@
+# Override for Docker Desktop (macOS, Windows): coturn publishes ports instead of using the host network, because host
+# networking on Docker Desktop is the network of its Linux VM, not of your machine.
+#
+#   docker compose -f docker/docker-compose.yml -f docker/docker-compose.desktop.yml up -d --build
+#
+# Needs Docker Compose >= 2.24 (`!reset`). For trying the stack, not for production: the relay range is small
+# (200 ports, i.e. about 100 simultaneous allocations).
+#
+# Relaying media between two browsers does NOT work with this override as it is, and it has not been proven here: coturn
+# announces its Docker bridge address (172.x) as relay address and the browsers' candidates sit in private ranges, all of
+# which `denied-peer-ip` refuses (403 on CreatePermission). Allocation, authentication and the denials do work (that is
+# what TestCoturnAllocation checks). Direct (host/srflx) candidates also work, so a call between two browsers on the
+# same machine needs no relay. If you must try a relay locally, set in docker/.env, for local experiments only (it lets
+# any authenticated user reach the Docker network through TURN):
+#   TURN_ALLOWED_PEER_IP=172.16.0.0-172.31.255.255      # the Docker bridge range
+# plus TURN_EXTERNAL_IP=<address of your machine>. Never set this on a server.
+services:
+  coturn:
+    network_mode: !reset null
+    environment:
+      TURN_MIN_PORT: "49160"
+      TURN_MAX_PORT: "49359"
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "49160-49359:49160-49359/udp"
