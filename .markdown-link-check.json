@@ -1,0 +1,11 @@
+{
+  "_comment": "Config of `yarn dlx markdown-link-check -c .markdown-link-check.json README.md docs/*.md`. Retries absorb transient failures. https://ngrok.com is ignored because Node cannot validate its TLS certificate chain on the maintainers' machines (curl and browsers can); remove the ignore if it answers from yours.",
+  "retryOn429": true,
+  "retryCount": 3,
+  "fallbackRetryDelay": "5s",
+  "timeout": "20s",
+  "aliveStatusCodes": [200, 206],
+  "ignorePatterns": [
+    { "pattern": "^https://ngrok\\.com/?$" }
+  ]
+}

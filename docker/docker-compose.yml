@@ -41,7 +41,7 @@
 #   `proxy_set_header Host $host`, `proxy_set_header X-Forwarded-For $remote_addr`, `proxy_set_header X-Forwarded-Proto $scheme`
 #   and a long `proxy_read_timeout` for /ws. Then set, in docker/.env:
 #       AEDES_SERVER_PUBLIC_URL=https://meet.example.com
-#       AEDES_SERVER_TRUSTED_PROXIES=<address of the proxy as Aedes sees it, e.g. 172.16.0.0/12>
+#       AEDES_SERVER_TRUSTED_PROXIES=<address of the proxy as Aedes sees it, e.g. 172.30.250.1/32: the gateway of a pinned network>
 #   so that client addresses, secure cookies and the WebSocket origin check follow the public URL. (Without it, all
 #   clients look like the proxy.) The TURN relay uses its own TLS ("turns:", see docker/coturn/turnserver.conf).
 #

@@ -1,0 +1,135 @@
+# Changelog
+
+All notable changes to Aedes are recorded here, newest first. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are plain `MAJOR.MINOR.PATCH` tags. Each release also
+carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
+memory, so installing a release restarts the server and ends running meetings.
+
+## [1.10.0] - Unreleased
+
+### Added
+- Signaling router pipeline: size, JSON depth and envelope checks, known-type and session-state checks, de-duplication
+  with cached responses, per-connection and per-type rate limits, abuse detection, and dispatch to the room hub with a
+  bounded wait (P2-T09).
+- Kubernetes manifests in `deploy/kubernetes/`: single-replica server with probes and a read-only, non-root pod, secrets
+  as files, ingress, network policy, and coturn as a host-network DaemonSet (P6-T09).
+- Self-hosting guide, README, example webhook receiver (a standalone Go module that verifies `X-Aedes-Signature`),
+  release checklist, MIT `LICENSE` and this changelog (P6-T10).
+
+## [1.9.0] - 2026-11-20
+
+### Added
+- WebSocket connection I/O: bounded outbound queue per connection, heartbeat and the close-code table (P2-T08).
+- First-join email alert and asynchronous IP geolocation (P2-T25).
+- Local recording in the browser, with its own WebM duration patch (P5-T18).
+- Docker Compose stack with coturn and optional AI (Ollama, LiteLLM, Whisper) and SMTP-sink profiles, with a Docker Desktop
+  override (P6-T02).
+
+### Fixed
+- Several timing-dependent signaling tests now wait for the state they depend on instead of racing the fake clock.
+
+## [1.8.0] - 2026-11-19
+
+### Added
+- WebSocket upgrade handler, handshake and session registry (P2-T07).
+- Signed webhook dispatcher with retry and backoff, SSRF guard and room-event sink (P2-T23).
+- Optional ngrok tunnel and Sentry reporting (both behind build tags), maintenance mode and Umami stats (P6-T11).
+- Multi-stage Dockerfile and the `healthcheck` subcommand (P6-T01).
+- Collaborative editor over Yjs on the peer-to-peer collaboration channel (P5-T07).
+- Peer-to-peer file transfer engine and Files tab (P5-T04).
+- Network panel, connectivity test and the `/icetest` page (P5-T20).
+- Limen header: room slug, ICE status and connection banner (P4-T13).
+
+### Fixed
+- The generated TypeScript contract now carries evaluated numeric constants.
+
+## [1.7.0] - 2026-11-18
+
+### Added
+- Server wiring and lifecycle: configuration, logging, graceful shutdown (P1-T21).
+- OpenID Connect code flow, guarded pages and identity endpoints (P1-T13).
+- Peer manager, mesh controller and ICE server refresh (P4-T09).
+- Data channel multiplexer for collaboration and file transfer (P4-T10).
+- Connection statistics monitor: path and quality sampling (P4-T11).
+- `#clavis` relay end-to-end encryption and DTLS fingerprint attestation (P4-T18).
+- Keyboard shortcuts, push-to-talk, dock behaviour and screen-reader announcements (P5-T23).
+
+### Fixed
+- `ai.hot_reload` is honoured on `SIGHUP`, request-body reads are bounded, and the server tests no longer depend on the
+  embedded web bundle.
+
+## [1.6.0] - 2026-11-18
+
+### Added
+- Peer connections with perfect negotiation, role-bound transceivers and ICE recovery (P4-T08).
+- Noise suppression (RNNoise in an AudioWorklet) and virtual background (MediaPipe in a worker) (P5-T17, P5-T16).
+- Advanced layouts and tile controls; picture-in-picture, Document PiP, wake lock, snapshots and fullscreen
+  (P5-T21, P5-T19).
+- Moderation UI and room end states; control dock; prejoin with device preview, name, avatar and password dialog
+  (P4-T17, P4-T15, P4-T12).
+- Legacy REST API v1 (`stats`, `token`, `meetings`, `meeting`, `join`, `activeRooms`) and page helpers: room activity,
+  brand, buttons, themes, stats, join routing (P1-T17, P1-T18).
+- Health, readiness and Prometheus metrics (P1-T19).
+- Host session cookie with `/login`, `/logout`, `/logged` and `/hostIdentity`; single-use connect token for the WebSocket
+  handshake (P1-T11, P1-T20).
+- Ephemeral TURN credentials and the ICE server list (P1-T15).
+- Slack and Mattermost slash commands with secure join grants (P2-T24).
+- AI gateway: summarize and translate capabilities (P3-T10, P3-T08).
+
+## [1.5.0] - 2026-11-18
+
+### Added
+- REST router with API-key authentication, disabled endpoints, the OpenAPI document and its documentation UI (P1-T16).
+- Signaling client: connect ticket, handshake, requests, reconnect and resume (P4-T05).
+- App shell with client routing and entry pages (P4-T06).
+- Local media core: devices, constraints, tracks, screen share and audio plumbing (P4-T07).
+- Spatium video grid and tiles; Tabularium drawer with the Participants tab (P4-T14, P4-T16).
+- AI gateway: server-owned prompts with the chat capability, and transcription with a hallucination filter (P3-T07, P3-T09).
+
+## [1.4.0] - 2026-11-17
+
+### Added
+- Room actor foundation: clock, ports, commands, hub loop, room manager and idle-room reaper (P2-T06).
+- Embedded single-page app serving with SPA fallback, real 404 and HTML injection (P1-T07).
+- Security headers, CORS, embed headers and the IP allow-list; per-class HTTP rate limiting (P1-T05, P1-T06).
+- AI gateway: SSE parser and relay, per-provider models cache, SSRF guard and stateless bring-your-own-key pass-through
+  (P3-T03, P3-T04, P3-T05).
+- Protocol golden fixtures, decoder fuzzing and documentation-drift tests (P2-T05).
+- Typed event bus, Zustand stores and settings persistence in the frontend (P4-T04).
+
+## [1.3.0] - 2026-11-17
+
+### Added
+- HTTP server core with base middleware and the error envelope (P1-T04).
+- Authentication building blocks: host users with a bcrypt worker pool and attempt limiter, peer JWT verification and
+  issuing with JWKS, service tokens, breakout tickets and room API tokens, composable per-room access policy
+  (P1-T09, P1-T10, P1-T12, P1-T14).
+- Protocol message registry and the generated TypeScript contract with a drift gate (P2-T04).
+- AI gateway: provider registry, OpenAI-compatible client, rate limits, stream semaphore and output budget
+  (P3-T02, P3-T06).
+
+## [1.2.0] - 2026-11-17
+
+### Added
+- Structured logging with redaction and scrubbing (P1-T03).
+- HKDF key hierarchy and the `Principal` type (P1-T08).
+- Signaling protocol payloads for session, room, lobby, peer, moderation, WebRTC, chat, captions, whiteboard, annotations,
+  files, player, geolocation, polls, breakout rooms, AI and data channels (P2-T02, P2-T03).
+- AI configuration, validation rules and hot reload (P3-T01).
+- Security checks: bundle secret scan, secret-comparison gate, npm audit policy, ZAP baseline policy and the security
+  checklist (P6-T08).
+
+## [1.1.0] - 2026-11-17
+
+### Added
+- Configuration: schema, YAML and environment loading, secrets, validation and migration of MiroTalk environment variables
+  (P1-T02).
+- Signaling protocol core: envelope, error registry, validators and common types (P2-T01).
+- Design tokens, self-hosted fonts and UI primitives; i18n skeleton with lazy namespaces, detection and RTL (P4-T02, P4-T03).
+- CI pipeline skeleton with a single required gate (P6-T03).
+
+## [1.0.0] - 2026-11-17
+
+### Added
+- Project scaffolding: Go module with lint guardrails, and the frontend with Yarn 4, esbuild, strict TypeScript, ESLint,
+  Vitest and Playwright configuration (P1-T01, P4-T01).
