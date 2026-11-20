@@ -1084,8 +1084,15 @@ func TestHandlerPerIPCap(t *testing.T) {
 					t.Fatalf("attempt %d: %v", i, resp)
 				}
 			}
+			// The client sees the close frame before the server has finished the close
+			// handshake and released the slot: wait for each path to release it, otherwise
+			// two releases still in progress make the next attempt a 429.
+			t07Eventually(t, fmt.Sprintf("counter released after attempt %d", i), func() bool {
+				e.h.ips.mu.Lock()
+				defer e.h.ips.mu.Unlock()
+				return len(e.h.ips.m) == 0
+			})
 		}
-		t07Eventually(t, "counters released", func() bool { e.h.ips.mu.Lock(); defer e.h.ips.mu.Unlock(); return len(e.h.ips.m) == 0 })
 	})
 	t.Run("concurrent acquire never exceeds the cap", func(t *testing.T) {
 		l := newIPLimiter(20)
