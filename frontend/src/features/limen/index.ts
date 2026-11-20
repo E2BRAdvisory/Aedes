@@ -4,5 +4,6 @@ export { ConnectionBanner } from './ConnectionBanner';
 export { IceStatus } from './IceStatus';
 export { LimenHeader, type LimenHeaderProps } from './LimenHeader';
 export { Monogram } from './Monogram';
+export { RecordingBadge } from './RecordingBadge'; // P5-T18
 export { RoomSlugPill, type RoomSlugPillProps } from './RoomSlugPill';
 export { deriveIceStatus, medianRtt, type IceStatusModel } from './iceModel';

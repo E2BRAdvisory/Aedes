@@ -40,6 +40,12 @@ import { peersStore } from '../store/peersStore'; // P5-T04
 import type { EditorSession, EditorSessionOptions, EditorSignals } from '../core/collab/yjs/EditorSession';
 import { isSafeMediaUrl } from '../core/signaling/safeUrl';
 import { collabStore } from '../store/collabStore';
+import { AudioMixer, createAudioContext } from '../core/media/audioMix'; // P5-T18
+import { detectPlatform, type TransceiverRole } from '../core/media/types'; // P5-T18
+import { Recorder, type RecorderOptions, type RecordingOutcome, type RecordingSnapshot, type RecordingSource, type StartOutcome as RecordingStartOutcome } from '../core/media/recorder/Recorder'; // P5-T18
+import { formatElapsed } from '../core/media/recorder/mime'; // P5-T18
+import { openRecordingSink, type SavePicker } from '../core/media/recorder/sinks'; // P5-T18
+import type { SignalingClient as RecordingSignalingClient } from '../core/signaling/SignalingClient'; // P5-T18
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -1534,3 +1540,230 @@ export function saveEditorFile(content: string, fileName: string, mime: string):
   downloadBlob(new Blob([content], { type: mime }), fileName);
 }
 // ---- end P5-T07 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T18: local recording (Limen badge, Instrumenta controls, Tabularium notice) ----------------------------------
+export type { RecordingOutcome, RecordingSnapshot, RecordingSource, RecordingStartOutcome };
+export type { RecordingStartFailure } from '../core/media/recorder/Recorder';
+export type { SaveMode as RecordingSaveMode } from '../core/media/recorder/sinks';
+
+export interface RecordingSupport {
+  /** `MediaRecorder` exists and the server allows recording (`features.recording`). */
+  available: boolean;
+  /** Desktop with `getDisplayMedia`: the screen can be recorded (mobile is always the camera). */
+  screen: boolean;
+}
+
+/**
+ * What the recording UI may do. The default is inert (nothing is available, every command is a no-op); `buildRecording`
+ * + `setRecording` make it real. State is read from `mediaStore.recording` (bound from `media.recording`); this facade adds
+ * what the store does not carry: the running clock, where the file goes, and the commands.
+ */
+export interface RecordingApi {
+  support: () => RecordingSupport;
+  getSnapshot: () => RecordingSnapshot;
+  subscribe: (listener: () => void) => () => void;
+  /** Recorded time without the pauses (0 when idle); read it on a 1 s tick, it is not a store. */
+  elapsedMs: () => number;
+  /**
+   * Starts a recording. Call it synchronously from the click or key handler: the screen picker and the save picker need the
+   * user activation. Never rejects; failures are reported as `media.notice` (`notice.recording.*`).
+   */
+  start: (source: RecordingSource) => Promise<RecordingStartOutcome>;
+  pause: () => boolean;
+  resume: () => boolean;
+  /** Stops and resolves once the file is saved (`null` when nothing was recording). */
+  stop: () => Promise<RecordingOutcome | null>;
+  /** Leaving the room: stops a recording and waits for the file, at most `timeoutMs` (default 15 s). Never rejects. */
+  finishForExit: (timeoutMs?: number) => Promise<void>;
+  /** The keyboard shortcut (`record`): starts (the screen on desktop, the camera elsewhere) or stops. */
+  toggle: () => Promise<void>;
+  /** Chain it to `LocalMedia`'s `onTrackChange`: the camera and microphone tracks that are on the air. */
+  onLocalTrack: (role: TransceiverRole, track: MediaStreamTrack | null) => void;
+}
+
+const IDLE_RECORDING: RecordingSnapshot = { state: 'idle', source: null, mode: null, mime: null };
+
+const INERT_RECORDING: RecordingApi = {
+  support: () => ({ available: false, screen: false }),
+  getSnapshot: () => IDLE_RECORDING,
+  subscribe: () => () => undefined,
+  elapsedMs: () => 0,
+  start: () => Promise.resolve({ ok: false, code: 'unsupported' }),
+  pause: () => false,
+  resume: () => false,
+  stop: () => Promise.resolve(null),
+  finishForExit: () => Promise.resolve(),
+  toggle: () => Promise.resolve(),
+  onLocalTrack: () => undefined,
+};
+
+let recordingApi: RecordingApi = INERT_RECORDING;
+
+export function getRecording(): RecordingApi {
+  return recordingApi;
+}
+
+/** Injection point (room wiring and tests). `null` restores the inert default. Returns the previous one. */
+export function setRecording(api: RecordingApi | null): RecordingApi {
+  const previous = recordingApi;
+  recordingApi = api ?? INERT_RECORDING;
+  return previous;
+}
+
+/** `m:ss`, or `h:mm:ss` from one hour. */
+export function formatRecordingTime(ms: number): string {
+  return formatElapsed(ms);
+}
+
+export interface RecordingWiring {
+  bus: EventBus;
+  /** `peer.status{rec}` is sent with `send`; the room-wide notice of a presenter-level recorder with `request`. */
+  client: Pick<RecordingSignalingClient, 'send' | 'request'>;
+  /** Test seams of the engine (clock, mixer, sink, MediaRecorder...). */
+  options?: Partial<RecorderOptions>;
+}
+
+export interface RecordingHandle {
+  api: RecordingApi;
+  /** Stops a recording and waits for the file; releases the listeners and the unload guard. Idempotent. */
+  dispose(): Promise<void>;
+}
+
+const EXIT_WAIT_MS = 15_000;
+/** A recording can be hundreds of megabytes: the browser may still be reading the object URL long after the click. */
+const RECORDING_URL_TTL_MS = 60_000;
+
+/**
+ * Builds the recording engine for one room visit. The room wiring (P4-T19) does, in this order: `buildRecording`, then
+ * `setRecording(handle.api)`; chains `handle.api.onLocalTrack` into the `onTrackChange` port of `LocalMedia` (and calls
+ * it once for tracks already on the air); calls `await getRecording().finishForExit()` before `room.leave`; and
+ * `await handle.dispose()` + `setRecording(null)` when the room page unmounts.
+ *
+ * It announces the local recording (`peer.status{rec}`, and the room-wide notice when the role is host or presenter, which
+ * is only withdrawn when nobody else is recording), keeps the tab from being closed unawares while a file is being
+ * written, and takes the remote audio of the mix from `peersStore` and, later, from `peer.stream`.
+ */
+export function buildRecording(wiring: RecordingWiring): RecordingHandle {
+  const { bus, client } = wiring;
+  const swallow = (): void => undefined;
+  const allowed = (): boolean => roomStore.getState().serverInfo?.features.recording === true;
+  const platform = detectPlatform(typeof navigator === 'undefined' ? undefined : navigator);
+  const devices = typeof navigator === 'undefined' ? undefined : (navigator.mediaDevices as MediaDevices | undefined);
+  const hasDisplayMedia = devices !== undefined && typeof devices.getDisplayMedia === 'function';
+  const picker = (globalThis as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+
+  const announce = (recording: boolean): void => {
+    client.send('peer.status', { media: { rec: recording } });
+    const role = roomStore.getState().role;
+    if (role !== 'host' && role !== 'presenter') return;
+    // Two presenter-level participants may record at once: the banner goes away only with the last one. A guest who records
+    // does not count: a guest can never withdraw the notice (02), so waiting for them would leave it up for good.
+    if (!recording && [...peersStore.getState().peers.values()].some((p) => p.status.rec && (p.role === 'host' || p.role === 'presenter'))) return;
+    client.request('moderation.recording_notice', { active: recording }).catch(swallow);
+  };
+
+  const recorder = new Recorder({
+    bus,
+    platform,
+    supported: typeof MediaRecorder !== 'undefined',
+    mediaDevices: hasDisplayMedia ? { getDisplayMedia: (c) => devices.getDisplayMedia(c) } : {},
+    userActivation: typeof navigator === 'undefined' ? undefined : (navigator as { userActivation?: { isActive: boolean } }).userActivation,
+    createMediaRecorder: (stream, o) => new MediaRecorder(stream, o) as unknown as ReturnType<RecorderOptions['createMediaRecorder']>,
+    isTypeSupported: (mime) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime),
+    createMixer: () =>
+      new AudioMixer(() => {
+        const ctx = createAudioContext();
+        void ctx.resume().catch(swallow); // a context born suspended would record silence
+        return ctx;
+      }),
+    createStream: (tracks) => new MediaStream(tracks),
+    openSink: (request) =>
+      openRecordingSink(
+        {
+          showSaveFilePicker: typeof picker === 'function' ? ((options) => (picker as SavePicker).call(globalThis, options)) : undefined,
+          download: (blob, name) => {
+            downloadBlob(blob, name, document, RECORDING_URL_TTL_MS);
+          },
+        },
+        request,
+      ),
+    remoteAudio: () => {
+      const out: { peerId: string; role: 'mic' | 'screen'; stream: MediaStream }[] = [];
+      for (const peer of peersStore.getState().peers.values()) {
+        if (peer.streams.mic !== undefined) out.push({ peerId: peer.peerId, role: 'mic', stream: peer.streams.mic });
+        if (peer.streams.screen !== undefined) out.push({ peerId: peer.peerId, role: 'screen', stream: peer.streams.screen });
+      }
+      return out;
+    },
+    announce,
+    ...wiring.options,
+  });
+
+  // While a file is being written, closing the tab loses it: ask first.
+  let guard: ((event: BeforeUnloadEvent) => void) | null = null;
+  const syncGuard = (): void => {
+    const busy = recorder.getSnapshot().state !== 'idle';
+    if (busy && guard === null && typeof window !== 'undefined') {
+      guard = (event) => {
+        event.preventDefault();
+      };
+      window.addEventListener('beforeunload', guard);
+    } else if (!busy && guard !== null) {
+      window.removeEventListener('beforeunload', guard);
+      guard = null;
+    }
+  };
+  const offGuard = recorder.subscribe(syncGuard);
+
+  const refuse = (): Promise<RecordingStartOutcome> => {
+    bus.emit('media.notice', { level: 'warn', code: 'recording.disabled', source: 'video', message: 'Recording is turned off in this room.' });
+    return Promise.resolve({ ok: false, code: 'unsupported' });
+  };
+  const start = (source: RecordingSource): Promise<RecordingStartOutcome> => (allowed() ? recorder.start(source) : refuse());
+  const support = (): RecordingSupport => ({ available: recorder.supported && allowed(), screen: recorder.supported && !platform.mobile && hasDisplayMedia });
+
+  const api: RecordingApi = {
+    support,
+    getSnapshot: () => recorder.getSnapshot(),
+    subscribe: (listener) => recorder.subscribe(listener),
+    elapsedMs: () => recorder.elapsedMs(),
+    start,
+    pause: () => recorder.pause(),
+    resume: () => recorder.resume(),
+    stop: () => recorder.stop(),
+    finishForExit: async (timeoutMs = EXIT_WAIT_MS) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          recorder.stop().then(swallow, swallow),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, timeoutMs);
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    },
+    toggle: async () => {
+      if (recorder.getSnapshot().state === 'idle') await start(support().screen ? 'screen' : 'camera');
+      else await recorder.stop();
+    },
+    onLocalTrack: (role, track) => {
+      if (role === 'mic' || role === 'cam') recorder.setLocalTrack(role, track);
+    },
+  };
+
+  let disposed: Promise<void> | null = null;
+  return {
+    api,
+    dispose: () => {
+      disposed ??= (async () => {
+        offGuard();
+        await recorder.dispose();
+        syncGuard();
+      })();
+      return disposed;
+    },
+  };
+}
+// ---- end P5-T18 ----------------------------------------------------------------------------------------------------

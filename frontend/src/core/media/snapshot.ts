@@ -104,8 +104,11 @@ export function snapshotFileName(slug: string | null, kind: string, at: Date): s
   return [clean(slug ?? '') || 'aedes', clean(kind) || 'snapshot', stamp].join('-') + '.png';
 }
 
-/** Starts the download through a temporary anchor and always revokes the object URL. */
-export function downloadBlob(blob: Blob, fileName: string, doc: Document = document): void {
+/**
+ * Starts the download through a temporary anchor and always revokes the object URL: at once for small files (snapshots),
+ * or after `revokeAfterMs` for big ones (recordings), which a browser may still be streaming to disk.
+ */
+export function downloadBlob(blob: Blob, fileName: string, doc: Document = document, revokeAfterMs = 0): void {
   const url = URL.createObjectURL(blob);
   const a = doc.createElement('a');
   try {
@@ -118,6 +121,6 @@ export function downloadBlob(blob: Blob, fileName: string, doc: Document = docum
     a.remove();
     setTimeout(() => {
       URL.revokeObjectURL(url);
-    }, 0);
+    }, Math.max(0, revokeAfterMs));
   }
 }

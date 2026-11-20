@@ -22,6 +22,7 @@ import { settingsStore } from './settingsStore';
 import { uiStore } from './uiStore';
 import { viewStore } from './viewStore'; // P5-T21
 import { transferStore } from './transferStore'; // P5-T04
+import { recordingStore } from './recordingStore'; // P5-T18
 import { bindAnnouncements } from './liveAnnouncements'; // P5-T23
 import type { ChatBody, DCChatMsg } from '../core/signaling/protocol.gen';
 
@@ -44,6 +45,7 @@ export function resetRoomScopedStores(options: { keepRoom?: boolean } = {}): voi
   uiStore.getState().resetRoom();
   viewStore.getState().resetRoom(); // P5-T21
   transferStore.getState().reset(); // P5-T04
+  recordingStore.getState().reset(); // P5-T18
   if (!options.keepRoom) roomStore.getState().resetRoom();
 }
 
@@ -417,6 +419,17 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
     // `notice.<code>` lives in toasts.json; a code without a translation shows the engine's English message.
     ui.getState().toast(n.level, translate(`notice.${n.code}`, { ns: 'toasts', defaultValue: n.message }));
   });
+
+  // ---- P5-T18: room-level recording notice ---------------------------------------------------------------------
+  // The server stores the last `moderation.recording_notice` and replays it in `room.joined`; the join listener above has
+  // already cleared the room-scoped stores when the room changed, so this one only has to apply the snapshot.
+  on('room.joined', ({ payload: p }) => {
+    recordingStore.getState().setNotice(p.recordingNotice);
+  });
+  on('moderation.recording_notice', ({ payload: p }) => {
+    recordingStore.getState().setNotice(p);
+  });
+  // ---- end P5-T18 ----------------------------------------------------------------------------------------------
 
   offs.push(bindModerationReceipts(bus, options.moderation));
   offs.push(bindAnnouncements(bus, options.announce ? { announce: options.announce } : {})); // P5-T23

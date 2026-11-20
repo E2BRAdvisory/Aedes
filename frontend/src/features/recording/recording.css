@@ -1,0 +1,44 @@
+@import '../../ui/base.css';
+
+/* Recording controls (Instrumenta) and the "this meeting is recorded" strip. Tokens only. */
+.ae-recctl {
+  display: grid;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.ae-recctl__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.ae-recctl__hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.ae-recnotice {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 0;
+  padding: 0.375rem 1rem;
+  border-block-end: 1px solid var(--accent-danger);
+  background-color: var(--accent-danger-bg);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+}
+
+.ae-recnotice__icon {
+  flex: none;
+  color: var(--accent-danger);
+  fill: currentcolor;
+}
+
+.ae-recnotice__text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
