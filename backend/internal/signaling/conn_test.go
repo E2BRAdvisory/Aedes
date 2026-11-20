@@ -660,7 +660,7 @@ func TestConnReaderDiscardsFramesAfterClose(t *testing.T) {
 		}
 		last = n
 		time.Sleep(time.Millisecond)
-		return still >= 50
+		return still >= 50 && dl.Pending() >= 1 // the write deadline of the frame in flight
 	})
 	srv.Close(protocol.CloseKicked, "kicked")
 	for i := 0; i < 3; i++ {
@@ -674,7 +674,16 @@ func TestConnReaderDiscardsFramesAfterClose(t *testing.T) {
 	}
 	dl.Advance(defaultCloseFlush)   // the flush window ends: the queue goes, the write in flight stays
 	dl.Advance(defaultWriteTimeout) // its deadline ends the stuck connection
-	t07Eventually(t, "session ended", func() bool { return e.rooms.count(&e.rooms.ended) == 1 })
+	// Under load the "stalled" writer may only have been descheduled: its frame then
+	// completes and the close frame meets the library's own (real) 5 s write timeout, so
+	// allow more than t07Wait for the session to end.
+	deadline := time.Now().Add(3 * t07Wait)
+	for e.rooms.count(&e.rooms.ended) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("timeout waiting for session ended")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 	_ = c.CloseNow()
 }
 
