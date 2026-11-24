@@ -299,12 +299,11 @@ func (n *Notifier) deliver(ctx context.Context, j job) {
 	}
 	msg, err := n.buildMessage(j)
 	if err != nil { // an internal fault: never retried, never fatal
-		n.failed.Add(1)
 		n.logger.Error("notify: alert could not be built", slog.String("class", "build"))
+		n.failed.Add(1) // after the log line: Stats().Failed orders it before whoever reads the count
 		return
 	}
 	if class := n.send(ctx, msg); class != "" {
-		n.failed.Add(1)
 		n.failures++
 		wait := BackoffBase << min(n.failures-1, 8)
 		if wait > BackoffMax || wait <= 0 {
@@ -315,6 +314,9 @@ func (n *Notifier) deliver(ctx context.Context, j job) {
 			// Class and delay only: the SMTP reply text may echo addresses, never log it.
 			n.logger.Warn("notify: alert not sent", slog.String("class", class), slog.Duration("backoff", wait))
 		}
+		// Counted after the log line and the backoff, so a reader that sees the count also sees
+		// both (tests wait on Stats().Failed and then read the log).
+		n.failed.Add(1)
 		return
 	}
 	n.failures = 0
