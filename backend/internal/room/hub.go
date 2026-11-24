@@ -113,6 +113,8 @@ type roomState struct {
 	lastGood roomSeed // copy taken at the last state change: the rebuild seed
 	// closers run once when the hub finishes (cancel AI streams, stop workers, ...).
 	closers []func()
+	// ai is the broadcast AI of the room (P3-T12, aithread.go); nil until first used.
+	ai *aiState
 
 	// polls is the state of the polls of the room (P2-T18, polls.go); nil until the first join or poll command.
 	polls *pollState

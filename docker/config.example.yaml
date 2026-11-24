@@ -270,8 +270,9 @@ ai:
   # (^[a-z0-9][a-z0-9-]{0,62}$, never "custom"), a base_url and a default_model.
   # `capabilities` defaults to [chat, summarize, models]; add translate / transcribe as needed.
   # `models` non-empty is an allowlist; empty discovers the list through GET {base_url}/models.
-  # A provider that is listed but whose service is not running (its compose profile is off) does not stop Aedes: nothing
-  # is contacted at start-up, the provider is listed to the UI, and a request to it fails with an upstream error.
+  # A provider that is listed but whose service is not running (its compose profile is off) does not stop Aedes: it is
+  # asked for its model list once at start-up (in the background, never delaying it) and a WARN names each one that does
+  # not answer; it stays listed to the UI, and a request to it fails with an upstream error.
   #
   # providers:
   #   - id: local-ollama

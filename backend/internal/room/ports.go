@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"log/slog"
 	"net/netip"
 	"time"
 
@@ -73,22 +74,66 @@ type EventSink interface {
 }
 
 // AIRunner runs a broadcast @ai request (R10). Implemented by an adapter in
-// internal/ai, injected in cmd/server. Start MUST NOT block: it spawns the
-// upstream stream and returns. emit is called from the worker goroutine; the
-// hub-side wrapper turns each event into an AIChunkCmd/AIDoneCmd/AIErrorCmd and
-// Submits it (those commands arrive with the AI tasks, P2-T27/P3-T12).
+// internal/ai, injected in cmd/server. Start MUST NOT block (no I/O, no wait on the network): it
+// admits the request (limits, provider and model resolution: pure CPU, and it fails with a
+// *protocol.CodedError that the hub puts in the ack), spawns the upstream stream on its own goroutine
+// and returns. The hub passes a context that ends with the room (and with a rebuild of its hub):
+// the run must stop with it, and cancel stops it earlier (idempotent, non-blocking).
+//
+// emit is called from the worker goroutine of the run, one call at a time and in order; it never
+// blocks the hub: the hub-side wrapper turns each event into an AIChunkCmd, AIDoneCmd or AIErrorCmd
+// and Submits it (consecutive chunks that cannot be submitted in time are merged, a terminal event is
+// retried until the hub takes it or ends). A run ends with exactly one terminal event (Done or Err),
+// unless the room ended first. emit may be called after the room ended: it then does nothing.
 type AIRunner interface {
 	Start(ctx context.Context, req AIRunRequest, emit func(AIEvent)) (cancel func(), err error)
 }
 
-// AIRunRequest is a broadcast AI request assembled by the hub.
+// AIRunRequest is a broadcast AI request assembled by the hub. The prompt, the excerpt and the thread
+// are user content: they are never logged (the type renders without them).
 type AIRunRequest struct {
-	RequestID   string
-	RequestedBy PeerID
-	Prompt      string
-	ProviderID  string // optional
-	Model       string // optional
-	Context     []AIThreadEntry
+	RequestID string
+	// RoomID and RequestedBy say who asks, for the limits of the runner; RequesterName is the hub's
+	// display name of the requester, never the client's.
+	RoomID        RoomID
+	RequestedBy   PeerID
+	RequesterName string
+	// IP is the address of the requester's connection (invalid when unknown): the per-IP bucket.
+	IP         netip.Addr
+	Prompt     string
+	ProviderID string // always set by the hub: a provider of the policy
+	Model      string // always set by the hub: the default model or one the policy lists
+	// Temperature and MaxTokens are the optional sampling parameters of the request (0 / nil: the
+	// provider's own).
+	Temperature *float64
+	MaxTokens   int
+	// Excerpt is the untrusted chat excerpt the requester attached, with the display names resolved by
+	// the hub from the peer ids ("Former participant" for an id that is not a member).
+	Excerpt []AIExcerptEntry
+	// Context is the shared AI thread of the room, oldest first (see AIThreadTurns).
+	Context []AIThreadEntry
+}
+
+// String, GoString and LogValue keep the prompt, the excerpt and the thread out of any rendering.
+func (r AIRunRequest) String() string {
+	return "room.AIRunRequest{id=" + r.RequestID + " room=" + string(r.RoomID) + "}"
+}
+
+// GoString implements fmt.GoStringer.
+func (r AIRunRequest) GoString() string { return r.String() }
+
+// LogValue implements slog.LogValuer.
+func (r AIRunRequest) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("request", r.RequestID), slog.String("room", string(r.RoomID)),
+		slog.String("provider", r.ProviderID), slog.String("model", r.Model),
+		slog.Int("excerpt", len(r.Excerpt)), slog.Int("context", len(r.Context)))
+}
+
+// AIExcerptEntry is one line of the chat excerpt of a request, with the name resolved by the hub.
+type AIExcerptEntry struct {
+	Name string
+	At   time.Time
+	Text string
 }
 
 // AIThreadEntry is one turn of the per-room shared AI thread (display names already resolved).
@@ -99,12 +144,18 @@ type AIThreadEntry struct {
 }
 
 // AIEvent is a streamed fragment. There is no sequence number: the hub assigns
-// the monotonic ai.chunk seq when it processes the chunk command.
+// the monotonic ai.chunk seq when it processes the chunk command. Exactly one of the three shapes:
+// a chunk (Delta), the end of the answer (Done, with the whole Text) or a failure (Err).
 type AIEvent struct {
 	RequestID string
 	Delta     string
 	Done      bool
-	Err       *protocol.ErrorBody
+	// Text, FinishReason and Usage are those of a Done event: the whole answer (what a recipient that
+	// dropped chunks, or joined mid-stream, converges on).
+	Text         string
+	FinishReason protocol.AIFinishReason
+	Usage        *protocol.AIUsage
+	Err          *protocol.ErrorBody
 }
 
 // Metrics is the narrow counter port of the room package. cmd/server adapts it

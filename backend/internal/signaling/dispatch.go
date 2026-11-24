@@ -155,6 +155,8 @@ func (d *HubDispatcher) Dispatch(submit context.Context, in Inbound, reply *Repl
 		return d.dispatchPolls(submit, in, reply) // dispatch_polls.go
 	case "room.lock", "room.unlock", "room.joinlock.set", "room.password.check":
 		return d.dispatchAccess(submit, in, reply) // dispatch_access.go (P2-T11)
+	case "ai.request", "ai.cancel":
+		return d.dispatchAI(submit, in, reply) // dispatch_ai.go: the broadcast AI of the room
 	}
 	return ErrUnhandledType
 }
