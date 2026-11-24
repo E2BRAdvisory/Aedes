@@ -50,6 +50,9 @@ type Config struct {
 	NoFirstJoinerPresenter bool
 	// LobbyDefault is the initial state of the lobby of a new room (room.lobby_default).
 	LobbyDefault bool
+	// NoHostReelection leaves a room without a host when its host leaves (room.host_reelection: false);
+	// the default is the re-election of 02 section 5.3.3 (roles.go).
+	NoHostReelection bool
 }
 
 // DefaultConfig returns the values fixed by 01 section 3.

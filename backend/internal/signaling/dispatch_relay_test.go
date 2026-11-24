@@ -191,6 +191,8 @@ func TestRelayToTheRoomJustLeftIsRefused(t *testing.T) {
 		t.Fatalf("session.error = %+v, want room.mismatch", se)
 	}
 	b.recvType("room.peer.left")
+	b.recvType("room.peer.updated") // the host moved away: Bob is elected (P2-T12)
+	b.recvType("room.updated")
 	b.requireQuiet()
 }
 

@@ -264,29 +264,6 @@ func (h *hub) stepName(jc *joinState) *joinStop {
 // parked as in step 5; a ticket or an admission from the lobby of an already verified join skips it.
 func (h *hub) stepRuntimePasswd(*joinState) *joinStop { return nil }
 
-// stepRole is step 11: the role, atomic with the commit because it runs in the same command.
-// A presenter is made by the verified presenter claim, a presenter service token for exactly this
-// room, a presenter breakout ticket, a host user (the allow-list was checked by the policy), or
-// by being the first joiner of a fresh room. The host is the first presenter-level member of a
-// room that has none. Nothing is ever matched on the display name. (P2-T12 owns the full rules
-// and the re-election; this is the part the join needs.)
-func (h *hub) stepRole(jc *joinState) *joinStop {
-	pl := jc.principal
-	presenter := pl.Presenter ||
-		(jc.cmd.Identity.PresenterRoom != "" && jc.cmd.Identity.PresenterRoom == string(h.id)) ||
-		(jc.ticket != nil && jc.ticket.Presenter) ||
-		pl.Source == auth.SourceHostUser ||
-		(jc.fresh && !h.cfg.NoFirstJoinerPresenter)
-	jc.role = protocol.RoleGuest
-	if presenter {
-		jc.role = protocol.RolePresenter
-		if h.st.hostID == "" {
-			jc.role, jc.becameHost = protocol.RoleHost, true
-		}
-	}
-	return nil
-}
-
 // stepJoinLock is step 12 (P2-T11): the join lock (presenters, ticket holders and admitted sessions are exempt).
 func (h *hub) stepJoinLock(*joinState) *joinStop { return nil }
 
@@ -661,7 +638,9 @@ func (h *hub) dropMember(id PeerID, reason protocol.LeaveReason) {
 
 // afterMemberLeft is the hook for what follows a departure: host re-election (P2-T12), the
 // breakout managers' state (P2-T19), annotation cleanup (P2-T21). gone is a copy.
-func (h *hub) afterMemberLeft(*peer, bool, protocol.LeaveReason) {}
+func (h *hub) afterMemberLeft(gone *peer, wasHost bool, reason protocol.LeaveReason) {
+	h.reelectAfter(gone, wasHost, reason) // roles.go (P2-T12)
+}
 
 // ---- lookups and helpers ----
 

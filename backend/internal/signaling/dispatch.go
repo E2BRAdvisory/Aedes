@@ -147,6 +147,8 @@ func (d *HubDispatcher) Dispatch(submit context.Context, in Inbound, reply *Repl
 		return d.dispatchLeave(submit, in, reply)
 	case "webrtc.offer", "webrtc.answer", "webrtc.ice", "webrtc.restart", "chat.relay", "chat.room_emoji", "peer.status", "peer.rename":
 		return d.dispatchRelay(submit, in, reply) // dispatch_relay.go: member commands, see dispatchMember
+	case "moderation.role.set":
+		return d.dispatchRoles(submit, in, reply) // dispatch_roles.go (P2-T12)
 	}
 	return ErrUnhandledType
 }

@@ -343,7 +343,7 @@ func TestLeaveUnknownSession(t *testing.T) {
 }
 
 func TestLeaveOfTheHostLeavesTheRoomWithoutHostUntilAPresenterJoins(t *testing.T) {
-	e := newJT(t, room.Config{})
+	e := newJT(t, room.Config{NoHostReelection: true}) // with the re-election on (P2-T12) Bob would take over
 	hub := e.hub("room-a")
 	a, b := e.client("Alice"), e.client("Bob")
 	e.mustJoin(hub, a)
@@ -351,7 +351,7 @@ func TestLeaveOfTheHostLeavesTheRoomWithoutHostUntilAPresenterJoins(t *testing.T
 	if err := e.leave(hub, a, protocol.LeaveLeft); err != nil {
 		t.Fatal(err)
 	}
-	// (re-election is P2-T12: here the room simply has no host)
+	// (re-election is off: the room simply has no host)
 	d := e.client("Dora")
 	d.ident = jtPresenterIdentity("oidc:i|9")
 	jd := e.mustJoin(hub, d)
