@@ -60,7 +60,10 @@ type TimerKind int
 // Timer kinds. Later tasks append their own (time limit, grace, breakout, ...).
 const (
 	timerShutdownClose TimerKind = iota + 1
-	// timerUserBase is the first kind reserved for tests of this package.
+	timerPollFlush               // polls.go: end of a vote throttle window
+	wbTimer                      // whiteboard.go: paced delivery of snapshots
+	timerAIRun                   // aithread.go: watchdog of the AI run in flight
+	// timerUserBase is the first kind reserved for tests of this package: every kind above stays below it.
 	timerUserBase TimerKind = 1000
 )
 

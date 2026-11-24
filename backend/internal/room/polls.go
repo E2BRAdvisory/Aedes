@@ -47,11 +47,7 @@ import (
 // pollThrottle is the minimum gap between two live pushes of the same poll to everybody.
 const pollThrottle = 100 * time.Millisecond
 
-// timerPollFlush is the logical timer that ends a throttle window. Its value is far from the kinds that hub.go
-// numbers from 1 (iota) and does not collide with timerUserBase (1000), the kind that tests of this package use
-// (tests that take timerUserBase+n stay below 2018), so that the branches of the tasks that add timers merge
-// without renumbering.
-const timerPollFlush TimerKind = 2018
+// timerPollFlush (declared with the other timer kinds in hub.go) is the logical timer that ends a throttle window.
 
 // Size bounds (a gap of 02 section 5.15, which limits polls per room but not the voters of a poll). A vote stays after its
 // voter left (it must survive a reload), and the voter key is chosen by the client (client uuid and name at join),

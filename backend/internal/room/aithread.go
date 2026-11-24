@@ -51,8 +51,7 @@ const (
 // aiSubmitTimeout is the budget of one Submit of the emitter (R10: 250 ms).
 const aiSubmitTimeout = 250 * time.Millisecond
 
-// timerAIRun is the watchdog of the run in flight.
-const timerAIRun TimerKind = 5100
+// timerAIRun (declared with the other timer kinds in hub.go) is the watchdog of the run in flight.
 
 // aiState is the AI part of roomState. nil until the room first uses it (aiSt).
 type aiState struct {

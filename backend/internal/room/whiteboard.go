@@ -44,9 +44,7 @@ import (
 // wbHeldMaxFrames / wbHeldMaxBytes is a slow consumer and is closed (4008), never accumulated. A board
 // that fits one burst (almost always) is sent whole by the command that asked for it.
 
-// wbTimer is the hub timer of the paced delivery of snapshots. Feature timers carry explicit values so
-// that two tasks never renumber each other's constants (timerUserBase = 1000 is the tests').
-const wbTimer TimerKind = 2020
+// wbTimer (declared with the other timer kinds in hub.go) is the hub timer of the paced delivery of snapshots.
 
 const (
 	// wbHistoryMax is the depth of the undo history (02 section 5.10).
