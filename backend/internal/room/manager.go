@@ -35,6 +35,21 @@ type Config struct {
 	ShutdownFlush time.Duration
 	// SnapshotTimeout bounds how long Snapshot and the reaper wait for hubs.
 	SnapshotTimeout time.Duration
+
+	// The flags below are named so that their zero value is the default of the specification
+	// (room.unique_names, room.expose_client_info and room.first_joiner_presenter default to
+	// true): cmd/server maps AllowDuplicateNames = !unique_names and so on, and a forgotten
+	// mapping fails towards the safe behaviour.
+
+	// AllowDuplicateNames turns the display-name uniqueness check off (room.unique_names: false).
+	AllowDuplicateNames bool
+	// HideClientInfo omits PeerInfo.client from every PeerInfo (room.expose_client_info: false).
+	HideClientInfo bool
+	// NoFirstJoinerPresenter stops the first joiner of a fresh room from becoming presenter
+	// (room.first_joiner_presenter: false).
+	NoFirstJoinerPresenter bool
+	// LobbyDefault is the initial state of the lobby of a new room (room.lobby_default).
+	LobbyDefault bool
 }
 
 // DefaultConfig returns the values fixed by 01 section 3.
@@ -91,6 +106,11 @@ type Deps struct {
 	Metrics Metrics
 	Logger  *slog.Logger
 	NewID   func() string
+	// Tokens verifies breakout tickets and issues the apiToken of room.joined (nil: see TokenService).
+	Tokens TokenService
+	// AIPolicy returns the live AI policy shown in room.joined (nil: everything off). The
+	// returned value is copied by the hub.
+	AIPolicy func() protocol.AIPolicy
 }
 
 // RoomManager owns the map of hubs and the reaper (01 section 3.3).
@@ -102,6 +122,12 @@ type RoomManager interface {
 	// IsMember answers the REST apiToken membership check from the hub's atomic
 	// member snapshot. It never submits a command and never blocks on a hub.
 	IsMember(roomID RoomID, sessionID SessionID) bool
+	// Member returns the immutable view of one member from the same snapshot (webhook, e-mail
+	// alert and geo lookup of the join; never blocks, safe from any goroutine).
+	Member(roomID RoomID, peerID PeerID) (MemberInfo, bool)
+	// MemberCount is the number of members of the room in the snapshot (peers_count); 0 for an
+	// unknown room. Sessions in resume grace are members.
+	MemberCount(roomID RoomID) int
 	// Snapshot returns immutable summaries; a hub that does not answer within the
 	// snapshot timeout is reported with Busy set.
 	Snapshot(ctx context.Context) ([]RoomSummary, error)
@@ -231,6 +257,37 @@ func (m *manager) IsMember(roomID RoomID, sessionID SessionID) bool {
 	return member
 }
 
+func (m *manager) snapshotOf(roomID RoomID) *memberSnapshot {
+	m.mu.RLock()
+	h, ok := m.rooms[roomID]
+	m.mu.RUnlock()
+	if !ok {
+		return nil
+	}
+	return h.members.Load()
+}
+
+func (m *manager) Member(roomID RoomID, peerID PeerID) (MemberInfo, bool) {
+	s := m.snapshotOf(roomID)
+	if s == nil {
+		return MemberInfo{}, false
+	}
+	mi, ok := s.members[peerID]
+	if mi.Notify != nil { // the snapshot is shared: hand out a private copy of the pointee
+		v := *mi.Notify
+		mi.Notify = &v
+	}
+	return mi, ok
+}
+
+func (m *manager) MemberCount(roomID RoomID) int {
+	s := m.snapshotOf(roomID)
+	if s == nil {
+		return 0
+	}
+	return len(s.members)
+}
+
 func (m *manager) GetOrCreate(ctx context.Context, id RoomID, allowCreate bool, opts CreateOptions) (RoomHub, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, fmt.Errorf("get or create room: %w", err)
@@ -313,8 +370,9 @@ func (m *manager) hubDone(h *hub, out hubOutcome) {
 	if m.rooms[h.id] != h {
 		return
 	}
-	nh := newHub(m.ctx, h.id, h.opts, h.cmds, h.st.lastGood, m)
-	m.publish(RoomRebuilt{eventBase: nh.base(), Members: len(h.st.lastGood)})
+	seed := h.st.lastGood
+	nh := newHub(m.ctx, h.id, h.opts, h.cmds, &seed, m)
+	m.publish(RoomRebuilt{eventBase: nh.base(), Members: len(seed.peers)})
 	m.deps.Metrics.HubRebuilt()
 	h.successor.Store(nh)
 	go nh.run()

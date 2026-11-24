@@ -3,8 +3,10 @@ package room
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
+	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 )
 
@@ -152,6 +154,87 @@ type ShutdownCmd struct {
 }
 
 func (ShutdownCmd) isCommand() {}
+
+// JoinCmd runs the join pipeline of 02 section 5.3.1 (steps 2 to 17) for one session on the
+// hub goroutine. It is answered exactly once on Reply: a JoinResult for the three typed
+// outcomes (room.joined, lobby.waiting, room.denied), whose frame the hub has already queued
+// on Session.Conn, or an error body for the plain failures (room.already_joined,
+// room.name_taken, server.*).
+//
+// The hub queues the typed response itself, in the FIFO of the joiner's connection, so that no
+// push that follows the commit can overtake it; the caller completes the request with
+// JoinResult.Frame (signaling.Reply.Delivered).
+//
+// A caller that retries on another hub after ErrRoomGone/ErrHubClosed builds a new
+// command with a new reply channel; the join is idempotent per session (a session that is
+// already a member is answered room.already_joined, never added twice).
+type JoinCmd struct {
+	// JoinID is the id of the room.join envelope: the ackOf of the typed response and the key
+	// of a parked join (P2-T11).
+	JoinID  string
+	Session SessionRef
+	// Identity is the verified identity of the session (connect ticket). The hub clones what it keeps.
+	Identity auth.ConnectIdentity
+	// Join is the validated, normalised payload. Its Password and BreakoutTicket are secrets: the
+	// command is never logged (String/GoString/LogValue are redacted).
+	Join protocol.RoomJoin
+	// Committed, when set, runs ON THE HUB GOROUTINE as soon as the session is a member
+	// (waiting=false) or waits in the lobby (waiting=true), before the response frame is queued.
+	// It must not block and must not touch the hub: the signaling layer uses it to point
+	// the session at its room before the client can see the answer.
+	Committed func(waiting bool)
+	// Remember, when set, runs ON THE HUB GOROUTINE with the typed response frame just before the
+	// hub queues it on the connection (room.joined, lobby.waiting and room.denied alike). The
+	// signaling layer stores it in the dedupe cache of the session, so that the answer is
+	// retrievable by a retry of the same id from the moment the client can see it: a frame that
+	// is on the wire before it is cached leaves a window in which the retry is taken for a request
+	// still in flight and gets nothing. It must be short and never block (the dedupe cache is a
+	// mutex-guarded map: no I/O) and must not touch the hub or keep the slice for writing.
+	Remember func(frame []byte)
+	Reply    chan Reply[JoinResult]
+}
+
+func (JoinCmd) isCommand() {}
+
+func (c JoinCmd) fail(e *protocol.ErrorBody) { sendErr(c.Reply, e) }
+
+// String keeps the password, the breakout ticket and the client uuid out of any rendering.
+func (c JoinCmd) String() string { return "room.JoinCmd{session=" + string(c.Session.ID) + "}" }
+
+// GoString implements fmt.GoStringer.
+func (c JoinCmd) GoString() string { return c.String() }
+
+// LogValue implements slog.LogValuer: only the ids are logged.
+func (c JoinCmd) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("session", string(c.Session.ID)), slog.String("peer", string(c.Session.PeerID)))
+}
+
+// JoinResult is the outcome of a JoinCmd that the hub answered with a typed response.
+type JoinResult struct {
+	// Type is room.joined, lobby.waiting or room.denied.
+	Type protocol.MessageType
+	// Frame is the encoded response (ackOf = JoinID) that the hub has queued on the session's
+	// connection. The caller re-sends it only if the session has moved to another connection.
+	Frame []byte
+	// Peer is the peer id of the session (the membership, or the lobby entry).
+	Peer PeerID
+	// Denied is the payload of a room.denied response (nil otherwise).
+	Denied *protocol.RoomDenied
+}
+
+// LeaveCmd ends the membership (or the lobby wait) of a session: room.leave (reason left), the end
+// of a session, or the first half of an atomic move between rooms (reason moved). The members get
+// room.peer.left{reason}. The answer is an empty reply, or room.not_joined when the session is
+// neither a member nor a waiter (a stale pointer: callers treat a leave as idempotent).
+type LeaveCmd struct {
+	Session SessionID
+	// Reason is the wire reason; an unknown value is sent as left.
+	Reason protocol.LeaveReason
+	Reply  chan Reply[struct{}]
+}
+
+func (LeaveCmd) isCommand()                   {}
+func (c LeaveCmd) fail(e *protocol.ErrorBody) { sendErr(c.Reply, e) }
 
 // RoomSummary is the immutable view of a room handed to REST. It never contains
 // secrets (lock hashes, tickets).

@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 )
 
@@ -41,6 +42,25 @@ type PeerConn interface {
 // Issue is pure CPU (HMAC) and may be called inside the hub.
 type TurnIssuer interface {
 	Issue(peer PeerID, now time.Time) (servers []protocol.ICEServer, expiresAt time.Time)
+}
+
+// ICEIssuer is the richer, optional form of TurnIssuer: it returns the whole ICEConfig of a
+// peer (servers, transport policy, expiry), so that turn.force_relay reaches room.joined. The hub
+// uses it when the injected TurnIssuer also implements it and falls back to TurnIssuer.Issue with
+// the "all" policy otherwise. Pure CPU, called inside the hub.
+type ICEIssuer interface {
+	ICE(peer PeerID, now time.Time) protocol.ICEConfig
+}
+
+// TokenService is the slice of *auth.ServiceTokens the hub needs: both calls are pure CPU (an
+// HMAC), so they may run on the hub goroutine. A nil TokenService means: no breakout ticket can
+// be verified (a join with a ticket is denied) and room.joined carries an empty apiToken.
+type TokenService interface {
+	// IssueAPIToken mints the room-scoped REST token of a member (15 min).
+	IssueAPIToken(c auth.APIClaims) (token string, issued auth.APIClaims, err error)
+	// VerifyBreakoutTicket checks signature, expiry and claims of a breakout ticket; the
+	// bindings (room, client uuid, identity) are the hub's.
+	VerifyBreakoutTicket(token string, returnWindow time.Duration) (auth.BreakoutClaims, error)
 }
 
 // EventSink receives domain events (webhooks, metrics, email).

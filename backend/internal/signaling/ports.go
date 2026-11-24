@@ -35,8 +35,8 @@ type Inbound struct {
 
 // Dispatcher is the stage 10 port: it turns an Inbound into a hub command and submits it.
 // The implementation lives in this package (01 section 2.2: router.go turns an envelope into a
-// room.Command; P2-T10 and the later room tasks add it, e.g. a dispatch.go over
-// *room.RoomManager, with one case per message type) and is handed to the router through
+// room.Command): HubDispatcher in dispatch.go, over a room.RoomManager, with one case per message
+// type (room.join and room.leave from P2-T10, the others as their tasks land), and is handed to the router through
 // MessageRouterOptions; cmd/server only wires it. It also owns the membership pointer of the
 // session (Session.SetMembership) once a join succeeds.
 //

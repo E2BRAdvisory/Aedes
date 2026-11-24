@@ -15,10 +15,15 @@
 # Additions to the table: `buildinfo` (stdlib-only version metadata) is importable by
 # signaling (session.welcome), observability (aedes_build_info), web (app version injected in
 # index.html) and ai (User-Agent of the gateway client); cmd/server is unrestricted.
-# `protocol`, `buildinfo` and `room` (production code) are stdlib-only; `config` adds a YAML decoder.
+# `protocol` and `buildinfo` are stdlib-only (protocol adds x/text/unicode/norm, D-10); `room` (production
+# code) imports the stdlib, `protocol` and `auth` only (see the deviation below); `config` adds a YAML decoder.
 # `room` also bans net/http (and sub-packages, tests included) and coder/websocket.
 #
-# Not machine-checkable: `room` may import `auth` for the Principal/Role types only (no I/O);
+# Not machine-checkable by depguard: `room` may import `auth` for value types and pure functions only
+# (no I/O): internal/room/auth_surface_test.go lists the allowed selectors and fails on any other.
+# This is a deviation from [01] 2.5 (Principal/Role types only) in favour of [02] 5.3.1 step 5: the
+# policy (auth.Evaluate over auth.RoomPolicy) is evaluated inside the hub, because only the hub knows
+# whether a room is new.
 # `ai` may import `room` for the port types in ports.go only. Enforced in code review.
 #
 # Fixture proving the rules bite: backend/testdata/depguard_violation.go.txt.

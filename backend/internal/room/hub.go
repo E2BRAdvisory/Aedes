@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 )
 
@@ -27,10 +28,15 @@ type RoomLimits struct {
 // are not reaped by the manager's reaper: their parent closes them.
 type BreakoutLink struct{ ParentID RoomID }
 
-// CreateOptions configure a new hub. Access policy and breakout wiring extend it.
+// CreateOptions configure a new hub.
 type CreateOptions struct {
 	Limits RoomLimits
 	Parent *BreakoutLink // non-nil for breakout sub-rooms
+	// Policy is the access policy of the room, resolved by the creator with
+	// auth.AccessPolicy.Resolve on the very string used as the key in the manager (a breakout
+	// id resolves to the policy of its main room). The zero policy denies every join
+	// (invalid_room): a hub created without one cannot admit anybody.
+	Policy auth.RoomPolicy
 }
 
 // RoomHub is the handle other goroutines hold on a room actor.
@@ -89,8 +95,18 @@ type roomState struct {
 	timerH   map[TimerKind]Timer
 	handlers map[TimerKind]func()
 
+	// hostID is the member whose role is host ("" when the room has none).
+	hostID PeerID
+	// lobbyEnabled is the lobby switch (room.lobby_default at creation); lobby holds the waiters
+	// in arrival order (P2-T16 owns the rest of the lobby).
+	lobbyEnabled bool
+	lobby        []lobbyWaiter
+	// hasSaved is set by the tasks that keep state of a main room across an empty period
+	// (breakout return window, whiteboard): such a room is not new when somebody joins.
+	hasSaved bool
+
 	panics   []time.Time
-	lastGood []peer // copy taken at the last membership change: the rebuild seed
+	lastGood roomSeed // copy taken at the last state change: the rebuild seed
 	// closers run once when the hub finishes (cancel AI streams, stop workers, ...).
 	closers []func()
 
@@ -111,6 +127,8 @@ type hub struct {
 	clock   Clock
 	publish func(Event) // non-blocking (manager event queue)
 	turn    TurnIssuer
+	tokens  TokenService
+	aiPol   func() protocol.AIPolicy
 	ai      AIRunner
 	metrics Metrics
 	log     *slog.Logger
@@ -124,6 +142,8 @@ type hub struct {
 	canRebuild func() bool
 	// successor is set (before done closes) when this hub was rebuilt; Await follows it.
 	successor atomic.Pointer[hub]
+	// reannounce: this hub is a rebuilt successor; its first act is a fresh room.joined to every member.
+	reannounce bool
 }
 
 func (h *hub) next() RoomHub {
@@ -135,7 +155,7 @@ func (h *hub) next() RoomHub {
 
 const timerQueue = 64
 
-func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Command, seeds []peer, m *manager) *hub {
+func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Command, seed *roomSeed, m *manager) *hub {
 	hctx, cancel := context.WithCancel(ctx)
 	h := &hub{
 		id: id, opts: opts, cmds: cmds,
@@ -147,6 +167,8 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 		clock:      m.deps.Clock,
 		publish:    m.publish,
 		turn:       m.deps.Turn,
+		tokens:     m.deps.Tokens,
+		aiPol:      m.deps.AIPolicy,
 		ai:         m.deps.AI,
 		metrics:    m.deps.Metrics,
 		log:        m.deps.Logger.With("room", string(id)),
@@ -156,16 +178,26 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 	}
 	now := h.clock.Now()
 	h.st = &roomState{
-		createdAt: now,
-		idleSince: now,
-		peers:     make(map[PeerID]*peer, len(seeds)),
-		timerGen:  map[TimerKind]uint64{},
-		timerH:    map[TimerKind]Timer{},
-		handlers:  map[TimerKind]func(){timerShutdownClose: h.shutdownClose},
+		createdAt:    now,
+		idleSince:    now,
+		peers:        make(map[PeerID]*peer),
+		lobbyEnabled: m.cfg.LobbyDefault,
+		timerGen:     map[TimerKind]uint64{},
+		timerH:       map[TimerKind]Timer{},
+		handlers:     map[TimerKind]func(){timerShutdownClose: h.shutdownClose},
 	}
-	for i := range seeds {
-		p := seeds[i]
-		h.st.peers[p.id] = &p
+	if seed != nil {
+		h.reannounce = true
+		if !seed.createdAt.IsZero() {
+			h.st.createdAt = seed.createdAt
+		}
+		h.st.lobbyEnabled, h.st.hostID, h.st.hasSaved = seed.lobbyEnabled, seed.hostID, seed.hasSaved
+		for i := range seed.peers {
+			p := seed.peers[i]
+			h.st.peers[p.id] = &p
+		}
+		h.st.lobby = append(h.st.lobby, seed.lobby...)
+		h.st.lobbyWaiting = len(h.st.lobby)
 	}
 	h.publishMembers()
 	h.updateIdle()
@@ -229,6 +261,9 @@ func (h *hub) isDone() bool {
 func (h *hub) run() {
 	defer close(h.done)
 	defer h.cancel()
+	if h.reannounce {
+		h.guard(nil, h.reannounceAll)
+	}
 	out := h.loop()
 	h.finish(out)
 	if h.onDone != nil {
@@ -266,6 +301,10 @@ func (h *hub) dispatch(c Command) {
 		h.closeIfIdle(c)
 	case ShutdownCmd:
 		h.startShutdown(c)
+	case JoinCmd:
+		h.join(c)
+	case LeaveCmd:
+		h.leave(c)
 	case executor:
 		c.exec(h)
 	default:
@@ -386,7 +425,8 @@ func (h *hub) removePeer(id PeerID, reason protocol.LeaveReason) bool {
 	return true
 }
 
-// publishMembers republishes the immutable member snapshot (R10) and the rebuild seed.
+// publishMembers republishes the immutable member snapshot (R10) and the rebuild seed. Call it
+// after every change of a member, of the lobby, of the host or of the lobby switch.
 func (h *hub) publishMembers() {
 	h.members.Store(newMemberSnapshot(h.st.peers))
 	seeds := make([]peer, 0, len(h.st.peers))
@@ -394,7 +434,10 @@ func (h *hub) publishMembers() {
 		seeds = append(seeds, *p)
 	}
 	sort.Slice(seeds, func(i, j int) bool { return seeds[i].id < seeds[j].id })
-	h.st.lastGood = seeds
+	h.st.lastGood = roomSeed{
+		peers: seeds, lobby: append([]lobbyWaiter(nil), h.st.lobby...), lobbyEnabled: h.st.lobbyEnabled,
+		hostID: h.st.hostID, createdAt: h.st.createdAt, hasSaved: h.st.hasSaved,
+	}
 }
 
 // ---- sending ----
@@ -405,12 +448,15 @@ func (h *hub) emit(e Event) { h.publish(e) }
 
 // sendTo enqueues f on p's connection without blocking. A refusal closes the
 // connection as a slow consumer (the port already does; Close is idempotent).
-func (h *hub) sendTo(p *peer, f OutboundFrame) bool {
-	if p.conn.Send(f) {
+func (h *hub) sendTo(p *peer, f OutboundFrame) bool { return h.sendFrame(p.conn, f) }
+
+// sendFrame is sendTo for a connection that is not (yet) a member's: a joiner, a lobby waiter.
+func (h *hub) sendFrame(c PeerConn, f OutboundFrame) bool {
+	if c.Send(f) {
 		return true
 	}
 	h.metrics.SendDropped()
-	p.conn.Close(protocol.CloseSlowConsumer, "slow_consumer")
+	c.Close(protocol.CloseSlowConsumer, "slow_consumer")
 	return false
 }
 
@@ -490,7 +536,7 @@ func (h *hub) startShutdown(c ShutdownCmd) {
 		return
 	}
 	h.st.shuttingDown = true
-	if len(h.st.peers) == 0 {
+	if len(h.st.peers) == 0 && len(h.st.lobby) == 0 {
 		h.st.outcome = outcomeShutdown
 		return
 	}
@@ -507,7 +553,14 @@ func (h *hub) startShutdown(c ShutdownCmd) {
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	conns := make([]PeerConn, 0, len(ids)+len(h.st.lobby))
 	for _, id := range ids {
+		conns = append(conns, h.st.peers[id].conn)
+	}
+	for i := range h.st.lobby { // the waiters of the lobby are told too
+		conns = append(conns, h.st.lobby[i].conn)
+	}
+	for _, conn := range conns {
 		// reconnectAfterMs is per connection (random 1000..5000) to spread the reconnect storm.
 		span := big.NewInt(protocol.ReconnectAfterMaxMs - protocol.ReconnectAfterMinMs + 1)
 		n, err := rand.Int(rand.Reader, span)
@@ -521,7 +574,7 @@ func (h *hub) startShutdown(c ShutdownCmd) {
 			h.log.Error("encode_shutdown", "err", err)
 			continue
 		}
-		h.sendTo(h.st.peers[id], OutboundFrame{Bytes: b})
+		h.sendFrame(conn, OutboundFrame{Bytes: b})
 	}
 	h.schedule(timerShutdownClose, h.cfg.ShutdownFlush)
 }
@@ -539,6 +592,10 @@ func (h *hub) closeAllPeers(code protocol.CloseCode, reason protocol.LeaveReason
 		h.st.peers[id].conn.Close(code, "server_shutdown")
 		h.removePeer(id, reason)
 	}
+	for i := range h.st.lobby { // a waiter is no member: no PeerLeft, but its connection must not outlive the room
+		h.st.lobby[i].conn.Close(code, "server_shutdown")
+	}
+	h.st.lobby, h.st.lobbyWaiting = nil, 0
 }
 
 // finish is the final cleanup on the hub goroutine, before onDone and done.

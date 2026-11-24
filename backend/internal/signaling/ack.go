@@ -114,6 +114,40 @@ func (p *Reply) Typed(typ protocol.MessageType, roomID string, payload any) {
 	p.deliver(b)
 }
 
+// Remember stores the frame of the terminal response in the dedupe cache of the session, for the
+// retries of the request (a no-op for an untracked request). It is called by whoever puts the
+// frame on the wire BEFORE it does, so that a retry that arrives once the client has the answer
+// finds it (the hub does, through room.JoinCmd.Remember). It never blocks: the cache is a mutex-guarded map.
+//
+// Every other terminal response (ack, Typed) is cached by deliver before it is sent, by the same
+// goroutine, so only a response that someone else puts on the wire needs this.
+func (p *Reply) Remember(frame []byte) {
+	if p.request && p.tracked.Load() {
+		p.sess.Dedupe().Remember(p.id, frame)
+	}
+}
+
+// Delivered completes a request whose typed response the hub has already queued, in order after
+// its own pushes, on the connection on (room.joined, lobby.waiting and room.denied, which the
+// hub encodes itself so that nothing it sends later can overtake them) and, through Remember,
+// already cached. Like Typed it takes the one terminal slot; unlike Typed it sends
+// nothing and caches nothing, unless the session has moved to another connection since (a resume while the join was
+// in flight): then the frame goes to the connection the session has now. A typ the Spec does not
+// list is a bug of the caller: the request is answered with internal.
+func (p *Reply) Delivered(typ protocol.MessageType, frame []byte, on room.PeerConn) {
+	if !p.request || !p.claim() {
+		return
+	}
+	if !slices.Contains(p.typed, typ) {
+		p.rt.log.Error("signaling: typed response not allowed for the request", logging.MsgType(string(p.typ)), slog.String("response_type", string(typ)))
+		p.fail(internalBody)
+		return
+	}
+	if cur := p.sess.Conn(); cur != nil && cur != on {
+		cur.Send(room.OutboundFrame{Bytes: frame}) // false: being closed; the cache keeps the response
+	}
+}
+
 var internalBody = protocol.ErrorBody{Code: protocol.CodeInternal, Message: "internal error"}
 
 func (p *Reply) fail(e protocol.ErrorBody) {

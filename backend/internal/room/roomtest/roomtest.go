@@ -191,12 +191,18 @@ type Harness struct {
 }
 
 // NewHarness builds a manager and registers a Shutdown on test cleanup.
-func NewHarness(t testing.TB, cfg room.Config) *Harness {
+func NewHarness(t testing.TB, cfg room.Config) *Harness { return NewHarnessDeps(t, cfg, nil) }
+
+// NewHarnessDeps is NewHarness with a hook that completes the injected ports (Turn, Tokens,
+// AIPolicy, NewID, ...) before the manager starts; the clock, sink and metrics are set already.
+func NewHarnessDeps(t testing.TB, cfg room.Config, mod func(*room.Deps)) *Harness {
 	t.Helper()
 	h := &Harness{Clock: NewClock(), Events: &Recorder{}, Metrics: &Metrics{}}
-	h.Manager = room.NewManager(context.Background(), room.Deps{
-		Clock: h.Clock, Sink: h.Events, Metrics: h.Metrics,
-	}, cfg)
+	deps := room.Deps{Clock: h.Clock, Sink: h.Events, Metrics: h.Metrics}
+	if mod != nil {
+		mod(&deps)
+	}
+	h.Manager = room.NewManager(context.Background(), deps, cfg)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
