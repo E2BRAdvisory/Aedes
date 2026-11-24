@@ -5,6 +5,57 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
+## [1.12.0] - 2026-11-24
+
+### Added
+- Relays in the room hub: `webrtc.offer/answer/ice/restart` between members of one room (never parsed or logged, a
+  target in another room is `peer.not_found`), `peer.status`, `peer.rename`, `chat.relay` and `chat.room_emoji`,
+  on a common path for the messages a member sends to its room (P2-T13).
+- Room access gates: `room.lock`, `room.unlock`, `room.joinlock.set` and `room.password.check`; the password of a
+  join (static `password` policy or runtime lock) is checked with bcrypt off the room hub, behind the attempt limiter;
+  the join lock and `room.max_participants` are enforced (P2-T11).
+- Roles: presenter assignment at join, host re-election when the host leaves (`room.host_reelection`) and
+  `moderation.role.set` (P2-T12).
+- Polls: create, vote, retract, close, delete and list, with a per-recipient view. A poll takes at most 64 distinct
+  voters (P2-T18).
+- Whiteboard: the authoritative snapshot of the room (objects, version, undo and redo, quotas), `wb.snapshot.get`, the
+  automatic snapshot for a late joiner, pointers and the presenter lock (P2-T20).
+- In-room AI: `ai.request`, `ai.cancel` and the `ai.chunk`, `ai.done`, `ai.error`, `ai.policy` pushes, one run per
+  room; `translate.request` and `transcribe.request` handlers for the signaling router (P3-T12).
+- REST: `GET /api/v1/turn/credentials` accepts the room-scoped `apiToken` of `room.joined` as a Bearer credential,
+  checked against the live membership (401 `auth.unauthorized` or `auth.token_expired`, 403 `room.not_joined`)
+  (P2-T27).
+
+### Changed
+- `GET /api/v1/stats`, `GET /api/v1/meetings`, `GET /api/v1/activeRooms` and the `isRoomActive` page helper now read
+  the room manager of the server instead of an empty directory (P2-T27).
+- The bcrypt cost accepted for a room `password_hash` is capped at 16 (it was 31): a configuration with a higher cost
+  is refused at start-up. Re-hash the password with a cost of 16 or less.
+- With AI providers configured, the server probes `/models` of each provider in the background at start-up and logs a
+  warning for those that do not answer; the start-up does not wait for the probe.
+- No configuration key or environment variable was added, renamed or removed, and the signaling protocol is unchanged
+  (`ProtocolMinor` stays 0).
+
+### Fixed
+- `RoomManager.Snapshot` no longer reports a room as busy at random when another room made the shared deadline expire.
+
+### Not yet available
+- The WebSocket signaling endpoint `/ws` is still not mounted in the server (task P2-T26). The room features of this
+  release are implemented and tested on their own but no client can reach them: a browser cannot join a room, and
+  `POST /api/v1/session/connect-token` still issues tickets for an endpoint that answers 404.
+- Until that wiring, the password worker pool and the attempt limiter are not connected to the room manager: a room
+  that requires a password refuses every join and a room cannot be locked. The room limits of the configuration
+  (`room.host_reelection`, `room.polls.*`, `room.whiteboard.*`, unique names, lobby default) are not mapped yet and
+  the defaults of the specification apply. `room.joined` carries no TURN servers.
+- Session resume with its grace buffer, lobby admission, kick and ban, the time limit, breakout rooms, annotations and
+  captions arrive with their own tasks and are refused as unhandled.
+
+### Upgrade note
+Aedes keeps room state in memory. Upgrading restarts the server: running meetings end, browsers reconnect and rejoin,
+and anything held only by the server (polls in progress, the lobby queue, runtime room locks, whiteboard snapshots) is
+lost. Plan the upgrade for a quiet moment. See "Upgrades and restarts" in `docs/self-hosting.md`. Check the bcrypt
+cost of any room `password_hash` in your configuration before upgrading (see "Changed").
+
 ## [1.11.0] - 2026-11-24
 
 ### Added
