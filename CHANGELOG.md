@@ -5,6 +5,40 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
+## [1.11.0] - 2026-11-24
+
+### Added
+- Room join pipeline in the room hub: access policy, display-name uniqueness (verified names are exempt), breakout-ticket verification, role
+  assignment, lobby hold, the full `room.joined` snapshot, `room.peer.joined` and `room.peer.left` to the other members,
+  and `room.leave`. A session is never a member of two rooms, and a private field of a peer (client identity, address,
+  password) never reaches another client (P2-T10).
+- `HubDispatcher` in the signaling package: turns `room.join` and `room.leave` into hub commands, serialises the
+  membership operations of a session and answers each request once (P2-T10).
+
+### Changed
+- `room` now imports `auth` for value types and pure functions only (no I/O), so that the access policy is evaluated
+  inside the hub; `backend/.golangci.yml` documents the deviation and a test lists the allowed selectors. No
+  configuration key or environment variable was added, renamed or removed, and the signaling protocol is unchanged
+  (`ProtocolMinor` stays 0).
+
+### Fixed
+- The first-join email alert counts a failed send only after its log line is written.
+- Webhook delivery logs each outcome before counting it, and the queue-depth gauge is updated atomically.
+
+### Not yet available
+- The WebSocket signaling endpoint `/ws` is still not mounted in the server (task P2-T26). The join pipeline and the
+  dispatcher of this release are implemented and tested on their own but no client can reach them: a browser cannot join
+  a room, and `POST /api/v1/session/connect-token` still issues tickets for an endpoint that answers 404.
+- Room access gates are deferred to P2-T11: until then a room that requires a password refuses every join, and the
+  runtime room lock, the join lock and `room.max_participants` are not enforced. The other room messages (roles
+  and host re-election, relays, resume, lobby admission, bans, time limit, breakout rooms) arrive with their own tasks and
+  are refused as unhandled.
+
+### Upgrade note
+Aedes keeps room state in memory. Upgrading restarts the server: running meetings end, browsers reconnect and rejoin,
+and anything held only by the server (polls in progress, the lobby queue, runtime room locks, whiteboard snapshots) is
+lost. Plan the upgrade for a quiet moment. See "Upgrades and restarts" in `docs/self-hosting.md`.
+
 ## [1.10.0] - 2026-11-20
 
 ### Added
