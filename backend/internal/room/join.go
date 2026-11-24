@@ -47,6 +47,8 @@ type joinState struct {
 	admitted bool
 	// passwordOK is set once the password of this join was verified (P2-T11): a re-run does not check it again.
 	passwordOK bool
+	// access remembers the runtime lock this join was verified against (access.go).
+	access joinAccess
 
 	principal auth.Principal
 	// fresh: the room did not exist when the join was evaluated (see isFresh).
@@ -220,11 +222,11 @@ func (h *hub) stepPolicy(jc *joinState) *joinStop {
 	return &joinStop{denied: &d}
 }
 
-// stepStaticPassword is the hook of P2-T11 for the static password mode (R13): the join is parked,
-// the attempt limiter runs and the bcrypt worker pool compares the password, off the hub goroutine.
-// Until then the join is refused: a room that needs a password never opens without one.
-func (h *hub) stepStaticPassword(*joinState, auth.Decision) *joinStop {
-	return denyWith(protocol.DenyLocked, "password_required")
+// stepStaticPassword is the static password mode (R13, P2-T11, access.go): the join is parked, the
+// attempt limiter runs and the bcrypt worker pool compares the password, off the hub goroutine. A
+// room that needs a password never opens without one (no pool or no limiter: the join is refused).
+func (h *hub) stepStaticPassword(jc *joinState, dec auth.Decision) *joinStop {
+	return h.accessStatic(jc, dec)
 }
 
 // stepTimeLimit is step 6 (P2-T17): the time limit of the room was reached.
@@ -262,13 +264,13 @@ func (h *hub) stepName(jc *joinState) *joinStop {
 
 // stepRuntimePasswd is step 10 (P2-T11): the password of a room locked at runtime. The join is
 // parked as in step 5; a ticket or an admission from the lobby of an already verified join skips it.
-func (h *hub) stepRuntimePasswd(*joinState) *joinStop { return nil }
+func (h *hub) stepRuntimePasswd(jc *joinState) *joinStop { return h.accessRuntime(jc) }
 
-// stepJoinLock is step 12 (P2-T11): the join lock (presenters, ticket holders and admitted sessions are exempt).
-func (h *hub) stepJoinLock(*joinState) *joinStop { return nil }
+// stepJoinLock is step 12 (P2-T11, access.go): the join lock (presenters, ticket holders and admitted sessions are exempt).
+func (h *hub) stepJoinLock(jc *joinState) *joinStop { return h.accessJoinLock(jc) }
 
-// stepMaxParticipant is step 13 (P2-T11): room.max_participants over the members (presenters are not exempt).
-func (h *hub) stepMaxParticipant(*joinState) *joinStop { return nil }
+// stepMaxParticipant is step 13 (P2-T11, access.go): room.max_participants over the members (presenters are not exempt).
+func (h *hub) stepMaxParticipant(jc *joinState) *joinStop { return h.accessFull(jc) }
 
 // stepLobby is step 14: with the lobby on, a guest without identity, ticket or admission waits.
 func (h *hub) stepLobby(jc *joinState) *joinStop {
@@ -424,6 +426,7 @@ func (h *hub) buildJoined(p *peer, hostID PeerID, now time.Time, resumed bool) (
 		Room: protocol.RoomState{
 			LobbyEnabled: h.st.lobbyEnabled, MaxParticipants: h.opts.Limits.MaxParticipants,
 			HostID: string(hostID), CreatedAt: h.st.createdAt.UnixMilli(),
+			Locked: h.isLocked(), JoinLocked: h.isJoinLocked(),
 		},
 		ICE:         h.iceConfig(p.id, now),
 		Polls:       h.pollViews(p),

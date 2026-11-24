@@ -106,6 +106,8 @@ type roomState struct {
 	hasSaved bool
 	// wb is the authoritative whiteboard (whiteboard.go); nil until the room first uses it.
 	wb *wbBoard
+	// access is the lock, the join lock and the password verifications in flight (access.go).
+	access *accessState
 
 	panics   []time.Time
 	lastGood roomSeed // copy taken at the last state change: the rebuild seed
@@ -194,6 +196,7 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 		idleSince:    now,
 		peers:        make(map[PeerID]*peer),
 		lobbyEnabled: m.cfg.LobbyDefault,
+		access:       newAccessState(m.deps),
 		timerGen:     map[TimerKind]uint64{},
 		timerH:       map[TimerKind]Timer{},
 		handlers:     map[TimerKind]func(){timerShutdownClose: h.shutdownClose},
@@ -212,6 +215,7 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 		h.st.lobby = append(h.st.lobby, seed.lobby...)
 		h.st.lobbyWaiting = len(h.st.lobby)
 		h.restorePolls(seed.polls)
+		h.st.access.restore(seed.access)
 	}
 	h.publishMembers()
 	h.updateIdle()
@@ -458,7 +462,8 @@ func (h *hub) publishMembers() {
 	h.st.lastGood = roomSeed{
 		peers: seeds, lobby: append([]lobbyWaiter(nil), h.st.lobby...), lobbyEnabled: h.st.lobbyEnabled,
 		hostID: h.st.hostID, createdAt: h.st.createdAt, hasSaved: h.st.hasSaved, wb: h.st.wb,
-		polls: h.st.polls.seed(),
+		polls:  h.st.polls.seed(),
+		access: h.st.access.seed(),
 	}
 }
 

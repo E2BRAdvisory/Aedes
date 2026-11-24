@@ -114,6 +114,13 @@ type Deps struct {
 	// AIPolicy returns the live AI policy shown in room.joined (nil: everything off). The
 	// returned value is copied by the hub.
 	AIPolicy func() protocol.AIPolicy
+	// Passwords is the bcrypt worker pool of the process (P2-T11): the room lock is hashed in it and the
+	// passwords of joins and password checks are compared in it, never on a hub goroutine. Nil: a room cannot be
+	// locked and a join that needs a password is refused (server.unavailable).
+	Passwords PasswordPool
+	// Attempts is the limiter of password guesses, keyed by ip|room (auth.RoomKey). Nil: as for Passwords, no
+	// password is checked.
+	Attempts AttemptLimiter
 }
 
 // RoomManager owns the map of hubs and the reaper (01 section 3.3).

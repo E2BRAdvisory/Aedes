@@ -64,6 +64,7 @@ func TestJoinRoles(t *testing.T) {
 // R4: however many sessions race into a fresh room, exactly one is the first joiner.
 func TestJoinFirstJoinerIsUniqueUnderConcurrency(t *testing.T) {
 	e := newJT(t, room.Config{})
+	e.limits.MaxParticipants = 64 // the room is not full: the participant limit is enforced since P2-T11
 	hub := e.hub("room-a")
 	const n = 40
 	var wg sync.WaitGroup

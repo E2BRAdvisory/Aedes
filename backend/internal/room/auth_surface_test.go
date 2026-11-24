@@ -24,6 +24,7 @@ var roomAuthSelectors = map[string]string{
 	"SourceHostUser":  "constant: how a Principal was established",
 	"APIClaims":       "claims handed to TokenService.IssueAPIToken (value)",
 	"BreakoutClaims":  "claims returned by TokenService.VerifyBreakoutTicket (value)",
+	"RoomKey":         "pure builder of the limiter key ip|room (access gates)",
 }
 
 func TestRoomUsesOnlyTheAllowedAuthSurface(t *testing.T) {

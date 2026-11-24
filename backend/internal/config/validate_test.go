@@ -82,7 +82,13 @@ func TestValidateRules(t *testing.T) {
 		}, ""},
 		{"access rule bcrypt cost too low", func(c *Config) {
 			c.Access.Rules = []AccessRule{{Match: "x", Mode: []string{"password"}, PasswordHash: Secret("$2a$04$" + strings.Repeat("a", 53))}}
-		}, "bcrypt cost must be between 10 and 31"},
+		}, "bcrypt cost must be between 10 and 16"},
+		{"access rule bcrypt cost too high", func(c *Config) {
+			c.Access.Rules = []AccessRule{{Match: "x", Mode: []string{"password"}, PasswordHash: Secret("$2a$17$" + strings.Repeat("a", 53))}}
+		}, "bcrypt cost must be between 10 and 16"},
+		{"access rule bcrypt cost at the ceiling", func(c *Config) {
+			c.Access.Rules = []AccessRule{{Match: "x", Mode: []string{"password"}, PasswordHash: Secret("$2a$16$" + strings.Repeat("a", 53))}}
+		}, ""},
 		{"access rule hash with wrong prefix", func(c *Config) {
 			c.Access.Rules = []AccessRule{{Match: "x", Mode: []string{"password"}, PasswordHash: Secret("$2x$12$" + strings.Repeat("a", 53))}}
 		}, "must be a bcrypt hash"},

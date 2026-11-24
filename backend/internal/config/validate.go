@@ -23,6 +23,9 @@ const (
 	minTokenSecretBytes = 16
 	// minBcryptCost is the lowest accepted cost of a configured bcrypt hash.
 	minBcryptCost = 10
+	// maxBcryptCost is the highest: the hash of a room password is compared in the bcrypt worker pool of the process (four
+	// workers), and a cost of 31 would keep one of them busy for hours per guess. It is the ceiling of auth.checkHashCost.
+	maxBcryptCost = 16
 )
 
 // placeholders are values copied from templates and documentation. Matching is
@@ -698,7 +701,7 @@ func isPlaceholder(s string) bool {
 // bcryptHashRe is a bcrypt modular-crypt hash: $2a$/$2b$/$2y$, two-digit cost, 22-char salt + 31-char hash.
 var bcryptHashRe = regexp.MustCompile(`^\$2[aby]\$(\d{2})\$[./A-Za-z0-9]{53}$`)
 
-// checkBcryptHash accepts a well-formed bcrypt hash with a cost of at least 10.
+// checkBcryptHash accepts a well-formed bcrypt hash with a cost from 10 to 16.
 // The error never contains the hash.
 func checkBcryptHash(h string) error {
 	m := bcryptHashRe.FindStringSubmatch(h)
@@ -706,8 +709,8 @@ func checkBcryptHash(h string) error {
 		return fmt.Errorf("must be a bcrypt hash ($2a$, $2b$ or $2y$ followed by the cost and 53 characters); plain-text passwords are not accepted")
 	}
 	cost, _ := strconv.Atoi(m[1])
-	if cost < minBcryptCost || cost > 31 {
-		return fmt.Errorf("bcrypt cost must be between %d and 31", minBcryptCost)
+	if cost < minBcryptCost || cost > maxBcryptCost {
+		return fmt.Errorf("bcrypt cost must be between %d and %d", minBcryptCost, maxBcryptCost)
 	}
 	return nil
 }

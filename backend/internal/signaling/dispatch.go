@@ -153,6 +153,8 @@ func (d *HubDispatcher) Dispatch(submit context.Context, in Inbound, reply *Repl
 		return d.dispatchWb(submit, in, reply) // dispatch_wb.go: the whiteboard
 	case "poll.create", "poll.vote", "poll.close", "poll.delete", "poll.list":
 		return d.dispatchPolls(submit, in, reply) // dispatch_polls.go
+	case "room.lock", "room.unlock", "room.joinlock.set", "room.password.check":
+		return d.dispatchAccess(submit, in, reply) // dispatch_access.go (P2-T11)
 	}
 	return ErrUnhandledType
 }

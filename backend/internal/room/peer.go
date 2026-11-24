@@ -150,6 +150,7 @@ type roomSeed struct {
 	createdAt    time.Time
 	hasSaved     bool
 	// wb is a REFERENCE to the board of the room, never a copy of its bytes (whiteboard.go).
-	wb    *wbBoard
-	polls *pollsSeed // immutable snapshot of the polls and of the pinned voter keys (polls.go)
+	wb     *wbBoard
+	polls  *pollsSeed // immutable snapshot of the polls and of the pinned voter keys (polls.go)
+	access accessSeed
 }
