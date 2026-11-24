@@ -359,6 +359,7 @@ func (h *hub) commitJoin(jc *joinState) {
 		c.Remember(frame)
 	}
 	h.sendFrame(c.Session.Conn, OutboundFrame{Bytes: frame})
+	h.wbAutoSnapshot(h.st.peers[p.id]) // the parts of a non-empty board follow the room.joined
 	h.broadcast(OutboundFrame{Bytes: pushJoined}, p.id)
 	if pushHost != nil {
 		h.broadcast(OutboundFrame{Bytes: pushHost}, p.id)
@@ -426,7 +427,7 @@ func (h *hub) buildJoined(p *peer, hostID PeerID, now time.Time, resumed bool) (
 		},
 		ICE:         h.iceConfig(p.id, now),
 		Polls:       []protocol.PollView{},
-		Wb:          protocol.WbMeta{},
+		Wb:          h.wbMeta(),
 		Annotations: protocol.AnnotationsState{Disabled: []string{}, Shapes: []protocol.StoredShape{}, Texts: []protocol.StoredText{}},
 		AIPolicy:    h.aiPolicy(),
 		APIToken:    grant,
@@ -577,6 +578,7 @@ func (h *hub) reannounceAll() {
 			continue
 		}
 		h.sendTo(p, OutboundFrame{Bytes: b})
+		h.wbAutoSnapshot(p)
 	}
 	for i := range h.st.lobby {
 		w := &h.st.lobby[i]

@@ -149,4 +149,6 @@ type roomSeed struct {
 	hostID       PeerID
 	createdAt    time.Time
 	hasSaved     bool
+	// wb is a REFERENCE to the board of the room, never a copy of its bytes (whiteboard.go).
+	wb *wbBoard
 }

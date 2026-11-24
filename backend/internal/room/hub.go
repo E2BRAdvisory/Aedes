@@ -104,6 +104,8 @@ type roomState struct {
 	// hasSaved is set by the tasks that keep state of a main room across an empty period
 	// (breakout return window, whiteboard): such a room is not new when somebody joins.
 	hasSaved bool
+	// wb is the authoritative whiteboard (whiteboard.go); nil until the room first uses it.
+	wb *wbBoard
 
 	panics   []time.Time
 	lastGood roomSeed // copy taken at the last state change: the rebuild seed
@@ -199,6 +201,7 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 			h.st.createdAt = seed.createdAt
 		}
 		h.st.lobbyEnabled, h.st.hostID, h.st.hasSaved = seed.lobbyEnabled, seed.hostID, seed.hasSaved
+		h.st.wb = adoptWb(seed.wb)
 		for i := range seed.peers {
 			p := seed.peers[i]
 			h.st.peers[p.id] = &p
@@ -450,7 +453,7 @@ func (h *hub) publishMembers() {
 	sort.Slice(seeds, func(i, j int) bool { return seeds[i].id < seeds[j].id })
 	h.st.lastGood = roomSeed{
 		peers: seeds, lobby: append([]lobbyWaiter(nil), h.st.lobby...), lobbyEnabled: h.st.lobbyEnabled,
-		hostID: h.st.hostID, createdAt: h.st.createdAt, hasSaved: h.st.hasSaved,
+		hostID: h.st.hostID, createdAt: h.st.createdAt, hasSaved: h.st.hasSaved, wb: h.st.wb,
 	}
 }
 
