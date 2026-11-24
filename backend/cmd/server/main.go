@@ -5,9 +5,9 @@
 //
 // This file is the only place where concrete types are wired together ([01] 2.5). The start
 // order is the contract of P1-T21: config -> logger -> keyring -> auth -> turn -> api -> web
-// -> http. The room manager and the WebSocket signaling are wired by P2-T26; until then
-// /ws is not registered (a plain 404) and the REST ports towards the rooms are left empty
-// (fail closed).
+// -> http. The room manager is built in newApp (P2-T27, rooms.go) and REST reads it through
+// roomDirectory; the WebSocket signaling is wired by P2-T26, until then /ws is not registered
+// (a plain 404) and nobody can join, so the manager stays empty.
 package main
 
 import (
@@ -138,10 +138,13 @@ type hooks struct {
 	// OnApp receives the wired application at the end of newApp (tests inspect which
 	// components were built and what the closers did); main() never sets it.
 	OnApp func(*app)
-	// OnEvents receives the room-event fan-out (the sink the RoomManager is given in
-	// P2-T26). Tests publish through it, e.g. from a real room.NewManager, to prove the
-	// consumers are connected.
+	// OnEvents receives the room-event fan-out (room.Deps.Sink of the process's own manager).
+	// Tests publish through it, e.g. from a second room.NewManager, to prove the consumers
+	// are connected.
 	OnEvents func(room.EventSink)
+	// OnRooms receives the RoomManager the process built (P2-T27), at the end of newApp. Tests
+	// drive real joins and leaves through it; main() never sets it.
+	OnRooms func(room.RoomManager)
 	// After is time.After: the timer of the hard exit.
 	After func(d time.Duration) <-chan time.Time
 	// Tunnel replaces tunnel.Start (P6-T11); tests inject a fake provider.
@@ -387,8 +390,12 @@ type app struct {
 	metrics     *observability.Metrics
 	metricsWrap []func(http.Handler) http.Handler // middleware of the dedicated metrics listener
 
-	// events is the fan-out handed to the room manager in P2-T26.
+	// events is the fan-out the room manager publishes into (room.Deps.Sink).
 	events *fanoutSink
+	// rooms is the room manager (P2-T27), the owner of every hub. The signaling wiring
+	// (P2-T26) and the AI runner (P3-T12) reach it from here; REST sees it through
+	// roomDirectory. Never nil once newApp has returned.
+	rooms room.RoomManager
 	// peers is the late-bound source of peer profiles and client addresses: the room
 	// manager wiring (P2-T26) calls attachPeers once it exists.
 	peers *peerBinding
@@ -504,6 +511,11 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	if err != nil {
 		return nil, fmt.Errorf("auth: service tokens: %w", err)
 	}
+	// The room manager (P2-T27). Built here, after its collaborators, and closed before
+	// them (closers run in reverse): the hubs publish their last events while they stop.
+	a.startRooms(rctx, logger, svcTokens)
+	dir := roomDirectory{m: a.rooms}
+	roomSession := api.NewRoomSession(svcTokens, dir)
 	// One limiter for every password guess (POST /login and POST /api/v1/token): the two
 	// doors to the same host accounts share the budget of an address and user name.
 	attempts := auth.NewAttemptLimiter()
@@ -600,7 +612,9 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		HostSession:   hasSession,
 		IcetestPublic: func() bool { return live.Config().TURN.IceTestPublic },
 		AnonAllow:     icetestAllow,
-		// RoomSession (P2-T27): the room-scoped apiToken with live membership.
+		// A Bearer is the room-scoped apiToken with live membership (scope turn); a refusal is
+		// never retried against the cookie or the anonymous path.
+		RoomSession: roomSession.PeerFor(auth.ScopeTurn),
 	}
 	// The spec has no dedicated rate class for the authenticated TURN credentials: until it
 	// has one (orchestrator decision) they share the `api` class, per client address.
@@ -627,9 +641,9 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	}).Register(rt, connectMW)
 
 	api.RegisterLegacyV1(rt, api.LegacyDeps{
-		// Directory (P2-T27): the live view of the rooms; nil is an empty directory.
-		Settings: func() api.LegacySettings { return api.LegacySettingsFrom(live.Config()) },
-		JWT:      peerJWT, Hosts: hostUsers, Pool: pool, SessionAuth: hasSession,
+		Directory: dir,
+		Settings:  func() api.LegacySettings { return api.LegacySettingsFrom(live.Config()) },
+		JWT:       peerJWT, Hosts: hostUsers, Pool: pool, SessionAuth: hasSession,
 		Limiter: attempts, ClientIP: clientIP, Logger: logger,
 	})
 	integrations := api.IntegrationOptions{
@@ -644,7 +658,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	if err := api.RegisterPageHelpers(rt, api.PageHelpersOptions{
 		Config: live.Config, Shell: webHandler, HasAsset: webHandler.HasAsset,
 		ActiveMiddleware: []api.Middleware{activeMW}, Logger: logger,
-		// Directory (P2-T27): nil is an empty directory.
+		Directory: dir,
 	}); err != nil {
 		return nil, fmt.Errorf("api: page helpers: %w", err)
 	}
@@ -703,6 +717,9 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	}
 	if h.OnEvents != nil {
 		h.OnEvents(a.events)
+	}
+	if h.OnRooms != nil {
+		h.OnRooms(a.rooms)
 	}
 	if h.OnPeers != nil {
 		h.OnPeers(a.attachPeers)
