@@ -44,8 +44,9 @@ type ICEProvider interface {
 // TurnEndpoint serves GET /api/v1/turn/credentials. Authentication, in order:
 //
 //  1. a Bearer credential: only through RoomSession (the room-scoped apiToken with live
-//     membership, filled in by P2-T27). With a Bearer header and no hook, or a hook that
-//     refuses, the answer is 401: there is never a fallback to the cookie or anonymous;
+//     membership: RoomSession.PeerFor(auth.ScopeTurn), P2-T27). With a Bearer header and no
+//     hook, or a hook that refuses, the answer is a refusal (401 auth.unauthorized by default,
+//     see RoomSession): there is never a fallback to the cookie or anonymous;
 //  2. the host session cookie, through HostSession (nil disables this path);
 //  3. anonymous, only when IcetestPublic() is true AND AnonAllow is set: the per-IP
 //     limiter is mandatory, so a nil AnonAllow keeps the path closed (401). The TTL is
@@ -56,7 +57,11 @@ type ICEProvider interface {
 type TurnEndpoint struct {
 	ICE ICEProvider
 	// RoomSession verifies a Bearer credential and returns the peer id to use in the
-	// username. nil = Bearer unsupported. An error or !ok is answered with 401.
+	// username. nil = Bearer unsupported (401). A refusal is an error or !ok: a
+	// *protocol.CodedError carrying auth.token_expired (401), auth.forbidden or
+	// room.not_joined (403) is answered with its own code, so that a client can tell an
+	// expired token (refresh it) from one whose session left the room; every other refusal
+	// (any other error, !ok, an empty peer id) is 401 auth.unauthorized.
 	RoomSession func(r *http.Request) (peerID string, ok bool, err error)
 	// HostSession reports whether the request carries a valid host session cookie.
 	HostSession func(*http.Request) bool
@@ -107,7 +112,10 @@ func (e *TurnEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			peer, ok, err = e.RoomSession(r)
 		}
 		if err != nil || !ok || peer == "" {
-			WriteError(w, r, protocol.CodeAuthUnauthorized, "Invalid or expired token.", nil)
+			if err == nil {
+				err = protocol.NewError(protocol.CodeAuthUnauthorized, "", "Invalid or expired token.")
+			}
+			writeRoomSessionError(w, r, err)
 			return
 		}
 		id = peer

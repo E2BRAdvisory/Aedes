@@ -466,16 +466,30 @@ func (m *manager) Snapshot(ctx context.Context) ([]RoomSummary, error) {
 			out = append(out, busy)
 			continue
 		}
+		var rep Reply[RoomSummary]
+		answered := false
 		select {
-		case rep := <-replies[i]:
-			if rep.Err != nil {
-				continue // the hub closed while answering
-			}
-			out = append(out, rep.Value)
+		case rep = <-replies[i]:
+			answered = true
 		case <-h.Done():
 			continue
 		case <-wctx.Done():
+			// The deadline is shared and the hubs are awaited in turn: when it fires while an
+			// earlier hub was being waited for, this hub may have answered long ago, and select
+			// would pick the two ready cases at random. An answer that is there counts.
+			select {
+			case rep = <-replies[i]:
+				answered = true
+			default:
+			}
+		}
+		switch {
+		case !answered:
 			out = append(out, busy)
+		case rep.Err != nil:
+			// the hub closed while answering
+		default:
+			out = append(out, rep.Value)
 		}
 	}
 	if err := ctx.Err(); err != nil {

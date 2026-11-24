@@ -14,8 +14,8 @@ type StatsResponse struct {
 	TotalPeers int    `json:"totalPeers"`
 }
 
-// stats serves getStats. A room whose hub is busy counts as a room with no
-// known peers; the call does not fail. Breakout members are peers of the
+// stats serves getStats. A room whose hub is busy is still counted, with the member
+// count the directory fills in for it (zero when the directory has none); the call does not fail. Breakout members are peers of the
 // server and are counted, the breakout hubs are not rooms.
 func (l *legacyAPI) stats(w http.ResponseWriter, r *http.Request) {
 	all, ok := l.snapshot(w, r)
@@ -24,7 +24,7 @@ func (l *legacyAPI) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	peers := 0
 	for _, s := range all {
-		if !s.Busy && s.Members > 0 {
+		if s.Members > 0 {
 			peers += s.Members
 		}
 	}

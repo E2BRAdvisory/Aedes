@@ -32,7 +32,7 @@ type ActiveRoomsResponse struct {
 // api.active_rooms_auth=required it wants an API key or a host session, and it
 // does so BEFORE revealing whether the page is enabled. Breakout rooms and idle
 // rooms are never listed; the page is paginated (limit, offset) and sorted by
-// peer count, then id. A hub that is busy is listed with 0 peers.
+// peer count, then id. A hub that is busy is listed with the member count the directory gives it (0 when unknown).
 func (l *legacyAPI) activeRooms(w http.ResponseWriter, r *http.Request) {
 	st := l.Settings()
 	if st.ActiveRoomsAuth == "required" {

@@ -16,9 +16,9 @@ const (
 )
 
 // MeetingPeer is schema MeetingPeer of [04]: public peer state, never a token,
-// a password or an address. The RoomDirectory port hands out counters only, so
-// the list is empty until the directory over room.RoomManager carries peers
-// (P2-T27).
+// a password or an address. The RoomDirectory port hands out counters only
+// (room.RoomSummary), so Peers stays empty until the port carries the public state of the
+// members; peerCount is real (cmd/server roomDirectory, P2-T27).
 type MeetingPeer struct {
 	PeerID            string `json:"peer_id"`
 	PeerName          string `json:"peer_name"`

@@ -178,6 +178,23 @@ func TestV1Stats(t *testing.T) {
 	}
 }
 
+// A busy hub is still a room with peers: the directory fills its member count from the
+// lock-free snapshot and stats must count it (P2-T27).
+func TestV1StatsCountsThePeersOfABusyRoom(t *testing.T) {
+	e := t17New(t, t17Rooms(
+		room.RoomSummary{ID: "alpha", Members: 3},
+		room.RoomSummary{ID: "beta", Busy: true, Members: 3},
+		room.RoomSummary{ID: "gamma", Busy: true},
+	))
+	w := e.do("GET", "/api/v1/stats", "", true)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if m := w.json(t); m["totalRooms"] != 3.0 || m["totalPeers"] != 6.0 {
+		t.Errorf("stats = %v, want 3 rooms and 6 peers", m)
+	}
+}
+
 func TestV1StatsEmptyAndFailing(t *testing.T) {
 	e := t17New(t)
 	if m := e.do("GET", "/api/v1/stats", "", true).json(t); m["totalRooms"] != 0.0 || m["totalPeers"] != 0.0 {

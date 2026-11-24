@@ -7,8 +7,8 @@ import (
 )
 
 // RoomDirectory is the read-only view of the rooms that REST handlers need.
-// It is a port: the real implementation (over room.RoomManager) arrives with
-// P2-T27; tests use a fake. Implementations must not block on a busy hub
+// It is a port: the real implementation, over room.RoomManager, is roomDirectory in
+// cmd/server (P2-T27); tests use a fake. Implementations must not block on a busy hub
 // beyond ctx, and must hand out copies, never state owned by a hub.
 type RoomDirectory interface {
 	// Snapshot lists the rooms with their counters (room.RoomSummary.Busy marks

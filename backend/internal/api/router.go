@@ -1,11 +1,14 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 )
 
@@ -182,3 +185,121 @@ func (rt *Router) Routes() []Route {
 	})
 	return out
 }
+
+// ---- BEGIN P2-T27: RoomSession (the room-scoped apiToken) -------------------------------------
+
+// APITokenVerifier is what RoomSession needs of *auth.ServiceTokens: signature, expiry and
+// claims of an apiToken. It says nothing about membership.
+type APITokenVerifier interface {
+	VerifyAPIToken(token string) (auth.APIClaims, error)
+}
+
+// RoomMembership answers whether a session is a live member of a room. RoomDirectory
+// satisfies it (room.RoomManager.IsMember: lock-free, never enters a hub).
+type RoomMembership interface {
+	IsMember(roomID, sessionID string) bool
+}
+
+// RoomSession is the verifier of the `RoomSession` security scheme of [04]: Authorization:
+// Bearer <apiToken>, then the scope the endpoint needs, then live membership of the token's
+// session in the token's room, checked on EVERY use so that a peer that left or was kicked
+// loses REST access at once, before the token expires. The token is a secret: it is never
+// logged and never echoed in an answer.
+type RoomSession struct {
+	tokens  APITokenVerifier
+	members RoomMembership
+}
+
+// NewRoomSession builds the verifier. A nil argument fails closed: without a token verifier
+// every Bearer is refused (401), without a membership source every one is refused (403).
+func NewRoomSession(tokens APITokenVerifier, members RoomMembership) *RoomSession {
+	return &RoomSession{tokens: tokens, members: members}
+}
+
+// Verify authenticates the Bearer credential of r for an endpoint that needs scope (one of
+// auth.ScopeAI, auth.ScopeGIF, auth.ScopeTurn). The error is always a *protocol.CodedError
+// whose code is one of:
+//
+//   - auth.unauthorized (401): no Bearer, or a token that does not verify (bad signature,
+//     wrong purpose, malformed claims);
+//   - auth.token_expired (401): a well-formed token past its expiry (the SPA refreshes it with
+//     session.token.refresh; [02] 2.9);
+//   - auth.forbidden (403): the token does not grant scope;
+//   - room.not_joined (403): the token is valid but its session is no longer a member of
+//     its room (left, kicked, banned, room closed).
+func (s *RoomSession) Verify(r *http.Request, scope string) (auth.APIClaims, error) {
+	tok, ok := bearerToken(r)
+	if !ok || s == nil || s.tokens == nil {
+		return auth.APIClaims{}, protocol.NewError(protocol.CodeAuthUnauthorized, "", "Authentication required.")
+	}
+	claims, err := s.tokens.VerifyAPIToken(tok)
+	if err != nil {
+		code := auth.JWTErrorCode(err)
+		msg := "The room session token is invalid."
+		if code == protocol.CodeAuthTokenExpired {
+			msg = "The room session token has expired."
+		}
+		return auth.APIClaims{}, protocol.NewError(code, "", msg)
+	}
+	if !claims.HasScope(scope) {
+		return auth.APIClaims{}, protocol.NewError(protocol.CodeAuthForbidden, "", "The room session token does not grant this scope.")
+	}
+	if s.members == nil || !s.members.IsMember(claims.Room, claims.SessionID) {
+		return auth.APIClaims{}, protocol.NewError(protocol.CodeRoomNotJoined, "", "The session is not a member of this room.")
+	}
+	return claims, nil
+}
+
+// PeerFor adapts Verify to TurnEndpoint.RoomSession: the peer id (the `sub` of the token, a
+// UUIDv7 and never a session id) for the TURN username. A refusal is the *protocol.CodedError
+// of Verify.
+func (s *RoomSession) PeerFor(scope string) func(r *http.Request) (peerID string, ok bool, err error) {
+	return func(r *http.Request) (string, bool, error) {
+		claims, err := s.Verify(r, scope)
+		if err != nil {
+			return "", false, err
+		}
+		return claims.PeerID, true, nil
+	}
+}
+
+type roomSessionKey struct{}
+
+// RoomSessionFrom returns the verified claims that Middleware put in the context.
+func RoomSessionFrom(ctx context.Context) (auth.APIClaims, bool) {
+	c, ok := ctx.Value(roomSessionKey{}).(auth.APIClaims)
+	return c, ok
+}
+
+// Middleware requires a verified apiToken with scope for every request of the group it wraps
+// (the AI and GIF routes of P3 mount it); the claims are available to the handler through
+// RoomSessionFrom. Preflights are answered before the router by the CORS middleware.
+func (s *RoomSession) Middleware(scope string) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			claims, err := s.Verify(r, scope)
+			if err != nil {
+				writeRoomSessionError(w, r, err)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), roomSessionKey{}, claims)))
+		})
+	}
+}
+
+// writeRoomSessionError answers a refusal of Verify. Only the four codes Verify can produce
+// pass: anything else (a hook that returns another error) is a 401, never a 500 or a
+// fall-through to a weaker credential.
+func writeRoomSessionError(w http.ResponseWriter, r *http.Request, err error) {
+	code, msg := protocol.CodeAuthUnauthorized, "Invalid or expired token."
+	var ce *protocol.CodedError
+	if errors.As(err, &ce) {
+		switch ce.Code {
+		case protocol.CodeAuthUnauthorized, protocol.CodeAuthTokenExpired, protocol.CodeAuthForbidden, protocol.CodeRoomNotJoined:
+			code, msg = ce.Code, ce.Message
+		}
+	}
+	WriteError(w, r, code, msg, nil)
+}
+
+// ---- END P2-T27 --------------------------------------------------------------------------------
