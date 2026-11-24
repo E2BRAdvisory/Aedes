@@ -89,3 +89,76 @@ func ReapNow(m RoomManager) { m.(*manager).reapOnce() }
 func ExecCmdReply(fn func(HubAccess), reply chan Reply[struct{}]) Command {
 	return execCmd{fn: fn, reply: reply}
 }
+
+// SetConnection sets the connection state of a member (the field P2-T14 maintains) and publishes it.
+func (a HubAccess) SetConnection(id PeerID, st protocol.ConnState) {
+	if p := a.h.st.peers[id]; p != nil {
+		p.connection = st
+		a.h.publishMembers()
+	}
+}
+
+// MemberProbe is the view of the member-command helpers (member.go) that a ProbeMemberCmd function
+// gets, on the hub goroutine. The helpers that refuse have answered the command when they report failure.
+type MemberProbe struct {
+	h    *hub
+	c    *MemberCmd
+	from *peer
+}
+
+// Sender resolves the member behind the session (room.not_joined when there is none).
+func (p *MemberProbe) Sender() bool { p.from = p.h.sender(p.c); return p.from != nil }
+
+// Target resolves a member other than the sender; "" when refused (peer.not_found / peer.self_target).
+func (p *MemberProbe) Target(id PeerID) PeerID {
+	if t := p.h.target(p.c, p.from, id); t != nil {
+		return t.id
+	}
+	return ""
+}
+
+// NeedPresenter and NeedHost check the role of the sender in the hub's table.
+func (p *MemberProbe) NeedPresenter() bool { return p.h.needPresenter(p.c, p.from) }
+func (p *MemberProbe) NeedHost() bool      { return p.h.needHost(p.c, p.from) }
+
+// Respond, RespondTyped, Refuse and Complete end the command as the handlers do.
+func (p *MemberProbe) Respond(result any, pushes ...func()) {
+	p.h.respond(p.c, p.from, result, pushes...)
+}
+
+// RespondTyped answers with a typed response.
+func (p *MemberProbe) RespondTyped(typ protocol.MessageType, payload any, pushes ...func()) {
+	p.h.respondTyped(p.c, p.from, typ, payload, pushes...)
+}
+
+// Refuse fails the command.
+func (p *MemberProbe) Refuse(e *protocol.ErrorBody) { p.h.refuse(p.c, e) }
+
+// Complete ends an event.
+func (p *MemberProbe) Complete() { p.h.complete(p.c) }
+
+// Push queues frame bytes on every member (a "push the request caused").
+func (p *MemberProbe) Push(b []byte) { p.h.broadcast(OutboundFrame{Bytes: b}, "") }
+
+// ProbeMemberCmd is a member command whose handler is a test function.
+type ProbeMemberCmd struct {
+	MemberCmd
+	Fn func(*MemberProbe)
+}
+
+func (c ProbeMemberCmd) exec(h *hub) { c.Fn(&MemberProbe{h: h, c: &c.MemberCmd}) }
+
+// Defer declares the answer of the command deferred and returns the command to answer later.
+func (p *MemberProbe) Defer() MemberCmd { return p.h.deferReply(p.c) }
+
+// Other is the probe of another (saved) member command on the same hub, as a re-entry command would use it.
+func (p *MemberProbe) Other(c MemberCmd) *MemberProbe { return &MemberProbe{h: p.h, c: &c} }
+
+// DeferredCount is the number of deferred replies the hub holds.
+func (a HubAccess) DeferredCount() int { return len(a.h.st.deferred) }
+
+// Resume is the gate of the re-entry of a deferred answer.
+func (p *MemberProbe) Resume() bool { return p.h.resumeDeferred(p.c) }
+
+// Probe is the probe of a saved member command, for the later answer of a deferred reply (run it from ExecCmd).
+func (a HubAccess) Probe(c MemberCmd) *MemberProbe { return &MemberProbe{h: a.h, c: &c} }

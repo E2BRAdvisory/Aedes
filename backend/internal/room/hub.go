@@ -110,6 +110,13 @@ type roomState struct {
 	// closers run once when the hub finishes (cancel AI streams, stop workers, ...).
 	closers []func()
 
+	// replied and deferring are the bookkeeping of execMember for the member command being executed;
+	// deferred holds the replies of the member commands whose answer was deferred (deferReply).
+	// current is the reply channel of that command: only its own answer counts for the safety net.
+	replied, deferring bool
+	current            chan Reply[MemberResult]
+	deferred           map[chan Reply[MemberResult]]*deferState
+
 	shuttingDown bool
 	outcome      hubOutcome
 }
@@ -306,7 +313,11 @@ func (h *hub) dispatch(c Command) {
 	case LeaveCmd:
 		h.leave(c)
 	case executor:
-		c.exec(h)
+		if m, ok := c.(memberCommand); ok {
+			h.execMember(c, m.memberCmd())
+		} else {
+			c.exec(h)
+		}
 	default:
 		h.log.Error("unknown_command", "type", fmt.Sprintf("%T", c))
 		if f, ok := c.(failer); ok {
@@ -328,6 +339,9 @@ func (h *hub) guard(c Command, fn func()) {
 		h.log.Error("hub_panic", "command", fmt.Sprintf("%T", c), "panic_type", fmt.Sprintf("%T", r), "stack", string(debug.Stack()))
 		if f, ok := c.(failer); ok {
 			f.fail(errInternal)
+		}
+		if mc, ok := c.(memberCommand); ok {
+			h.dropDeferred(mc.memberCmd().Reply) // answered internal just now: the deferral, if any, is over
 		}
 		now := h.clock.Now()
 		keep := h.st.panics[:0]
@@ -606,7 +620,9 @@ func (h *hub) finish(out hubOutcome) {
 		delete(st.timerH, k)
 	}
 	if out == outcomeRebuild {
-		// Same command channel goes to the successor: queued commands are not lost.
+		// Same command channel goes to the successor: queued commands are not lost. The commands
+		// whose answer was deferred are: the successor knows nothing of the work they wait for.
+		h.failDeferred(errRebuilt)
 		h.runClosers()
 		return
 	}
@@ -617,6 +633,11 @@ func (h *hub) finish(out hubOutcome) {
 	default:
 		h.closeAllPeers(protocol.CloseServerShutdown, LeaveServerShutdown)
 		h.emit(RoomClosed{eventBase: h.base(), Reason: CloseReasonShutdown})
+	}
+	if out == outcomeIdle {
+		h.failDeferred(errRoomGone)
+	} else {
+		h.failDeferred(errShuttingDown)
 	}
 	h.runClosers()
 	// Answer what is still queued; a command enqueued after this loop is covered by Await/Done.

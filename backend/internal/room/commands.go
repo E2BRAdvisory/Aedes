@@ -118,6 +118,7 @@ var (
 	errRoomGone     = &protocol.ErrorBody{Code: protocol.CodeInternal, Message: "room closed while idle"} // identity-compared, never sent to clients
 	errShuttingDown = &protocol.ErrorBody{Code: protocol.CodeServerShuttingDown, Message: "room is closing"}
 	errInternal     = &protocol.ErrorBody{Code: protocol.CodeInternal, Message: "internal error"}
+	errRebuilt      = &protocol.ErrorBody{Code: protocol.CodeServerBusy, Message: "room restarted, retry"}
 )
 
 // Sync returns after every command submitted before it was processed and every

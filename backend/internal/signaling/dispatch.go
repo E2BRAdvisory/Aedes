@@ -16,8 +16,11 @@ import (
 
 // HubDispatcher is the Dispatcher over a room.RoomManager (stage 10 of 02 section 2.8). It turns
 // room.join and room.leave into JoinCmd and LeaveCmd, owns the membership pointer of the
-// session (Session.SetMembership) and completes the requests. The other message types arrive with
-// their tasks (P2-T11 and following): until then they are refused with ErrUnhandledType.
+// session (Session.SetMembership) and completes the requests. The messages that a member sends to its
+// room (webrtc.*, peer.*, chat.* and, as their tasks land, the polls, the roles, the access controls, the
+// whiteboard, the AI broadcast) take the generic path of dispatch_member.go: one `case` of Dispatch
+// that calls a function of the feature's own file. A type that no task has wired yet is refused with
+// ErrUnhandledType.
 //
 // Close and the single answer. Once a command has been accepted by a hub, the hub's own answer is
 // the only terminal one: the hub queues the typed response of a join itself, so a dispatcher that is
@@ -142,6 +145,8 @@ func (d *HubDispatcher) Dispatch(submit context.Context, in Inbound, reply *Repl
 		return d.dispatchJoin(submit, in, reply)
 	case "room.leave":
 		return d.dispatchLeave(submit, in, reply)
+	case "webrtc.offer", "webrtc.answer", "webrtc.ice", "webrtc.restart", "chat.relay", "chat.room_emoji", "peer.status", "peer.rename":
+		return d.dispatchRelay(submit, in, reply) // dispatch_relay.go: member commands, see dispatchMember
 	}
 	return ErrUnhandledType
 }
