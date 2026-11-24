@@ -151,6 +151,8 @@ func (d *HubDispatcher) Dispatch(submit context.Context, in Inbound, reply *Repl
 		return d.dispatchRoles(submit, in, reply) // dispatch_roles.go (P2-T12)
 	case "wb.snapshot.get", "wb.object.upsert", "wb.object.remove", "wb.pointer", "wb.action":
 		return d.dispatchWb(submit, in, reply) // dispatch_wb.go: the whiteboard
+	case "poll.create", "poll.vote", "poll.close", "poll.delete", "poll.list":
+		return d.dispatchPolls(submit, in, reply) // dispatch_polls.go
 	}
 	return ErrUnhandledType
 }

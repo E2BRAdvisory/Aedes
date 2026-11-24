@@ -426,7 +426,7 @@ func (h *hub) buildJoined(p *peer, hostID PeerID, now time.Time, resumed bool) (
 			HostID: string(hostID), CreatedAt: h.st.createdAt.UnixMilli(),
 		},
 		ICE:         h.iceConfig(p.id, now),
-		Polls:       []protocol.PollView{},
+		Polls:       h.pollViews(p),
 		Wb:          h.wbMeta(),
 		Annotations: protocol.AnnotationsState{Disabled: []string{}, Shapes: []protocol.StoredShape{}, Texts: []protocol.StoredText{}},
 		AIPolicy:    h.aiPolicy(),

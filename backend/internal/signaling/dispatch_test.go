@@ -429,9 +429,9 @@ func TestDispatchRefusesTypesThatHaveNoHubHandlerYet(t *testing.T) {
 	a := x.dial()
 	a.join("room-a", "Alice")
 	a.recvType("room.joined")
-	id := a.send("poll.list", "room-a", "", map[string]any{})
+	id := a.send("breakout.state", "room-a", "", map[string]any{})
 	body := a.wantFailure(id, protocol.CodeServerUnavailable)
-	if body.Message == "" || strings.Contains(body.Message, "poll") {
+	if body.Message == "" || strings.Contains(body.Message, "breakout") {
 		t.Fatalf("message = %q", body.Message)
 	}
 }

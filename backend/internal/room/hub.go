@@ -112,6 +112,9 @@ type roomState struct {
 	// closers run once when the hub finishes (cancel AI streams, stop workers, ...).
 	closers []func()
 
+	// polls is the state of the polls of the room (P2-T18, polls.go); nil until the first join or poll command.
+	polls *pollState
+
 	// replied and deferring are the bookkeeping of execMember for the member command being executed;
 	// deferred holds the replies of the member commands whose answer was deferred (deferReply).
 	// current is the reply channel of that command: only its own answer counts for the safety net.
@@ -208,6 +211,7 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 		}
 		h.st.lobby = append(h.st.lobby, seed.lobby...)
 		h.st.lobbyWaiting = len(h.st.lobby)
+		h.restorePolls(seed.polls)
 	}
 	h.publishMembers()
 	h.updateIdle()
@@ -454,6 +458,7 @@ func (h *hub) publishMembers() {
 	h.st.lastGood = roomSeed{
 		peers: seeds, lobby: append([]lobbyWaiter(nil), h.st.lobby...), lobbyEnabled: h.st.lobbyEnabled,
 		hostID: h.st.hostID, createdAt: h.st.createdAt, hasSaved: h.st.hasSaved, wb: h.st.wb,
+		polls: h.st.polls.seed(),
 	}
 }
 
