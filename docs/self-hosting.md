@@ -308,7 +308,8 @@ points at the service names) and set `AEDES_CONFIG_FILE=./config.yaml` in `docke
 
 The AI gateway talks to any OpenAI-compatible endpoint. Provider keys stay on the server (`/api/v1/ai/providers` never
 returns them); with `ai.byok.enabled` a user may send their own key, which is used for that single request and never
-stored or logged. Outgoing requests to user-supplied addresses are checked against private and internal ranges.
+stored or logged. Outgoing requests to user-supplied addresses are checked against private and internal ranges. The REST
+endpoints of the gateway (`/api/v1/ai/*`) are not mounted yet in this release: see "Not yet available" in the changelog.
 
 Health and metrics: `/healthz` (liveness) and `/readyz` (readiness, also reports a failed configuration reload) are
 public. Prometheus metrics at `/metrics` are off until `observability.metrics.enabled: true`; put them on their own

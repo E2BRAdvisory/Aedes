@@ -13,7 +13,8 @@ memory, so installing a release restarts the server and ends running meetings.
   on a common path for the messages a member sends to its room (P2-T13).
 - Room access gates: `room.lock`, `room.unlock`, `room.joinlock.set` and `room.password.check`; the password of a
   join (static `password` policy or runtime lock) is checked with bcrypt off the room hub, behind the attempt limiter;
-  the join lock and `room.max_participants` are enforced (P2-T11).
+  the join lock and the participant limit are enforced in the hub (the limit is not yet fed from the configuration, see
+  "Not yet available") (P2-T11).
 - Roles: presenter assignment at join, host re-election when the host leaves (`room.host_reelection`) and
   `moderation.role.set` (P2-T12).
 - Polls: create, vote, retract, close, delete and list, with a per-recipient view. A poll takes at most 64 distinct
@@ -44,9 +45,14 @@ memory, so installing a release restarts the server and ends running meetings.
   release are implemented and tested on their own but no client can reach them: a browser cannot join a room, and
   `POST /api/v1/session/connect-token` still issues tickets for an endpoint that answers 404.
 - Until that wiring, the password worker pool and the attempt limiter are not connected to the room manager: a room
-  that requires a password refuses every join and a room cannot be locked. The room limits of the configuration
-  (`room.host_reelection`, `room.polls.*`, `room.whiteboard.*`, unique names, lobby default) are not mapped yet and
-  the defaults of the specification apply. `room.joined` carries no TURN servers.
+  that requires a password refuses every join and a room cannot be locked. The `room.*` settings of the configuration
+  are not mapped yet (`max_participants`, `idle_ttl`, `reaper_interval`, `max_active_rooms`, `hub_queue`,
+  `unique_names`, `expose_client_info`, `first_joiner_presenter`, `lobby_default`, `host_reelection`, `polls.*`,
+  `whiteboard.*`): the defaults of the specification apply (empty rooms are reaped after 60 s whatever `room.idle_ttl`
+  says, and `room.max_participants` is not enforced by the process). `room.joined` carries no TURN servers.
+- The REST endpoints of the AI gateway (`/api/v1/ai/*`, task P3-T11) are not mounted yet: `GET /api/v1/ai/providers`
+  answers 404 even with `ai.enabled: true`. In this release the `ai` configuration only drives the start-up probe and
+  the in-room AI, which is itself unreachable until `/ws` is mounted.
 - Session resume with its grace buffer, lobby admission, kick and ban, the time limit, breakout rooms, annotations and
   captions arrive with their own tasks and are refused as unhandled.
 
