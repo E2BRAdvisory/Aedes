@@ -51,6 +51,10 @@ type Dispatcher struct {
 	closed      bool
 
 	disabled atomic.Bool // set by a 410 until restart
+
+	// depthMu makes reading len(queue) and setting the gauge one step, so a goroutine that read
+	// an older length cannot overwrite a newer value (the gauge would stay stale after a flush).
+	depthMu sync.Mutex
 }
 
 // Defaults of the delivery policy ([04], [01] 6.3).
@@ -283,7 +287,9 @@ func (d *Dispatcher) end() {
 
 func (d *Dispatcher) depth() {
 	if d.cfg.Metrics != nil {
+		d.depthMu.Lock()
 		d.cfg.Metrics.SetWebhookQueueDepth(len(d.queue))
+		d.depthMu.Unlock()
 	}
 }
 
@@ -384,33 +390,35 @@ func (d *Dispatcher) deliver(ctx context.Context, it *delivery) {
 		res := d.attempt(ctx, it)
 		log := d.logger.With(slog.String("event", it.event), slog.String("delivery", it.id),
 			slog.Int("attempt", attempt), slog.String("host", d.host))
+		// Every outcome is logged before it is counted, so a reader that sees the count (metrics,
+		// tests) also sees the log line.
 		switch res.out {
 		case outOK:
-			d.count(it.event, "ok")
 			log.Debug("webhook delivered", slog.Int("status", res.status))
+			d.count(it.event, "ok")
 			return
 		case outGone:
 			d.disabled.Store(true)
-			d.count(it.event, "failed")
 			log.Error("webhook endpoint answered 410 Gone: deliveries disabled until restart")
+			d.count(it.event, "failed")
 			return
 		case outPermanent:
-			d.count(it.event, "failed")
 			log.Warn("webhook delivery failed permanently", slog.Int("status", res.status), slog.String("reason", res.reason))
+			d.count(it.event, "failed")
 			return
 		}
 		if attempt >= d.cfg.MaxAttempts {
-			d.count(it.event, "failed")
 			log.Warn("webhook delivery gave up", slog.Int("status", res.status), slog.String("reason", res.reason))
+			d.count(it.event, "failed")
 			return
 		}
-		d.count(it.event, "retry")
 		delay := d.delay(attempt, res.retryAfter)
 		log.Info("webhook delivery will be retried", slog.Int("status", res.status), slog.String("reason", res.reason),
 			slog.Duration("in", delay))
+		d.count(it.event, "retry")
 		if !d.wait(ctx, delay) {
-			d.count(it.event, "failed")
 			log.Warn("webhook retry abandoned: shutting down")
+			d.count(it.event, "failed")
 			return
 		}
 	}
