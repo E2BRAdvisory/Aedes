@@ -26,14 +26,19 @@ const roomsCloseBudget = 3 * time.Second
 //     string peer id, so it does not satisfy room.TurnIssuer as it is). Until then room.joined
 //     carries an empty ICE server list; the REST credentials (GET /api/v1/turn/credentials)
 //     are not affected.
-//   - AI, AIPolicy: P3-T12 (the AIRunner adapter over internal/ai).
+//   - AI, AIPolicy: the AIRunner adapter over internal/ai and the policy it derives from the live configuration
+//     (P3-T12, ai.go: a.ai is built before the manager).
 func newRoomDeps(a *app, logger *slog.Logger, tokens room.TokenService) room.Deps {
-	return room.Deps{
+	d := room.Deps{
 		Sink:    a.events,         // the fan-out: webhook, notify (and metrics) consume the real events
 		Metrics: a.metrics.Room(), // aedes_hub_panics_total, aedes_event_sink_dropped_total{sink="room"}, ...
 		Logger:  logger,
 		Tokens:  tokens, // the apiToken of every room.joined
 	}
+	if a.ai != nil { // a nil *RoomRunner inside the interface would not be nil
+		d.AI, d.AIPolicy = a.ai.runner, a.ai.runner.Policy
+	}
+	return d
 }
 
 // newRoomConfig is the room.Config of the process. It is room.DefaultConfig for now: the

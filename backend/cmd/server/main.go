@@ -396,6 +396,9 @@ type app struct {
 	// (P2-T26) and the AI runner (P3-T12) reach it from here; REST sees it through
 	// roomDirectory. Never nil once newApp has returned.
 	rooms room.RoomManager
+	// ai is the AI gateway (P3-T12, ai.go): registry, limiter, services, the room runner and the signaling backend. Never
+	// nil once newApp has returned.
+	ai *aiStack
 	// peers is the late-bound source of peer profiles and client addresses: the room
 	// manager wiring (P2-T26) calls attachPeers once it exists.
 	peers *peerBinding
@@ -513,7 +516,11 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	}
 	// The room manager (P2-T27). Built here, after its collaborators, and closed before
 	// them (closers run in reverse): the hubs publish their last events while they stop.
+	if err = a.startAI(rctx, live, logger); err != nil { // P3-T12: before the manager, whose hubs call the runner
+		return nil, err
+	}
 	a.startRooms(rctx, logger, svcTokens)
+	a.watchAI(rctx, live, logger)
 	dir := roomDirectory{m: a.rooms}
 	roomSession := api.NewRoomSession(svcTokens, dir)
 	// One limiter for every password guess (POST /login and POST /api/v1/token): the two
