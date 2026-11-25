@@ -476,6 +476,7 @@ type TranscribeService struct {
 	cached     atomic.Pointer[filterCache]
 	sem        chan struct{}
 	limit      int
+	shared     *TranscribeService // WithTranscribeSlotsOf
 }
 
 // TranscribeOption configures a TranscribeService.
@@ -497,6 +498,14 @@ func WithTranscribeConcurrency(n int) TranscribeOption {
 	return func(s *TranscribeService) { s.limit = n }
 }
 
+// WithTranscribeSlotsOf makes the service share the cap of in-flight transcriptions of other (and its
+// WithTranscribeConcurrency, which is then ignored): two services over the same gateway, one with the per-peer
+// limiter (the WebSocket path) and one without (the REST endpoint, whose handler spends the bucket before it reads
+// the audio), together never exceed the one cap towards the upstream.
+func WithTranscribeSlotsOf(other *TranscribeService) TranscribeOption {
+	return func(s *TranscribeService) { s.shared = other }
+}
+
 // WithFilteredHook sets a callback for the metric aedes_ai_transcriptions_filtered_total{rule}.
 func WithFilteredHook(f func(rule string)) TranscribeOption {
 	return func(s *TranscribeService) { s.onFiltered = f }
@@ -514,6 +523,9 @@ func NewTranscribeService(backend TranscribeBackend, cfg func() config.Transcrib
 		n = s.limit
 	}
 	s.sem = make(chan struct{}, n)
+	if s.shared != nil {
+		s.sem = s.shared.sem
+	}
 	return s
 }
 

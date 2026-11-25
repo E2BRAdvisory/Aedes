@@ -605,3 +605,37 @@ func TestTranscribeConcurrencyCap(t *testing.T) {
 		t.Fatalf("after release: %v", err)
 	}
 }
+
+// Two services that share their slots (the REST and the WebSocket path of the server) hold one cap together.
+func TestTranscribeSlotsAreSharedBetweenServices(t *testing.T) {
+	k := &t09aiKeeper{t09aiBackend: t09aiBackend{tr: Transcript{Text: "hello there"}}, gate: make(chan struct{})}
+	ws := t09aiService(k, nil, WithTranscribeConcurrency(2))
+	rest := t09aiService(k, nil, WithTranscribeSlotsOf(ws))
+	in := TranscribeInput{Audio: t09aiAudio["audio/ogg"], MIMEType: "audio/ogg"}
+	var wg sync.WaitGroup
+	for _, svc := range []*TranscribeService{ws, rest} { // one in flight on each service
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = svc.Transcribe(context.Background(), in) }()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(ws.sem) < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	for name, svc := range map[string]*TranscribeService{"ws": ws, "rest": rest} {
+		done := make(chan error, 1)
+		go func() { _, err := svc.Transcribe(context.Background(), in); done <- err }()
+		select {
+		case err := <-done:
+			if protocol.CodeOf(err) != protocol.CodeServerBusy {
+				t.Errorf("%s: err = %v, want server.busy: the two services share two slots", name, err)
+			}
+		case <-time.After(10 * time.Second): // it got a slot and waits at the gate: the slots are not shared
+			t.Errorf("%s: not refused: the two services do not share their slots", name)
+		}
+	}
+	close(k.gate)
+	wg.Wait()
+	if _, err := rest.Transcribe(context.Background(), in); err != nil {
+		t.Fatalf("after release: %v", err)
+	}
+}
