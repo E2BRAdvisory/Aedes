@@ -643,6 +643,10 @@ func (c PasswordCheckCmd) exec(h *hub) {
 		send(c.Reply, none)
 		return
 	}
+	if h.timeLimitIsReached() { // an expired room admits nobody: the probe must not make the user type a password for it (P2-T17)
+		send(c.Reply, none)
+		return
+	}
 	v := &verification{session: c.Session, reqID: c.ID, check: &c, runtime: true} // the runtime lock only (see the type)
 	g, need := a.next(v)
 	if !need {

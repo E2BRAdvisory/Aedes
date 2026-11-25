@@ -64,6 +64,14 @@ type Config struct {
 	// AnnotationShapesMax and AnnotationTextsMax cap the stored annotations of a room
 	// (room.annotations.max_shapes, max_texts); 0 takes the 500 and 200 of 02 section 5.11 (annotate.go).
 	AnnotationShapesMax, AnnotationTextsMax int
+	// TimeLimit is the limit a room gets when its first presenter joins without a durationSec (room.time_limit);
+	// 0 = none. MaxDuration bounds the durationSec a presenter may ask for (room.max_duration); 0 = unbounded
+	// (timelimit.go). Both are clamped to 99:59:59.
+	//
+	// PRECEDENCE: TimeLimit is a default, not a ceiling. A presenter's durationSec wins over it and only MaxDuration
+	// bounds it, so with room.time_limit set and room.max_duration at 0 a presenter can ask for up to 99:59:59.
+	// An operator who wants a ceiling sets room.max_duration (the config validator requires time_limit <= max_duration).
+	TimeLimit, MaxDuration time.Duration
 }
 
 // DefaultConfig returns the values fixed by 01 section 3.

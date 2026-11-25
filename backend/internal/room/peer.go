@@ -155,4 +155,6 @@ type roomSeed struct {
 	access accessSeed
 	mod    *modSeed  // the ban list and the recording notice (moderation.go)
 	ann    *annState // REFERENCE to the annotation state of the room, never a copy (annotate.go)
+	// timeLimit is the immutable time limit of the room, shared with the hub that was rebuilt (timelimit.go).
+	timeLimit *timeLimit
 }

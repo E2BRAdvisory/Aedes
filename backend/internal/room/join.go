@@ -231,7 +231,7 @@ func (h *hub) stepStaticPassword(jc *joinState, dec auth.Decision) *joinStop {
 }
 
 // stepTimeLimit is step 6 (P2-T17): the time limit of the room was reached.
-func (h *hub) stepTimeLimit(*joinState) *joinStop { return nil }
+func (h *hub) stepTimeLimit(jc *joinState) *joinStop { return h.timeLimitJoinGate(jc) }
 
 // stepBan is step 7 (P2-T15): the ban list (clientUuid or authenticated identity; configured
 // presenters, OIDC presenters and presenter tickets are exempt).
@@ -302,7 +302,7 @@ func (h *hub) stepLobby(jc *joinState) *joinStop {
 }
 
 // stepTimeLimitStart is step 15 (P2-T17): a presenter with durationSec starts the room time limit.
-func (h *hub) stepTimeLimitStart(*joinState) *joinStop { return nil }
+func (h *hub) stepTimeLimitStart(jc *joinState) *joinStop { return h.timeLimitDecide(jc) }
 
 // ---- commit (step 16) ----
 
@@ -371,6 +371,7 @@ func (h *hub) commitJoin(jc *joinState) {
 	if pushHost != nil {
 		h.broadcast(OutboundFrame{Bytes: pushHost}, p.id)
 	}
+	h.timeLimitAfterCommit(p.id) // P2-T17: a limit started by this join is announced after the room.joined and the peer.joined
 	send(c.Reply, Reply[JoinResult]{Value: JoinResult{Type: "room.joined", Frame: frame, Peer: p.id}})
 }
 
@@ -432,6 +433,7 @@ func (h *hub) buildJoined(p *peer, hostID PeerID, now time.Time, resumed bool) (
 			LobbyEnabled: h.st.lobbyEnabled, MaxParticipants: h.opts.Limits.MaxParticipants,
 			HostID: string(hostID), CreatedAt: h.st.createdAt.UnixMilli(),
 			Locked: h.isLocked(), JoinLocked: h.isJoinLocked(),
+			TimeLimit: h.timeLimitView(now),
 		},
 		ICE:         h.iceConfig(p.id, now),
 		Polls:       h.pollViews(p),
@@ -689,7 +691,7 @@ func (h *hub) waiterIndex(sid SessionID) int {
 // race for the hub does not.
 func (h *hub) isFresh() bool {
 	return h.opts.Parent == nil && len(h.st.peers) == 0 && len(h.st.lobby) == 0 &&
-		h.st.liveChildren == 0 && !h.st.hasSaved
+		h.st.liveChildren == 0 && !h.st.hasSaved && !h.timeLimitIsReached()
 }
 
 // displayName is the name a joiner gets and whether it is locked: the verified name of an identity

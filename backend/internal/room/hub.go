@@ -64,6 +64,7 @@ const (
 	wbTimer                      // whiteboard.go: paced delivery of snapshots
 	timerAIRun                   // aithread.go: watchdog of the AI run in flight
 	timerLobbyWait               // lobby.go: the nearest end of a lobby wait (lobby.max_wait)
+	timerTimeLimit               // timelimit.go: deadline of the room time limit, then the end of its grace
 	// timerUserBase is the first kind reserved for tests of this package: every kind above stays below it.
 	timerUserBase TimerKind = 1000
 )
@@ -122,6 +123,8 @@ type roomState struct {
 
 	// polls is the state of the polls of the room (P2-T18, polls.go); nil until the first join or poll command.
 	polls *pollState
+	// timeLimit is the time limit of the room (P2-T17, timelimit.go); nil until the first join.
+	timeLimit *timeLimitState
 
 	// mod is the ban list and the recording notice (P2-T15, moderation.go); nil until first used.
 	mod *modState
@@ -229,6 +232,7 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 		h.st.access.restore(seed.access)
 		h.restoreMod(seed.mod)
 		h.st.ann = adoptAnn(seed.ann)
+		h.restoreTimeLimit(seed.timeLimit)
 	}
 	h.publishMembers()
 	h.updateIdle()
@@ -479,7 +483,8 @@ func (h *hub) publishMembers() {
 		access: h.st.access.seed(),
 		mod:    h.st.mod.seed(),
 	}
-	h.st.lastGood.ann = h.st.ann // a REFERENCE, like the whiteboard (annotate.go)
+	h.st.lastGood.ann = h.st.ann                    // a REFERENCE, like the whiteboard (annotate.go)
+	h.st.lastGood.timeLimit = h.st.timeLimit.seed() // timelimit.go
 }
 
 // ---- sending ----
@@ -659,7 +664,7 @@ func (h *hub) finish(out hubOutcome) {
 	switch out {
 	case outcomeIdle:
 		h.closeAllPeers(protocol.CloseRoomClosed, protocol.LeaveRoomClosed)
-		h.emit(RoomClosed{eventBase: h.base(), Reason: CloseReasonIdle})
+		h.emit(RoomClosed{eventBase: h.base(), Reason: h.idleCloseReason()})
 	default:
 		h.closeAllPeers(protocol.CloseServerShutdown, LeaveServerShutdown)
 		h.emit(RoomClosed{eventBase: h.base(), Reason: CloseReasonShutdown})
