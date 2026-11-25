@@ -122,6 +122,9 @@ type roomState struct {
 	// polls is the state of the polls of the room (P2-T18, polls.go); nil until the first join or poll command.
 	polls *pollState
 
+	// mod is the ban list and the recording notice (P2-T15, moderation.go); nil until first used.
+	mod *modState
+
 	// replied and deferring are the bookkeeping of execMember for the member command being executed;
 	// deferred holds the replies of the member commands whose answer was deferred (deferReply).
 	// current is the reply channel of that command: only its own answer counts for the safety net.
@@ -221,6 +224,7 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 		h.st.lobbyWaiting = len(h.st.lobby)
 		h.restorePolls(seed.polls)
 		h.st.access.restore(seed.access)
+		h.restoreMod(seed.mod)
 	}
 	h.publishMembers()
 	h.updateIdle()
@@ -469,6 +473,7 @@ func (h *hub) publishMembers() {
 		hostID: h.st.hostID, createdAt: h.st.createdAt, hasSaved: h.st.hasSaved, wb: h.st.wb,
 		polls:  h.st.polls.seed(),
 		access: h.st.access.seed(),
+		mod:    h.st.mod.seed(),
 	}
 }
 

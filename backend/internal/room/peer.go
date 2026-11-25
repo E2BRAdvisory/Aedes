@@ -153,4 +153,5 @@ type roomSeed struct {
 	wb     *wbBoard
 	polls  *pollsSeed // immutable snapshot of the polls and of the pinned voter keys (polls.go)
 	access accessSeed
+	mod    *modSeed // the ban list and the recording notice (moderation.go)
 }

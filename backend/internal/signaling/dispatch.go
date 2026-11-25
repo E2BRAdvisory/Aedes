@@ -149,6 +149,8 @@ func (d *HubDispatcher) Dispatch(submit context.Context, in Inbound, reply *Repl
 		return d.dispatchRelay(submit, in, reply) // dispatch_relay.go: member commands, see dispatchMember
 	case "moderation.role.set":
 		return d.dispatchRoles(submit, in, reply) // dispatch_roles.go (P2-T12)
+	case "moderation.mute", "moderation.hide", "moderation.stop_screen", "moderation.noise_suppression", "moderation.kick", "moderation.ban", "moderation.eject_all", "moderation.recording_notice":
+		return d.dispatchModeration(submit, in, reply) // dispatch_moderation.go (P2-T15)
 	case "wb.snapshot.get", "wb.object.upsert", "wb.object.remove", "wb.pointer", "wb.action":
 		return d.dispatchWb(submit, in, reply) // dispatch_wb.go: the whiteboard
 	case "poll.create", "poll.vote", "poll.close", "poll.delete", "poll.list":

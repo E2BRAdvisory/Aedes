@@ -234,7 +234,7 @@ func (h *hub) stepTimeLimit(*joinState) *joinStop { return nil }
 
 // stepBan is step 7 (P2-T15): the ban list (clientUuid or authenticated identity; configured
 // presenters, OIDC presenters and presenter tickets are exempt).
-func (h *hub) stepBan(*joinState) *joinStop { return nil }
+func (h *hub) stepBan(jc *joinState) *joinStop { return h.banJoin(jc) }
 
 // stepStructures is step 8: the room structures. The hub of the room exists already (the manager
 // created it); restoring the main-room state saved during a breakout session is P2-T19.
@@ -435,6 +435,7 @@ func (h *hub) buildJoined(p *peer, hostID PeerID, now time.Time, resumed bool) (
 		AIPolicy:    h.aiPolicy(),
 		APIToken:    grant,
 	}
+	j.RecordingNotice = h.modRecordingNotice() // moderation.go (P2-T15): at most ~1.2 KiB
 	if p.role.PresenterLevel() {
 		j.Lobby = h.lobbyEntries()
 	}
@@ -645,6 +646,7 @@ func (h *hub) dropMember(id PeerID, reason protocol.LeaveReason) {
 // breakout managers' state (P2-T19), annotation cleanup (P2-T21). gone is a copy.
 func (h *hub) afterMemberLeft(gone *peer, wasHost bool, reason protocol.LeaveReason) {
 	h.reelectAfter(gone, wasHost, reason) // roles.go (P2-T12)
+	h.modAfterLeft(gone)                  // moderation.go (P2-T15): the recording notice ends with who set it
 }
 
 // ---- lookups and helpers ----

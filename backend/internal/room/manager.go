@@ -53,6 +53,11 @@ type Config struct {
 	// NoHostReelection leaves a room without a host when its host leaves (room.host_reelection: false);
 	// the default is the re-election of 02 section 5.3.3 (roles.go).
 	NoHostReelection bool
+	// BansMax caps the ban list of a room (room.bans_max); 0 = BansMaxDefault (500). A ban that does not fit falls back to a kick (bans.go).
+	BansMax int
+	// NoBan turns the bans off (room.ban_enabled: false; cmd/server maps NoBan = !room.ban_enabled): moderation.ban falls
+	// back to a kick, nothing is recorded and join step 7 denies nobody. The zero value keeps the bans on.
+	NoBan bool
 }
 
 // DefaultConfig returns the values fixed by 01 section 3.
@@ -66,6 +71,7 @@ func DefaultConfig() Config {
 		PanicWindow:     60 * time.Second,
 		ShutdownFlush:   time.Second,
 		SnapshotTimeout: 250 * time.Millisecond,
+		BansMax:         BansMaxDefault,
 	}
 }
 
