@@ -515,8 +515,8 @@ only**. Restarting or replacing the process ends all rooms:
   15 s before killing the container). A second signal exits at once.
 - Participants' browsers are expected to reconnect on their own. The restarted server does not know their session, so
   each browser joins the room again as a new participant; whatever was held only by the server (a poll in progress, the
-  lobby queue, a lock set from the room menu, the whiteboard) is gone, and roles are assigned again as people rejoin. A
-  person who ends up on a "connection closed" screen reloads the page.
+  lobby queue, a lock set from the room menu, bans, a running time limit, annotations, the whiteboard) is gone, and roles
+  are assigned again as people rejoin. A person who ends up on a "connection closed" screen reloads the page.
 - Nothing is stored on disk, so there is nothing to back up or migrate. Keep `docker/.env` and your configuration file.
 
 To upgrade with Compose:

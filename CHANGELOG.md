@@ -37,12 +37,16 @@ memory, so installing a release restarts the server and ends running meetings.
   part of this release (P5-T05).
 
 ### Changed
-- `gif.content_filter` must be one of `off`, `low`, `medium`, `high`; any other value is refused at start-up.
+- `gif.content_filter` must be one of `off`, `low`, `medium`, `high` (case does not matter; the default is `high`).
+  Any other value is refused at start-up, also with `gif.enabled: false` and when it comes from
+  `AEDES_GIF_CONTENT_FILTER` or the legacy `KLIPY_CONTENT_FILTER`.
 - With `gif.enabled`, the Content-Security-Policy `img-src` lists `static.klipy.com`, `static1.klipy.com` and
-  `static2.klipy.com`, and a plaintext `chat.relay` of kind `gif` whose `gifUrl` is on another host is refused with
-  `protocol.invalid_payload`.
+  `static2.klipy.com`. Whether or not `gif.enabled` is set, the room hub refuses a plaintext `chat.relay` of kind
+  `gif` whose `gifUrl` is not on one of these hosts, with `protocol.invalid_payload` (a body sealed with `#clavis`
+  cannot be read by the server and is checked by the receivers).
 - `room.password.check` answers as for an unknown room when the room has reached its time limit.
-- The generated TypeScript contract gained `GIFMediaHosts`; no signaling message type was added or changed
+- The generated TypeScript contract gained `GIFMediaHosts` and a reworded comment on `LobbyChangedResult`; no
+  signaling message type was added or changed
   (`ProtocolMinor` stays 0). No configuration key or environment variable was added, renamed or removed.
 
 ### Not yet available
@@ -53,8 +57,9 @@ memory, so installing a release restarts the server and ends running meetings.
 - Until that wiring the `room.*` settings are still not mapped (`max_participants`, `idle_ttl`, `bans_max`,
   `ban_enabled`, `time_limit`, `max_duration`, `single_session_per_identity`, `annotations.*`, `polls.*`,
   `whiteboard.*` and the others listed for 1.12.0): the defaults of the specification apply, so a room has no time
-  limit unless a presenter joins with a duration. The password worker pool and the attempt limiter are still not
-  connected to the room manager.
+  limit unless a presenter joins with a duration. `signaling.resume_grace` has no effect either, since no session
+  exists without `/ws`. The password worker pool and the attempt limiter are still not connected to the room
+  manager.
 - The GIF proxy follows KLIPY's public documentation and has not been exercised with a production key: check a search
   and the trending list with your key before relying on it.
 - The whiteboard canvas and toolbar, the UI of annotations, lobby, moderation and captions, and breakout rooms arrive
@@ -62,7 +67,8 @@ memory, so installing a release restarts the server and ends running meetings.
 
 ### Known limits
 - Stored annotations of a room are bounded to 256 KiB so that the join snapshot stays under 1 MiB: a room holds about
-  forty freehand strokes of 128 points rather than the 500 shapes of the count limit. If a snapshot would still be
+  forty to eighty freehand strokes (depending on their length and on the precision of the coordinates) rather than the
+  500 shapes of the count limit. If a snapshot would still be
   too large it is sent without annotations and a warning is logged.
 - An annotation can be restored only while its screen is still shared and among the last 700 erasures.
 
