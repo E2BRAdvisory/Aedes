@@ -402,8 +402,8 @@ type app struct {
 	// ai is the AI gateway (P3-T12, ai.go): registry, limiter, services, the room runner and the signaling backend. Never
 	// nil once newApp has returned.
 	ai *aiStack
-	// roomSession verifies the room-scoped apiToken (Bearer, live membership) of the REST routes of
-	// P3: /api/v1/gif/* (P3-T13) and, with P3-T11, /api/v1/ai/*. Never nil once newApp has returned.
+	// roomSession verifies the room-scoped apiToken (Bearer, live membership) of the REST routes that serve
+	// a joined peer: TURN credentials, the AI endpoints (P3-T11), the GIF proxy. Never nil once newApp has returned.
 	roomSession *api.RoomSession
 	// peers is the late-bound source of peer profiles and client addresses: the room
 	// manager wiring (P2-T26) calls attachPeers once it exists.
@@ -528,8 +528,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	a.startRooms(rctx, logger, svcTokens)
 	a.watchAI(rctx, live, logger)
 	dir := roomDirectory{m: a.rooms}
-	roomSession := api.NewRoomSession(svcTokens, dir)
-	a.roomSession = roomSession
+	a.roomSession = api.NewRoomSession(svcTokens, dir)
 	// One limiter for every password guess (POST /login and POST /api/v1/token): the two
 	// doors to the same host accounts share the budget of an address and user name.
 	attempts := auth.NewAttemptLimiter()
@@ -566,6 +565,8 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		Groups:   api.Groups{Legacy: []api.Middleware{apiMW}},
 		Fallback: webHandler,
 	})
+
+	a.registerAI(rt, live, logger, limiter.Class("ai", rates.API), h.BodyReadTimeout) // P3-T11: /api/v1/ai/*
 
 	// OIDC relying party (P1-T13): only when auth.oidc.enabled. Discovery runs in the
 	// background under rctx and is retried with backoff: an unreachable IdP is not fatal,
@@ -629,7 +630,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		AnonAllow:     icetestAllow,
 		// A Bearer is the room-scoped apiToken with live membership (scope turn); a refusal is
 		// never retried against the cookie or the anonymous path.
-		RoomSession: roomSession.PeerFor(auth.ScopeTurn),
+		RoomSession: a.roomSession.PeerFor(auth.ScopeTurn),
 	}
 	// The spec has no dedicated rate class for the authenticated TURN credentials: until it
 	// has one (orchestrator decision) they share the `api` class, per client address.

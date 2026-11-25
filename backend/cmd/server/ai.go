@@ -19,15 +19,13 @@ import (
 // broadcast "@ai" that the hubs call (room.AIRunner), the backend of translate.request / transcribe.request
 // (signaling.AIBackend) and the push of ai.policy after a reload.
 //
-// What is NOT here: the REST endpoints of the gateway (POST /api/v1/ai/..., P3-T11) and the router of /ws
-// (P2-T26). They use the same pieces: a.ai holds the registry, the limiter and the services for them, and the
-// router registers the AI handlers with
+// The REST endpoints of the gateway (POST /api/v1/ai/..., P3-T11) are mounted by registerAI (ai_rest.go) on the
+// same pieces: a.ai holds the registry, the limiter, the BYOK front and the services. What is NOT here is the
+// router of /ws (P2-T26), which registers the AI handlers with
 //
 //	signaling.RegisterAIHandlers(router, a.ai.backend, signaling.AIHandlerOptions{Context: rctx, Logger: logger})
 //
-// closing the returned value before it closes the HubDispatcher. The REST routes are protected by the room
-// session (api.RoomSession.Middleware, scopes "ai"): roomSession is still a local of newApp, so the REST task
-// needs it on app as well.
+// closing the returned value before it closes the HubDispatcher.
 
 var _ signaling.AIBackend = (*ai.RoomBackend)(nil)
 
@@ -43,6 +41,16 @@ type aiStack struct {
 	chat       *ai.ChatService
 	translate  *ai.TranslateService
 	transcribe *ai.TranscribeService
+	// transcribeREST is the transcription of the REST endpoint: the same gateway, but WITHOUT the limiter. The
+	// handler spends the per-peer bucket itself before it reads the audio (so that a refusal costs no memory), and a
+	// limited service would charge the request twice. transcribe, with the limiter, is the one of the WebSocket path;
+	// the two share the slots of in-flight transcriptions (ai.WithTranscribeSlotsOf).
+	transcribeREST *ai.TranscribeService
+	// summarize is the meeting summary (REST only: the room runner does not run it yet).
+	summarize *ai.SummarizeService
+	// byok parses the BYOK headers of the REST routes and builds the client of a custom endpoint; the
+	// services share it, so that a custom endpoint works on every capability.
+	byok *ai.BYOK
 	// runner is the room.AIRunner of the hubs; backend the signaling.AIBackend of the router.
 	runner  *ai.RoomRunner
 	backend *ai.RoomBackend
@@ -59,24 +67,34 @@ func (a *app) startAI(rctx context.Context, live *config.Live, logger *slog.Logg
 		return fmt.Errorf("ai: providers: %w", err)
 	}
 	s := &aiStack{registry: reg, gateway: ai.NewGateway(reg), limiter: ai.NewRateLimiter(ai.RateSettingsFromConfig(cfg()))}
+	// The configuration is read at every request (a reload applies at once); the clients of a custom endpoint
+	// are built per request and the transport only keeps idle connections, closed by the closer below.
+	s.byok = ai.NewBYOK(func() config.BYOKConfig { return live.Config().AI.BYOK }, ai.WithBYOKLogger(logger))
 	var err error
-	if s.chat, err = ai.NewChatService(ai.ChatServiceConfig{Registry: reg, Limiter: s.limiter, Config: cfg, Logger: logger}); err != nil {
+	if s.chat, err = ai.NewChatService(ai.ChatServiceConfig{Registry: reg, Limiter: s.limiter, BYOK: s.byok, Config: cfg, Logger: logger}); err != nil {
 		reg.Close()
 		return fmt.Errorf("ai: chat: %w", err)
 	}
-	if s.translate, err = ai.NewTranslateService(ai.TranslateServiceConfig{Registry: reg, Limiter: s.limiter, Config: cfg, Logger: logger}); err != nil {
+	if s.translate, err = ai.NewTranslateService(ai.TranslateServiceConfig{Registry: reg, Limiter: s.limiter, BYOK: s.byok, Config: cfg, Logger: logger}); err != nil {
 		reg.Close()
 		return fmt.Errorf("ai: translate: %w", err)
 	}
+	if s.summarize, err = ai.NewSummarizeService(ai.SummarizeServiceConfig{Registry: reg, Limiter: s.limiter, BYOK: s.byok, Config: cfg, Logger: logger}); err != nil {
+		reg.Close()
+		return fmt.Errorf("ai: summarize: %w", err)
+	}
 	s.transcribe = ai.NewTranscribeService(s.gateway, func() config.TranscribeCapability { return live.Config().AI.Capabilities.Transcribe },
 		ai.WithTranscribeLimiter(s.limiter))
+	// the slots are shared: the two paths together never exceed the one cap of transcriptions towards the upstream
+	s.transcribeREST = ai.NewTranscribeService(s.gateway, func() config.TranscribeCapability { return live.Config().AI.Capabilities.Transcribe },
+		ai.WithTranscribeSlotsOf(s.transcribe))
 	if s.runner, err = ai.NewRoomRunner(ai.RoomRunnerConfig{Chat: s.chat, Config: cfg, Logger: logger}); err != nil {
 		reg.Close()
 		return fmt.Errorf("ai: room runner: %w", err)
 	}
 	s.backend = ai.NewRoomBackend(s.translate, s.transcribe)
 	a.ai = s
-	a.closers = append(a.closers, s.runner.Close, reg.Close)
+	a.closers = append(a.closers, s.runner.Close, reg.Close, s.byok.Close)
 	a.probeProviders(rctx, logger)
 	return nil
 }
