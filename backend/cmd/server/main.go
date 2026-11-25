@@ -149,6 +149,9 @@ type hooks struct {
 	After func(d time.Duration) <-chan time.Time
 	// Tunnel replaces tunnel.Start (P6-T11); tests inject a fake provider.
 	Tunnel tunnel.Starter
+	// GIFTransport replaces the transport of the KLIPY client (P3-T13); tests route it to a fake
+	// upstream. main() never sets it: the host of KLIPY is fixed in internal/gif.
+	GIFTransport http.RoundTripper
 }
 
 func (h hooks) after(d time.Duration) <-chan time.Time {
@@ -399,6 +402,9 @@ type app struct {
 	// ai is the AI gateway (P3-T12, ai.go): registry, limiter, services, the room runner and the signaling backend. Never
 	// nil once newApp has returned.
 	ai *aiStack
+	// roomSession verifies the room-scoped apiToken (Bearer, live membership) of the REST routes of
+	// P3: /api/v1/gif/* (P3-T13) and, with P3-T11, /api/v1/ai/*. Never nil once newApp has returned.
+	roomSession *api.RoomSession
 	// peers is the late-bound source of peer profiles and client addresses: the room
 	// manager wiring (P2-T26) calls attachPeers once it exists.
 	peers *peerBinding
@@ -523,6 +529,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	a.watchAI(rctx, live, logger)
 	dir := roomDirectory{m: a.rooms}
 	roomSession := api.NewRoomSession(svcTokens, dir)
+	a.roomSession = roomSession
 	// One limiter for every password guess (POST /login and POST /api/v1/token): the two
 	// doors to the same host accounts share the budget of an address and user name.
 	attempts := auth.NewAttemptLimiter()
@@ -547,6 +554,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		activeMW  = limiter.Class("is_room_active", rates.IsRoomActive)
 		serviceMW = limiter.Class("service_tokens", rates.ServiceTokens)
 		apiMW     = limiter.Class("api", rates.API, middleware.WithKeyName(api.KeyNameOf))
+		gifMW     = limiter.Class("gif", rates.GIF)
 		// Slack/Mattermost: one shared per-IP table. Slack calls from a handful of addresses, so
 		// the bucket is in effect shared by all the Slack traffic: to be revisited with a key
 		// per team (P2-T25) when it matters.
@@ -659,6 +667,10 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		RateLimit: integrationsMW, Logger: logger,
 	}
 	api.RegisterSlack(rt, integrations)
+	// P3-T13: the GIF search proxy (gif.go).
+	if err = a.registerGIF(rt, cfg, gifMW, logger, h.GIFTransport); err != nil {
+		return nil, fmt.Errorf("api: gif: %w", err)
+	}
 	// Registered on the router, which runs before the SPA fallback: web treats /mattermost/
 	// as a static alias and would swallow the join route.
 	api.RegisterMattermost(rt, api.MattermostOptions{IntegrationOptions: integrations, Tokens: svcTokens, Grants: grants})
@@ -680,7 +692,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	}
 	secHeaders, err := middleware.SecurityHeaders(middleware.SecurityHeadersConfig{
 		PublicURL: cfg.Server.PublicURL, EmbedOrigins: cfg.HTTP.Embed.Origins, CSP: cfg.HTTP.CSP,
-		ImgHosts:        []string{"https://www.gravatar.com"}, // GIF media hosts are added with the GIF proxy
+		ImgHosts:        append([]string{"https://www.gravatar.com"}, gifImgHosts(cfg.GIF)...), // GIF CDN: protocol.GIFMediaHosts
 		FormActionHosts: oidcFormAction(cfg.Auth.OIDC),
 		TLS:             cfg.Server.TLS.CertFile != "" && cfg.Server.TLS.KeyFile != "",
 		TrustedProxies:  cfg.Server.TrustedProxies,
