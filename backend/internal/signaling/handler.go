@@ -76,9 +76,10 @@ type RoomPort interface {
 	// ConnectionLost: the connection of s is gone and s entered the resume grace
 	// (members get room.peer.updated{connection:"reconnecting"}).
 	ConnectionLost(s *Session)
-	// ConnectionResumed: s was re-bound to a new connection, after session.welcome was
-	// queued (the hub sends room.joined{resumed:true} and the grace buffer).
-	ConnectionResumed(s *Session)
+	// ConnectionResumed: s was re-bound to conn, the new connection, after session.welcome was queued on it (the hub
+	// sends room.joined{resumed:true} and the grace buffer). conn is the connection the welcome went to, given by the
+	// handler: the room layer must not read it again from the session, which may have a newer one by then.
+	ConnectionResumed(s *Session, conn room.PeerConn)
 	// SessionEnded: s is over (grace expired, client left, shutdown, abuse): remove its
 	// membership (room.peer.left) if it has one.
 	SessionEnded(s *Session)
@@ -598,10 +599,19 @@ func (h *Handler) afterConn(ctx context.Context, c *conn, s *Session, readErr er
 			code = int(protocol.CloseMessageTooBig) // the library sent the 1009 itself
 		}
 	}
-	if h.sessions.Detach(s, c, gracefulClose(code)) {
+	// (A session whose end the room layer requested while the connection was closing is not given a grace: Detach sees it.)
+	h.connectionLost(c, s, gracefulClose(code))
+	logging.FromContext(ctx, h.log).Debug("signaling: connection ended", slog.Int("close_code", code))
+}
+
+// connectionLost detaches the ended connection c from s and, when the session enters its resume
+// grace, tells the room layer. Detach hands c over to the grace buffer of the session (conn.divert): from then
+// on whatever the hub still sends on c, and the relays still in its queue, go to that buffer; the hub learns of the
+// loss through the room port a little later, and the relays of that interval are not lost.
+func (h *Handler) connectionLost(c *conn, s *Session, graceful bool) {
+	if h.sessions.Detach(s, c, graceful) {
 		h.opts.Rooms.ConnectionLost(s)
 	}
-	logging.FromContext(ctx, h.log).Debug("signaling: connection ended", slog.Int("close_code", code))
 }
 
 // gracefulClose tells whether a close leaves the session resumable. Codes that mean the
@@ -683,12 +693,10 @@ func (h *Handler) resume(ctx context.Context, c *conn, ident auth.ConnectIdentit
 	if !h.sendWelcome(c, env, s, tok, true, rs.Protocol) {
 		// Keep the session resumable: the new connection never got its welcome. Members must
 		// see "reconnecting" again, as for any connection loss.
-		if h.sessions.Detach(s, c, true) {
-			h.opts.Rooms.ConnectionLost(s)
-		}
+		h.connectionLost(c, s, true)
 		return nil, false, false
 	}
-	h.opts.Rooms.ConnectionResumed(s)
+	h.opts.Rooms.ConnectionResumed(s, c)
 	return s, true, false
 }
 
@@ -714,6 +722,9 @@ func (h *Handler) sendWelcome(c *conn, req protocol.Envelope, s *Session, token 
 			ClientProbeTimeoutMs: clientProbeTimeout,
 		},
 	}
+	// The verdict of the grace buffer, frozen by SessionRegistry.Resume: the client restarts the negotiation with
+	// every peer that is not connected (02 section 4.6).
+	w.ReplayTruncated = resumed && s.ReplayTruncated()
 	return h.send(c, "session.welcome", req.ID, w)
 }
 

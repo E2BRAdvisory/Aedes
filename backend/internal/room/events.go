@@ -87,7 +87,14 @@ type PeerLeft struct {
 	Peer    PeerID
 	Session SessionID
 	Reason  protocol.LeaveReason
+	// disconnectedAt is when the connection of a member that left from its resume grace was lost (zero otherwise).
+	disconnectedAt time.Time
 }
 
 // EventName implements Event.
 func (PeerLeft) EventName() string { return "peer.left" }
+
+// DisconnectedAt is the instant the connection of the member was really lost, for a member that left
+// when its resume grace expired (reason timeout) or ended; the event itself fires after the grace. It is
+// the zero time for a member that left while online: the webhook then uses At().
+func (e PeerLeft) DisconnectedAt() time.Time { return e.disconnectedAt }

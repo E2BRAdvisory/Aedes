@@ -72,9 +72,9 @@ type t07Rooms struct {
 	ended   []string
 }
 
-func (r *t07Rooms) ConnectionLost(s *Session)    { r.add(&r.lost, s) }
-func (r *t07Rooms) ConnectionResumed(s *Session) { r.add(&r.resumed, s) }
-func (r *t07Rooms) SessionEnded(s *Session)      { r.add(&r.ended, s) }
+func (r *t07Rooms) ConnectionLost(s *Session)                     { r.add(&r.lost, s) }
+func (r *t07Rooms) ConnectionResumed(s *Session, _ room.PeerConn) { r.add(&r.resumed, s) }
+func (r *t07Rooms) SessionEnded(s *Session)                       { r.add(&r.ended, s) }
 func (r *t07Rooms) add(l *[]string, s *Session) {
 	r.mu.Lock()
 	*l = append(*l, s.ID())

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/netip"
 	"sync"
@@ -368,6 +369,16 @@ type Session struct {
 	idle          room.Timer
 	ended         bool
 	clientVersion string
+
+	// The resume grace (P2-T14, room/grace.go). reg is the registry that owns the session. sink is the
+	// buffer of the CURRENT or last grace (replaced at every Detach into grace, kept after a resume so that the
+	// hub can still drain it); lostAt is when that grace began; replayTruncated is the verdict the last
+	// resume froze (session.welcome.replayTruncated); endReason is why the session ended.
+	reg             *SessionRegistry
+	sink            *room.GraceSink
+	lostAt          time.Time
+	replayTruncated bool
+	endReason       protocol.LeaveReason
 }
 
 // ID is the session id (UUIDv7).
@@ -390,6 +401,47 @@ func (s *Session) ClientVersion() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.clientVersion
+}
+
+// GraceSink is the buffer the hub sends to while the session has no connection (nil before the first
+// grace). The hub keeps the sink of one grace until it has drained it at the resume.
+func (s *Session) GraceSink() room.PeerConn {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sink == nil {
+		return nil
+	}
+	return s.sink
+}
+
+// LostAt is when the last grace began (the zero time before the first).
+func (s *Session) LostAt() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lostAt
+}
+
+// ReplayTruncated is the verdict of the last resume: the grace buffer lost relays, so session.welcome
+// carries replayTruncated:true and the client restarts the negotiation with the peers that are not connected.
+func (s *Session) ReplayTruncated() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.replayTruncated
+}
+
+// EndReason is why the session ended: protocol.LeaveTimeout when its grace expired, protocol.LeaveLeft for
+// every other end (the zero value while the session lives).
+func (s *Session) EndReason() protocol.LeaveReason {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.endReason
+}
+
+// end finishes the session from the room layer (a hub that removed the member, a ghost): see SessionRegistry.End.
+func (s *Session) end(reason protocol.LeaveReason) {
+	if s.reg != nil {
+		s.reg.endWith(s, reason, 0, "")
+	}
 }
 
 // Conn is the connection currently bound to the session, nil while in grace.
@@ -474,6 +526,10 @@ func WithResumeGrace(d time.Duration) SessionRegistryOption {
 
 // WithSessionEnded registers the callback run (outside every lock, on the goroutine of
 // the clock or of the caller of End) when a session ends, whatever the reason. It must not block.
+// The caller of End can be a ROOM HUB goroutine (hub.endSession ends the session of a member in its grace through
+// the grace buffer, and the end of a session decided by the room runs here): the callback must never Submit to a
+// hub and wait for the answer (it would wait for itself); queueing the work on another goroutine is what
+// HubDispatcher.SessionEnded does.
 func WithSessionEnded(f func(*Session)) SessionRegistryOption {
 	return func(r *SessionRegistry) { r.onEnded = f }
 }
@@ -568,7 +624,7 @@ func (r *SessionRegistry) Create(id auth.ConnectIdentity, ip netip.Addr, conn ro
 	s := &Session{
 		id: logging.NewID(), peerID: logging.NewID(), identity: id.Clone(), ip: ip,
 		created: r.clock.Now(), dedupe: NewDedupeCache(r.clock),
-		resume: h, conn: conn, clientVersion: clientVersion,
+		resume: h, conn: conn, clientVersion: clientVersion, reg: r,
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -598,6 +654,26 @@ func sameIdentity(a, b auth.ConnectIdentity) bool {
 //
 //aedes:secret-result
 func (r *SessionRegistry) Resume(token string, id auth.ConnectIdentity, conn room.PeerConn, clientVersion string) (s *Session, newToken string, old room.PeerConn, err error) {
+	s, newToken, old, err = r.resume(token, id, conn, clientVersion)
+	if errors.Is(err, errEndRequested) {
+		// The room layer ended the session (hub.endSession) on a connection that is still bound, and the reader has
+		// not ended yet: the session is over now, and the resume is told so (nothing was changed by resume).
+		r.End(s)
+		return nil, "", nil, ErrResumeExpired
+	}
+	return s, newToken, old, err
+}
+
+// errEndRequested is the internal answer of resume for a session whose end was requested (see Resume).
+var errEndRequested = errors.New("signaling: end requested")
+
+// endRequester is implemented by the connection (conn.endRequested).
+type endRequester interface{ endRequested() bool }
+
+// resume is Resume without the end requested by the room layer.
+//
+//aedes:secret-result
+func (r *SessionRegistry) resume(token string, id auth.ConnectIdentity, conn room.PeerConn, clientVersion string) (s *Session, newToken string, old room.PeerConn, err error) {
 	if !protocol.IsBase64URL32(token) {
 		return nil, "", nil, ErrResumeUnknown
 	}
@@ -624,8 +700,27 @@ func (r *SessionRegistry) Resume(token string, id auth.ConnectIdentity, conn roo
 	if s.ended {
 		return nil, "", nil, ErrResumeExpired
 	}
+	if q, ok := s.conn.(endRequester); ok && q.endRequested() {
+		return s, "", nil, errEndRequested
+	}
 	old = s.conn
 	s.conn = conn
+	// The verdict for session.welcome.replayTruncated is read now, under the lock that binds the connection, and
+	// frozen: the relays that arrive before the hub binds the member are still kept (room.GraceSink.Freeze).
+	// Only a session that was in grace has a verdict; a duplicate tab (old != nil) has no buffer to speak of.
+	if old != nil {
+		// The connection that is still bound (duplicate tab, half-open TCP) is replaced: from now on what the hub
+		// sends to it goes to a grace buffer of this resume, like the relays it still has queued and the ones it lost
+		// before (conn.divert); the buffer of an earlier grace the hub has not drained yet is carried over.
+		sink := s.newSinkLocked(r)
+		if d, ok := old.(diverter); ok {
+			if lost, _ := d.divert(sink); lost {
+				sink.MarkTruncated()
+			}
+		}
+		s.sink = sink
+	}
+	s.replayTruncated = s.sink != nil && s.sink.Freeze()
 	s.graceGen++
 	if s.graceTimer != nil {
 		s.graceTimer.Stop()
@@ -679,10 +774,45 @@ func (r *SessionRegistry) Detach(s *Session, conn room.PeerConn, graceful bool) 
 	}
 	s.graceGen++
 	gen := s.graceGen
-	s.graceDeadline = r.clock.Now().Add(r.grace)
+	now := r.clock.Now()
+	s.graceDeadline = now.Add(r.grace)
+	s.lostAt = now
+	sink := s.newSinkLocked(r)
+	endNow := false
+	if d, ok := conn.(diverter); ok {
+		lost, ended := d.divert(sink)
+		if lost {
+			sink.MarkTruncated() // this connection lost a relay before the grace began: the replay is truncated
+		}
+		endNow = ended
+	}
+	s.sink = sink
 	s.graceTimer = r.clock.AfterFunc(r.grace, func() { r.expire(s, gen) })
 	s.mu.Unlock()
+	if endNow { // the room layer asked for the end of the session while the connection was closing: no grace
+		r.End(s)
+		return false
+	}
 	return true
+}
+
+// diverter is implemented by the connection (conn.divert): see there.
+type diverter interface {
+	divert(sink *room.GraceSink) (lostRelay, endRequested bool)
+}
+
+// newSinkLocked makes the grace buffer of a new grace (or of a resume that replaces a live connection) and
+// chains the previous one of the session to it, so that nothing it holds or is still sent to it is lost. Its
+// Close, i.e. the end of the session decided by the hub, ends the session and closes the connection that is
+// bound at that moment with the code the hub gave. The caller holds s.mu.
+func (s *Session) newSinkLocked(r *SessionRegistry) *room.GraceSink {
+	sink := room.NewGraceSink(room.ConnID("grace-"+s.id), s.ip, func(code protocol.CloseCode, reason string) {
+		r.endWith(s, protocol.LeaveLeft, code, reason)
+	})
+	if prev := s.sink; prev != nil {
+		prev.Supersede(sink)
+	}
+	return sink
 }
 
 // expire is the grace timer: it ends the session if it is still the same grace period.
@@ -691,13 +821,20 @@ func (r *SessionRegistry) expire(s *Session, gen uint64) {
 	current := !s.ended && s.conn == nil && s.graceGen == gen
 	s.mu.Unlock()
 	if current {
-		r.End(s)
+		r.endWith(s, protocol.LeaveTimeout, 0, "")
 	}
 }
 
 // End finishes the session: it is removed, its token is remembered as expired for a
-// while, its timer stopped and the SessionEnded callback runs once. Idempotent.
-func (r *SessionRegistry) End(s *Session) {
+// while, its timer stopped and the SessionEnded callback runs once. Idempotent. The reason
+// the room layer sees (Session.EndReason) is protocol.LeaveLeft; the expiry of the grace ends it with
+// protocol.LeaveTimeout.
+func (r *SessionRegistry) End(s *Session) { r.endWith(s, protocol.LeaveLeft, 0, "") }
+
+// endWith is End with the reason the room layer sees and, when closeCode is not 0, the close of the connection that is
+// bound to the session at this moment (outside every lock): the session ended because the room ended it (hub.endSession), and a
+// connection that resumed it a moment ago must not be left open with nothing behind it.
+func (r *SessionRegistry) endWith(s *Session, reason protocol.LeaveReason, closeCode protocol.CloseCode, closeText string) {
 	r.mu.Lock()
 	s.mu.Lock()
 	if s.ended {
@@ -706,6 +843,10 @@ func (r *SessionRegistry) End(s *Session) {
 		return
 	}
 	s.ended = true
+	s.endReason = reason
+	if s.sink != nil {
+		s.sink.Discard()
+	}
 	if s.idle != nil {
 		s.idle.Stop()
 		s.idle = nil
@@ -714,6 +855,7 @@ func (r *SessionRegistry) End(s *Session) {
 		s.graceTimer.Stop()
 		s.graceTimer = nil
 	}
+	bound := s.conn
 	s.conn = nil
 	delete(r.byID, s.id)
 	delete(r.byResume, s.resume)
@@ -721,6 +863,9 @@ func (r *SessionRegistry) End(s *Session) {
 	r.rememberEndedLocked(s.resume, now)
 	s.mu.Unlock()
 	r.mu.Unlock()
+	if bound != nil && closeCode != 0 {
+		bound.Close(closeCode, closeText)
+	}
 	if r.onEnded != nil {
 		r.onEnded(s)
 	}

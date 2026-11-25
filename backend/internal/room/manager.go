@@ -75,6 +75,9 @@ type Config struct {
 	// CaptionLanguages is the catalogue of the languages a caption request may name (BCP-47 tags, compared
 	// case-insensitively); empty accepts every well-formed tag (captions.go, P2-T22).
 	CaptionLanguages []string
+	// SingleSessionPerIdentity is room.single_session_per_identity (default false, 02 section 4.7): an
+	// authenticated identity that joins a room it is already in supersedes its older session (grace.go).
+	SingleSessionPerIdentity bool
 }
 
 // DefaultConfig returns the values fixed by 01 section 3.

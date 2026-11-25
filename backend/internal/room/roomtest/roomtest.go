@@ -51,6 +51,7 @@ type FakeConn struct {
 	mu     sync.Mutex
 	frames []room.OutboundFrame
 	closed []CloseCall
+	ends   []CloseCall
 	refuse bool
 }
 
@@ -87,6 +88,22 @@ func (c *FakeConn) Close(code protocol.CloseCode, reason string) {
 	c.mu.Lock()
 	c.closed = append(c.closed, CloseCall{code, reason})
 	c.mu.Unlock()
+}
+
+// EndSession implements room.SessionEnder, as signaling.conn does: it is recorded as an end of the session and, like a
+// Close, as a close call (the code on the wire of a real connection is the first one, the fake records every call).
+func (c *FakeConn) EndSession(code protocol.CloseCode, reason string) {
+	c.mu.Lock()
+	c.ends = append(c.ends, CloseCall{code, reason})
+	c.closed = append(c.closed, CloseCall{code, reason})
+	c.mu.Unlock()
+}
+
+// Ends returns a copy of the recorded EndSession calls.
+func (c *FakeConn) Ends() []CloseCall {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]CloseCall(nil), c.ends...)
 }
 
 // SetSendOK makes Send accept (true) or refuse (false) frames from now on.

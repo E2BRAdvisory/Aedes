@@ -355,20 +355,30 @@ func TestRelaySlowTargetIsClosedAndDoesNotStopTheHub(t *testing.T) {
 	}
 }
 
-// TODAY a member in its resume grace is delivered like any other: nothing puts a member in grace yet.
-// P2-T14 replaces this expectation with the grace buffer, at the one hook (hub.relayTo).
-func TestRelayToAMemberInGraceIsDeliveredNormallyForNow(t *testing.T) {
+// A member in its resume grace gets no frame on its dead connection: the relay is kept in the grace buffer
+// (hub.relayTo marks it, the sink of the session keeps it) and replayed after the snapshot of the resume
+// (P2-T14; the old expectation, delivery as for any member, held only while nothing put a member in grace).
+func TestGraceRelayToAMemberInGraceIsBufferedNotSentToTheDeadConnection(t *testing.T) {
 	e := newJT(t, room.Config{})
 	hub := e.hub("room-a")
 	cs := e.rlRoom(hub, "Alice", "Bob")
 	a, b := cs[0], cs[1]
-	run(t, hub, func(h room.HubAccess) { h.SetConnection(b.pid, protocol.ConnReconnecting) })
+	g, _ := e.grLose(hub, b)
 	m := rlMark(b)
-	if o := e.rlSubmit(hub, a, rlRelay("webrtc.restart", b, &protocol.WebRTCRestart{Gen: 1, Reason: protocol.RestartICEFailed})); o.Err != nil {
+	o := e.rlSubmit(hub, a, rlRelay("webrtc.restart", b, &protocol.WebRTCRestart{Gen: 1, Reason: protocol.RestartICEFailed}))
+	if o.Err != nil {
 		t.Fatal(o.Err)
 	}
-	if got := rlSince(t, b, m[0]); len(got) != 1 || got[0].Type != "webrtc.restart" {
-		t.Fatalf("bob got %v", jtTypes(t, b.conn)[m[0]:])
+	if got := rlSince(t, b, m[0]); len(got) != 0 {
+		t.Fatalf("the dead connection of bob got %v", jtTypes(t, b.conn)[m[0]:])
+	}
+	if n, _ := g.Buffered(); n != 1 {
+		t.Fatalf("%d relays buffered, want 1", n)
+	}
+	nb := roomtest.NewFakeConn("conn-b2")
+	e.grResume(hub, b, nb)
+	if got := jtTypes(t, nb); len(got) != 2 || got[0] != "room.joined" || got[1] != "webrtc.restart" {
+		t.Fatalf("after the resume bob got %v", got)
 	}
 }
 

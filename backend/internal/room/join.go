@@ -142,7 +142,8 @@ func (h *hub) answer(jc *joinState, typ protocol.MessageType, payload any, denie
 	if c.Remember != nil {
 		c.Remember(frame)
 	}
-	h.sendFrame(c.Session.Conn, OutboundFrame{Bytes: frame})
+	// room.denied to an admitted waiter is its last word (a relay for the grace buffer, see lobbyReject).
+	h.sendFrame(c.Session.Conn, OutboundFrame{Bytes: frame, Relay: denied != nil && jc.admitted})
 	for _, f := range after {
 		f()
 	}
@@ -310,6 +311,7 @@ func (h *hub) stepTimeLimitStart(jc *joinState) *joinStop { return h.timeLimitDe
 // answers the joiner and pushes room.peer.joined to the others. The pushes are queued before the
 // response reaches the signaling layer, which completes the request after them (02 section 3.6 rule 6).
 func (h *hub) commitJoin(jc *joinState) {
+	h.supersedeDuplicates(jc) // grace.go: room.single_session_per_identity
 	c := &jc.cmd
 	now := h.clock.Now()
 	p := peer{

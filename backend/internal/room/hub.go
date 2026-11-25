@@ -474,7 +474,7 @@ func (h *hub) removePeer(id PeerID, reason protocol.LeaveReason) bool {
 	}
 	delete(h.st.peers, id)
 	h.publishMembers()
-	h.emit(PeerLeft{eventBase: h.base(), Peer: id, Session: p.session, Reason: reason})
+	h.emit(PeerLeft{eventBase: h.base(), Peer: id, Session: p.session, Reason: reason, disconnectedAt: p.disconnectedAt})
 	return true
 }
 
@@ -648,13 +648,13 @@ func (h *hub) closeAllPeers(code protocol.CloseCode, reason protocol.LeaveReason
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	for _, id := range ids {
-		h.st.peers[id].conn.Close(code, "server_shutdown")
+		h.endSession(h.st.peers[id], code, "server_shutdown") // grace.go: also a member in its grace has its session ended
 		h.removePeer(id, reason)
 	}
 	// lobby.go: lobby.rejected{room_closed} to the waiters, unless the server stops
 	h.lobbyRoomClosed(code)
 	for i := range h.st.lobby { // a waiter is no member: no PeerLeft, but its connection must not outlive the room
-		h.st.lobby[i].conn.Close(code, "server_shutdown")
+		h.endConn(h.st.lobby[i].conn, code, "server_shutdown")
 	}
 	h.st.lobby, h.st.lobbyWaiting = nil, 0
 }

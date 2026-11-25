@@ -22,6 +22,11 @@ type OutboundFrame struct {
 	// Droppable marks frames the connection may discard under backpressure
 	// (02 section 1.7: wb.pointer, annotate.*, broadcast ai.chunk).
 	Droppable bool
+	// Relay marks the copy of a relay addressed to one member (hub.relayTo sets it): a member in
+	// its resume grace keeps such a frame in the grace buffer and gets it again after the snapshot of
+	// the resume, whereas every other frame (a state push, which the snapshot supersedes) is dropped
+	// for it (grace.go). A live connection ignores the flag.
+	Relay bool
 }
 
 // PeerConn is the hub's only view of a WebSocket. It is implemented by
@@ -37,6 +42,13 @@ type PeerConn interface {
 	// Close schedules a close frame; idempotent, non-blocking.
 	Close(code protocol.CloseCode, reason string)
 	RemoteIP() netip.Addr
+}
+
+// SessionEnder is the optional extension of a PeerConn that can end the session behind it, not only close
+// the connection: after EndSession the session cannot be resumed, in whatever state the connection is (hub.endSession,
+// grace.go). Implemented by signaling.conn and by GraceSink.
+type SessionEnder interface {
+	EndSession(code protocol.CloseCode, reason string)
 }
 
 // TurnIssuer issues ephemeral TURN credentials (implemented by internal/turn).

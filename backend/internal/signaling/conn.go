@@ -53,6 +53,9 @@ type socket interface {
 type queuedFrame struct {
 	b         []byte
 	droppable bool
+	// relay: the copy of a relay (room.OutboundFrame.Relay, never droppable): what the grace buffer keeps for a
+	// session that loses its connection, and what is counted as lost when this connection cannot deliver it.
+	relay bool
 }
 
 // connParams are the knobs of a connection; zero values take the defaults of 02.
@@ -112,6 +115,16 @@ type conn struct {
 	inDropped  atomic.Uint64 // inbound frames discarded after a close was scheduled
 	code       protocol.CloseCode
 	reason     string
+	// fb receives what is sent after the connection ended, once it is no longer the connection of its session
+	// (divert): the grace buffer of the session, so that a relay sent between the death of the connection (or its
+	// replacement by a resume) and the moment the hub learns of it is not lost. Guarded by mu.
+	fb *room.GraceSink
+	// lostRelay: a relay that this connection could not deliver and could not hand over (refused while closing,
+	// discarded with the queue, failed write). The next grace buffer starts truncated when it is set. Guarded by mu.
+	lostRelay bool
+	// endReq: the room layer asked for the end of the session behind this connection (EndSession); the first
+	// code on the wire stays what it was, but the session is not resumable. Guarded by mu.
+	endReq bool
 
 	wake       chan struct{}
 	writerDone chan struct{}
@@ -182,8 +195,21 @@ func (c *conn) Send(f room.OutboundFrame) bool {
 		return false // a frame over 1 MiB is a server bug; the caller logs it
 	}
 	c.mu.Lock()
-	if c.closing || c.dead {
+	if fb := c.fb; fb != nil && f.Relay && !f.Droppable {
+		// Handed over to the grace buffer of the session (divert): a relay never waits in a queue that nobody
+		// will deliver (the reader is gone, the session has a newer connection): it goes where the resume will find it.
 		c.mu.Unlock()
+		return fb.Send(f)
+	}
+	if c.closing || c.dead {
+		fb := c.fb
+		if fb == nil && f.Relay && !f.Droppable {
+			c.lostRelay = true
+		}
+		c.mu.Unlock()
+		if fb != nil {
+			return fb.Send(f)
+		}
 		return false
 	}
 	for c.nDroppable > 0 && c.fullLocked(n) {
@@ -200,11 +226,18 @@ func (c *conn) Send(f room.OutboundFrame) bool {
 		// would delay the close frame behind a stalled socket.
 		c.closeLocked(protocol.CloseSlowConsumer, "slow_consumer")
 		c.discardLocked()
+		fb := c.fb
+		if fb == nil && f.Relay {
+			c.lostRelay = true
+		}
 		c.mu.Unlock()
 		c.signal()
+		if fb != nil && f.Relay {
+			return fb.Send(f) // the connection was already handed over: the relay is kept for the resume
+		}
 		return false
 	}
-	c.q = append(c.q, queuedFrame{b: f.Bytes, droppable: f.Droppable})
+	c.q = append(c.q, queuedFrame{b: f.Bytes, droppable: f.Droppable, relay: f.Relay && !f.Droppable})
 	c.qBytes += n
 	if f.Droppable {
 		c.nDroppable++
@@ -212,6 +245,72 @@ func (c *conn) Send(f room.OutboundFrame) bool {
 	c.mu.Unlock()
 	c.signal()
 	return true
+}
+
+// divert hands the connection over to sink, the grace buffer of its session (P2-T14): the session has a
+// grace (Detach) or a newer connection (Resume), and whatever the hub still sends here must not be lost. From now on
+// every relay sent to this connection goes to sink, whatever its state (the reader is gone: nothing would
+// deliver it), and the relays still in the queue (never written) move to it now, in order. The other frames behave
+// as before: a live connection queues them (the session.error that tells a superseded tab why it is closed still
+// reaches it), a closing one refuses them. It reports whether this connection has lost a relay before (the grace buffer then
+// starts truncated) and whether the room layer already asked for the end of the session (the caller ends it).
+func (c *conn) divert(sink *room.GraceSink) (lostRelay, endRequested bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fb = sink
+	c.moveRelaysLocked()
+	return c.lostRelay, c.endReq
+}
+
+// moveRelaysLocked moves the relays of the queue to the grace buffer (c.fb must be set).
+func (c *conn) moveRelaysLocked() {
+	keep := c.q[:0]
+	for _, e := range c.q {
+		if e.relay {
+			c.qBytes -= len(e.b)
+			c.fb.Send(room.OutboundFrame{Bytes: e.b, Relay: true})
+			continue
+		}
+		keep = append(keep, e)
+	}
+	clear(c.q[len(keep):])
+	c.q = keep
+}
+
+// Drain implements the drain the hub asks of the connection a member had: after divert, what the grace buffer holds
+// (a resume that finds the hub still holding this connection, never told of its loss, replays it).
+func (c *conn) Drain() (frames []room.OutboundFrame, truncated, lost bool) {
+	c.mu.Lock()
+	fb := c.fb
+	c.mu.Unlock()
+	if fb == nil {
+		return nil, false, false
+	}
+	return fb.Drain()
+}
+
+// EndSession implements room.SessionEnder: the room layer ends the session behind this connection (a kick, a ban,
+// the time limit, the duplicate-session policy). The connection is closed with code if it is not closing already
+// (the first code on the wire wins, as for any Close), and in every case the session is NOT resumable: Detach
+// (SessionRegistry) sees the request through divert and ends the session instead of giving it a grace; if the
+// connection was handed over to a grace buffer already, the request goes to it.
+func (c *conn) EndSession(code protocol.CloseCode, reason string) {
+	c.mu.Lock()
+	c.endReq = true
+	fb := c.fb
+	c.closeLocked(code, reason)
+	c.mu.Unlock()
+	c.signal()
+	if fb != nil {
+		fb.EndSession(code, reason)
+	}
+}
+
+// endRequested reports whether EndSession was called on this connection.
+func (c *conn) endRequested() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.endReq
 }
 
 func (c *conn) fullLocked(n int) bool {
@@ -232,7 +331,15 @@ func (c *conn) dropOldestDroppableLocked() {
 	}
 }
 
+// discardLocked empties the queue. The relays in it are handed to the grace buffer when the connection has one
+// (divert), else counted as lost (the next grace buffer starts truncated).
 func (c *conn) discardLocked() {
+	for _, e := range c.q { // a relay still here was never handed over (divert moves them): it is lost
+		if e.relay {
+			c.lostRelay = true
+			break
+		}
+	}
 	clear(c.q)
 	c.q, c.qBytes, c.nDroppable = nil, 0, 0
 }
@@ -466,6 +573,15 @@ func (c *conn) writeLoop() {
 		switch kind {
 		case nextFrame:
 			if slow, err := c.writeFrame(f.b); err != nil {
+				if f.relay { // maybe written, maybe not: hand it over (at least once) or count it as lost
+					c.mu.Lock()
+					if c.fb != nil {
+						c.fb.Send(room.OutboundFrame{Bytes: f.b, Relay: true})
+					} else {
+						c.lostRelay = true
+					}
+					c.mu.Unlock()
+				}
 				if slow {
 					c.mu.Lock()
 					c.closeLocked(protocol.CloseSlowConsumer, "slow_consumer")

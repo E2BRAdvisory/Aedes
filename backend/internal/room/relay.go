@@ -307,12 +307,15 @@ func (c RenameCmd) exec(h *hub) {
 // ---- delivery ----
 
 // relayTo queues a relayed frame on the connection of to and reports whether it was queued. It is the
-// ONE place where the copy of a relay reaches a member, so that the grace buffer of P2-T14 has one
-// hook: a member in its resume grace (to.connection == protocol.ConnReconnecting) will get the frame in
-// its buffer (256 messages / 1 MiB, replayed in order after the resume) instead of on a dead
-// connection, and the return value will be true (buffered counts as delivered). Today a member in grace
-// is delivered normally, because nothing puts a member in grace yet.
-func (h *hub) relayTo(to *peer, f OutboundFrame) bool { return h.sendTo(to, f) }
+// ONE place where the copy of a relay reaches a member, and it marks the frame as a relay (OutboundFrame.Relay):
+// a member in its resume grace (to.connection == protocol.ConnReconnecting) holds the grace sink instead of
+// a connection (grace.go), which keeps a relay frame in the grace buffer (256 messages / 1 MiB, replayed in
+// order after the snapshot of the resume) and answers true: buffered counts as delivered. The state pushes
+// (sendTo, broadcast) are dropped for such a member, because the snapshot supersedes them.
+func (h *hub) relayTo(to *peer, f OutboundFrame) bool {
+	f.Relay = true
+	return h.sendTo(to, f)
+}
 
 // encodeRelay builds the copy of a relayed message for its recipients: the id of the sender's envelope
 // (a relay keeps it, receivers dedupe on (senderId, id)), the sender as senderId, the target as the

@@ -143,7 +143,10 @@ func (h *hub) lobbyReject(w lobbyWaiter, reason protocol.LobbyRejectReason, by P
 		h.log.Error("lobby_rejected_encode", "err", err)
 		return
 	}
-	h.sendFrame(w.conn, OutboundFrame{Bytes: b})
+	// A relay for the grace buffer (P2-T14): a waiter whose connection is lost does not get the frame, and it is the
+	// only word it will ever have on the wait, so the buffer of its session keeps it and the resume plays it
+	// (signaling.HubDispatcher.ConnectionResumed: the session is released, there is no room command to run).
+	h.sendFrame(w.conn, OutboundFrame{Bytes: b, Relay: true})
 }
 
 // lobbyRelease tells the signaling layer that the session of w no longer waits.
@@ -201,6 +204,9 @@ func (h *hub) lobbyAdmit(w lobbyWaiter, by PeerID) bool {
 	case r := <-out:
 		switch {
 		case r.Err == nil && r.Value.Type == "room.joined":
+			if w.inGrace { // admitted while its connection is lost: a member in grace, as if it had been one when it was lost
+				h.memberAdmittedInGrace(w)
+			}
 			return true
 		case r.Err == nil: // room.denied: the step's own frame is queued already
 			h.lobbyRelease(w)

@@ -52,6 +52,8 @@ type peer struct {
 	// connection is online unless the session is in its resume grace (P2-T14); the zero
 	// value reads as online.
 	connection protocol.ConnState
+	// disconnectedAt is the instant the connection was lost while connection is reconnecting (grace.go); zero otherwise.
+	disconnectedAt time.Time
 	// authenticated: the identity is a host user, an OIDC principal or a peer JWT (auth.HasIdentity).
 	authenticated bool
 	// nameLocked: the display name is the verified name of the identity and cannot be changed.
@@ -139,6 +141,10 @@ type lobbyWaiter struct {
 	authenticated bool
 	since         time.Time
 	join          joinState
+	// inGrace: the connection of the waiter is lost and its session is in the resume grace (conn is then the grace
+	// sink); lostAt is when. A waiter admitted in that state becomes a member in grace (lobby.go, grace.go).
+	inGrace bool
+	lostAt  time.Time
 }
 
 // roomSeed is the last consistent state of a room: what a rebuilt hub starts from.

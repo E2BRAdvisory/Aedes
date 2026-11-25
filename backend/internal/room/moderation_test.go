@@ -334,6 +334,14 @@ func (c mtConn) Close(code protocol.CloseCode, reason string) {
 	c.FakeConn.Close(code, reason)
 }
 
+// EndSession is what hub.endSession calls on a connection that can end its session (P2-T14): logged as the close it is.
+func (c mtConn) EndSession(code protocol.CloseCode, reason string) {
+	c.mu.Lock()
+	*c.log = append(*c.log, fmt.Sprintf("close:%d:%s", code, reason))
+	c.mu.Unlock()
+	c.FakeConn.EndSession(code, reason)
+}
+
 // joinOrdered joins a new member whose connection records the order of what it is sent and closed with.
 func (r *mtRoom) joinOrdered(name string) (*jtClient, func() []string) {
 	r.t.Helper()
@@ -469,13 +477,17 @@ func TestKickSlowTargetDoesNotBlockTheHub(t *testing.T) {
 	if len(res.Affected) != 1 || r.isMember(r.g1) {
 		t.Fatalf("result = %+v member = %v", res, r.isMember(r.g1))
 	}
-	// CURRENT BEHAVIOUR, until P2-T14 hooks modClose: the refused Send of session.kicked closes the connection with
-	// 4008 first, and on a real connection the first code wins, so the client would see 4008 (and the signaling layer a
-	// lost connection, with a live resume token) instead of session.kicked + 4004. The fake records every call, in
-	// order, which is what this pins: 4008 first, then the 4004 that the real connection ignores.
+	// The refused Send of session.kicked closes the connection with 4008 first, and on a real connection the first code
+	// wins on the wire: the client sees 4008. What must NOT depend on that is the fate of the session: modClose is
+	// hub.endSession, which asks the connection to END the session (room.SessionEnder), so the signaling layer gives it
+	// no grace and the resume token is dead (signaling: TestKickOfAMemberWithAFullQueueIsNotResumable end to end). The fake
+	// records every call, in order: 4008 first, then the end of the session with 4004.
 	closes := r.g1.conn.Closes()
 	if len(closes) < 2 || closes[0].Code != protocol.CloseSlowConsumer || closes[len(closes)-1].Code != protocol.CloseKicked {
 		t.Fatalf("closes = %+v", closes)
+	}
+	if ends := r.g1.conn.Ends(); len(ends) != 1 || ends[0].Code != protocol.CloseKicked {
+		t.Fatalf("the session of the kicked member was not ended: %+v", ends)
 	}
 }
 

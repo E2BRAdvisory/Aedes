@@ -173,6 +173,8 @@ func (d *HubDispatcher) Dispatch(submit context.Context, in Inbound, reply *Repl
 		return d.dispatchPlayer(submit, in, reply) // dispatch_player.go (P2-T22)
 	case "geo.request", "geo.grant", "geo.deny":
 		return d.dispatchGeo(submit, in, reply) // dispatch_geo.go (P2-T22)
+	case "session.token.refresh":
+		return d.dispatchSession(submit, in, reply) // dispatch_session.go (P2-T14)
 	}
 	return ErrUnhandledType
 }

@@ -269,11 +269,30 @@ func (h *hub) timeLimitExpire() {
 
 // ---- the close ----
 
-// timeLimitClose is the one place where this file ends the session of a member (seam S3): the connection is closed with
-// code. When P2-T14 lands, the body becomes h.endSession(p, code, reason) (close the connection if it is alive and
-// end the session of a member that is in its grace).
+// timeLimitClose is the one place where this file ends the session of a member (seam S3): hub.endSession (grace.go),
+// whose contract is that the session cannot be resumed afterwards in any state of the connection, a member in its
+// resume grace included (a resume of it is answered session.resume_expired).
 func (h *hub) timeLimitClose(p *peer, code protocol.CloseCode, reason string) {
-	p.conn.Close(code, reason)
+	h.endSession(p, code, reason)
+}
+
+// timeLimitAfterResume is the part of the resume that belongs to the time limit (P2-T14, called by memberResumed after
+// the snapshot and before the replay of the buffer): a member that comes back during the grace of a limit that is reached
+// is told when it will be disconnected, with the values the others were given (graceMs 15000 and the ORIGINAL
+// disconnectAt, never recomputed): the snapshot only says "reached", and the frame it missed went to its grace buffer
+// as a state push, which is dropped. Nothing is sent without a limit, before it is reached or after the close (nobody
+// resumes then: the sessions were ended).
+func (h *hub) timeLimitAfterResume(p *peer) {
+	l := h.st.timeLimit.current()
+	if l == nil || !l.reached || l.closed || h.st.shuttingDown {
+		return
+	}
+	b, err := h.encode("room.timelimit.ended", protocol.TimeLimitEnded{GraceMs: timeLimitGrace.Milliseconds(), DisconnectAt: l.disconnectAt.UnixMilli()})
+	if err != nil {
+		h.log.Error("timelimit_ended_encode", "err", err)
+		return
+	}
+	h.sendTo(p, OutboundFrame{Bytes: b})
 }
 
 // timeLimitCloseAll is the close at the end of the grace: every member is closed with 4006 and leaves with

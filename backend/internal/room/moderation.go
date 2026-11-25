@@ -34,9 +34,9 @@ import (
 //
 // Where a P2 neighbour hooks in (each is one function of this file, empty or one line):
 //
-//   - modClose: the end of the session of a removed member. Today PeerConn.Close; for a member in its resume
-//     grace (connection "reconnecting", no live connection) P2-T14 adds the termination of the session
-//     there (S3);
+//   - modClose: the end of the session of a removed member: hub.endSession (grace.go, S3), whose contract is that
+//     the session cannot be resumed afterwards, whatever the state of the connection (live, already closing with
+//     4008, dead and not yet known to the hub, in its resume grace);
 //   - modRevokeBreakoutTickets and modEjectFamily: the breakout task (P2-T19, S7);
 //   - modEjectWaiters: P2-T16 owns the lobby; here the waiters get the same session.kicked + 4004 as the
 //     members (the room is being emptied: nobody is left to admit them), and the list the presenters see is
@@ -288,14 +288,14 @@ func (h *hub) modEvict(p *peer, kicked []byte, leave protocol.LeaveReason, code 
 	h.modClose(&gone, code)
 }
 
-// modClose is the ONE place where this file ends the session of a member it has removed (S3): it asks the
-// connection to close with code, after what is queued. CONTRACT EXPECTED OF P2-T14, which hooks here: it must end
-// the session (the resume token dies with it) ALWAYS, also when the connection was already closed with another code
-// (a refused Send closes with 4008 first, and the first code wins on the connection, so the client may see 4008
-// instead of session.kicked + 4004 and the signaling layer would treat the session as a lost connection) and when
-// the member is in its resume grace (there is no live connection to close).
+// modClose is the ONE place where this file ends the session of a member it has removed (S3): hub.endSession
+// (grace.go), with the code the client gets. Its contract holds here: the session is ended (the resume token dies
+// with it) ALWAYS, also when the connection was already closed with another code (a refused Send of session.kicked
+// closes with 4008 first and the first code wins on the wire, so the client may see 4008, but the session is not given
+// a grace) and when the member is in its resume grace (the grace buffer ends the session: a resume is answered
+// session.resume_expired).
 func (h *hub) modClose(p *peer, code protocol.CloseCode) {
-	p.conn.Close(code, code.Name())
+	h.endSession(p, code, code.Name())
 }
 
 // modRevokeBreakoutTickets is the hook of the breakout task (P2-T19, S7): the tickets the removed member holds
@@ -317,8 +317,8 @@ func (h *hub) modEjectWaiters(kicked []byte) int {
 	for i := range h.st.lobby {
 		w := &h.st.lobby[i]
 		h.sendFrame(w.conn, OutboundFrame{Bytes: kicked})
-		w.conn.Close(protocol.CloseKicked, protocol.CloseKicked.Name())
-		h.lobbyRelease(*w) // lobby.go (P2-T16): the session pointer no longer says "waiting"
+		h.endConn(w.conn, protocol.CloseKicked, protocol.CloseKicked.Name()) // as for a member: not resumable, in grace too
+		h.lobbyRelease(*w)                                                   // lobby.go (P2-T16): the session pointer no longer says "waiting"
 	}
 	h.st.lobby, h.st.lobbyWaiting = nil, 0
 	h.publishMembers()
