@@ -5,6 +5,73 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
+## [1.13.0] - 2026-11-25
+
+### Added
+- Session resume in the room hub: a member whose connection drops stays a member for the resume grace
+  (`signaling.resume_grace`, 30 s) and is shown as `reconnecting`; the relays addressed to it meanwhile are buffered
+  (256 messages, 1 MiB) and replayed in order after the fresh `room.joined{resumed:true}`, and `welcome.replayTruncated`
+  tells the client when some were lost. The grace expiry removes the member with `room.peer.left{timeout}` and
+  re-elects the host. Also `session.token.refresh`, and `room.single_session_per_identity` for authenticated
+  identities (P2-T14).
+- Moderation: `moderation.mute`, `hide`, `stop_screen` and `noise_suppression` for one member or everybody else,
+  `moderation.kick`, `ban` and `eject_all` with `session.kicked` and close code 4004 or 4005, the ban list of a room
+  (browser and verified identity, `room.bans_max`) and `moderation.recording_notice`. A session ended by the room
+  cannot be resumed (P2-T15).
+- Lobby: `lobby.set`, `accept`, `reject`, `accept_all` and `reject_all`, the waiting list for presenters, admission
+  that applies every join rule again, a waiting time of 15 minutes and at most 64 waiting sessions per room (P2-T16).
+- Room time limit: the first presenter with a duration (join parameter, bounded by `room.max_duration`) or
+  `room.time_limit` starts it; `room.timelimit.started`, then `room.timelimit.ended` with 15 s of grace and close code
+  4006. An expired room refuses joins with `time_limit_reached` until it is reaped (P2-T17).
+- Screen-share annotations: the 15 `annotate.*` messages, stored shapes and texts replayed to late joiners, owner
+  permissions and clean-up when the owner stops sharing or leaves (P2-T21).
+- Relays with server rules: captions for everybody (`caption.*`), file metadata and aborts (`file.*`), the shared
+  player (`player.*`) and geolocation with consent (`geo.*`) (P2-T22).
+- REST endpoints of the AI gateway: `GET /api/v1/ai/providers`, `GET /api/v1/ai/providers/{providerId}/models`,
+  `POST /api/v1/ai/chat/completions` (SSE), `POST /api/v1/ai/test`, `/summarize`, `/translate` and `/transcribe`,
+  behind the room-scoped `apiToken` of a live member (P3-T11).
+- GIF search proxy: `GET /api/v1/gif/search` and `GET /api/v1/gif/trending` over the KLIPY API. The key stays on the
+  server, only media on KLIPY's CDN hosts are returned and advertisement items are dropped (P3-T13).
+- Web app: the whiteboard object model and its synchronisation with the hub (snapshot in parts, optimistic edits,
+  pointers, the same sanitising rules as the server, opaque objects in rooms with a `#clavis` key). The canvas is not
+  part of this release (P5-T05).
+
+### Changed
+- `gif.content_filter` must be one of `off`, `low`, `medium`, `high`; any other value is refused at start-up.
+- With `gif.enabled`, the Content-Security-Policy `img-src` lists `static.klipy.com`, `static1.klipy.com` and
+  `static2.klipy.com`, and a plaintext `chat.relay` of kind `gif` whose `gifUrl` is on another host is refused with
+  `protocol.invalid_payload`.
+- `room.password.check` answers as for an unknown room when the room has reached its time limit.
+- The generated TypeScript contract gained `GIFMediaHosts`; no signaling message type was added or changed
+  (`ProtocolMinor` stays 0). No configuration key or environment variable was added, renamed or removed.
+
+### Not yet available
+- The WebSocket signaling endpoint `/ws` is still not mounted in the server (task P2-T26). The room features of this
+  release are implemented and tested on their own but no browser can reach them yet, and the REST endpoints that need
+  the `apiToken` of a member (`/api/v1/ai/*`, `/api/v1/gif/*`, the Bearer form of `/api/v1/turn/credentials`) cannot
+  be called by a client until then: without a token they answer 401.
+- Until that wiring the `room.*` settings are still not mapped (`max_participants`, `idle_ttl`, `bans_max`,
+  `ban_enabled`, `time_limit`, `max_duration`, `single_session_per_identity`, `annotations.*`, `polls.*`,
+  `whiteboard.*` and the others listed for 1.12.0): the defaults of the specification apply, so a room has no time
+  limit unless a presenter joins with a duration. The password worker pool and the attempt limiter are still not
+  connected to the room manager.
+- The GIF proxy follows KLIPY's public documentation and has not been exercised with a production key: check a search
+  and the trending list with your key before relying on it.
+- The whiteboard canvas and toolbar, the UI of annotations, lobby, moderation and captions, and breakout rooms arrive
+  with their own tasks.
+
+### Known limits
+- Stored annotations of a room are bounded to 256 KiB so that the join snapshot stays under 1 MiB: a room holds about
+  forty freehand strokes of 128 points rather than the 500 shapes of the count limit. If a snapshot would still be
+  too large it is sent without annotations and a warning is logged.
+- An annotation can be restored only while its screen is still shared and among the last 700 erasures.
+
+### Upgrade note
+Aedes keeps room state in memory. Upgrading restarts the server: running meetings end, browsers reconnect and rejoin,
+and anything held only by the server (polls in progress, the lobby queue, runtime room locks, bans, a running time
+limit, annotations, whiteboard snapshots) is lost. Plan the upgrade for a quiet moment. See "Upgrades and restarts" in
+`docs/self-hosting.md`. Check `gif.content_filter` in your configuration before upgrading (see "Changed").
+
 ## [1.12.0] - 2026-11-24
 
 ### Added
