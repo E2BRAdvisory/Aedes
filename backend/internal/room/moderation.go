@@ -318,9 +318,11 @@ func (h *hub) modEjectWaiters(kicked []byte) int {
 		w := &h.st.lobby[i]
 		h.sendFrame(w.conn, OutboundFrame{Bytes: kicked})
 		w.conn.Close(protocol.CloseKicked, protocol.CloseKicked.Name())
+		h.lobbyRelease(*w) // lobby.go (P2-T16): the session pointer no longer says "waiting"
 	}
 	h.st.lobby, h.st.lobbyWaiting = nil, 0
 	h.publishMembers()
+	h.lobbyRearm() // lobby.go (P2-T16): nobody waits, so no timer of lobby.max_wait
 	h.pushLobbyList()
 	return n
 }

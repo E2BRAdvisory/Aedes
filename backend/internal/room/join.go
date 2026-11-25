@@ -87,6 +87,7 @@ func (h *hub) join(c JoinCmd) {
 	}
 	c.Identity = c.Identity.Clone()
 	h.runJoin(&joinState{cmd: c})
+	h.lobbyDrainIfOff() // lobby.go: step 16, "lobby off with waiters: admit all"
 }
 
 // runJoin executes steps 2 to 16. The lobby admission (P2-T16) calls it again with admitted set.
@@ -277,6 +278,9 @@ func (h *hub) stepLobby(jc *joinState) *joinStop {
 	if !h.st.lobbyEnabled || jc.admitted || jc.ticket != nil || jc.role.PresenterLevel() || auth.HasIdentity(jc.principal) {
 		return nil
 	}
+	if len(h.st.lobby) >= lobbyWaitersMax {
+		return denyWith(protocol.DenyFull, "lobby_full") // lobby.go: the budget of room.joined and lobby.list
+	}
 	c := &jc.cmd
 	now := h.clock.Now()
 	stored := *jc
@@ -289,6 +293,7 @@ func (h *hub) stepLobby(jc *joinState) *joinStop {
 	})
 	h.st.lobbyWaiting = len(h.st.lobby)
 	h.publishMembers()
+	h.lobbyRearm() // lobby.go: the timer of lobby.max_wait
 	if c.Committed != nil {
 		c.Committed(true)
 	}
@@ -593,6 +598,7 @@ func (h *hub) reannounceAll() {
 		}
 		h.sendFrame(w.conn, OutboundFrame{Bytes: b})
 	}
+	h.lobbyRearm() // lobby.go: the waiters are back, so is the timer of lobby.max_wait
 }
 
 // ---- leave ----
@@ -612,6 +618,7 @@ func (h *hub) leave(c LeaveCmd) {
 		h.st.lobby = append(h.st.lobby[:i], h.st.lobby[i+1:]...)
 		h.st.lobbyWaiting = len(h.st.lobby)
 		h.publishMembers()
+		h.lobbyRearm() // lobby.go
 		h.pushLobbyList()
 		send(c.Reply, Reply[struct{}]{})
 		return

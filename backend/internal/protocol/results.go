@@ -10,8 +10,11 @@ package protocol
 // are also pushed. The registry (registry.go) names the result of every request in
 // Spec.Result, and the generated TypeScript maps each request type to it.
 
-// LobbyChangedResult is the ack result of lobby.accept and lobby.reject (S to C): false when the
-// session was no longer waiting at the moment the hub applied the command (02 section 5.4).
+// LobbyChangedResult is the ack result of lobby.accept and lobby.reject (S to C). A target that is not waiting
+// in the lobby is not a result but the error room.not_in_lobby. For lobby.reject it is always true. For
+// lobby.accept it tells whether the waiter is a member now: false when the re-run of the join steps refused it
+// (it was told by room.denied or lobby.rejected and has left the lobby all the same). The text of 02
+// section 5.4 leaves the case of false open; this is the reading of the implementation (P2-T16).
 type LobbyChangedResult struct {
 	Changed bool `json:"changed"`
 }

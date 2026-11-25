@@ -192,6 +192,19 @@ type JoinCmd struct {
 	// still in flight and gets nothing. It must be short and never block (the dedupe cache is a
 	// mutex-guarded map: no I/O) and must not touch the hub or keep the slice for writing.
 	Remember func(frame []byte)
+	// Released, when set, runs ON THE HUB GOROUTINE when a session that waits in the lobby leaves it without
+	// becoming a member: the presenter rejected it, its wait timed out, the admission re-check refused it, or
+	// it was ejected (lobby.go). The signaling layer uses it to clear the membership pointer of the session,
+	// which Committed(true) pointed at the lobby. It must not block and must not touch the hub. It is not
+	// called when the session leaves of its own accord (LeaveCmd: the caller clears the pointer) nor when the
+	// room closes (the connection is closed with it).
+	//
+	// Why it is needed: a pointer that still says "waiting" after the hub has dropped the waiter is a lie the
+	// session believes. Once the resume of a session exists (P2-T14), the first loss of the connection of such
+	// a session routes a ConnLost to the lobby of its room, which answers room.not_joined and ends the
+	// session as "not a member". (SetMembership(nil) does not re-arm the 10-minute no-join timer: only the
+	// handshake does, so that is not what Released is for.)
+	Released func()
 	Reply    chan Reply[JoinResult]
 }
 

@@ -63,6 +63,7 @@ const (
 	timerPollFlush               // polls.go: end of a vote throttle window
 	wbTimer                      // whiteboard.go: paced delivery of snapshots
 	timerAIRun                   // aithread.go: watchdog of the AI run in flight
+	timerLobbyWait               // lobby.go: the nearest end of a lobby wait (lobby.max_wait)
 	// timerUserBase is the first kind reserved for tests of this package: every kind above stays below it.
 	timerUserBase TimerKind = 1000
 )
@@ -629,6 +630,8 @@ func (h *hub) closeAllPeers(code protocol.CloseCode, reason protocol.LeaveReason
 		h.st.peers[id].conn.Close(code, "server_shutdown")
 		h.removePeer(id, reason)
 	}
+	// lobby.go: lobby.rejected{room_closed} to the waiters, unless the server stops
+	h.lobbyRoomClosed(code)
 	for i := range h.st.lobby { // a waiter is no member: no PeerLeft, but its connection must not outlive the room
 		h.st.lobby[i].conn.Close(code, "server_shutdown")
 	}

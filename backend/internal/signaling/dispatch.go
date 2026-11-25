@@ -159,6 +159,8 @@ func (d *HubDispatcher) Dispatch(submit context.Context, in Inbound, reply *Repl
 		return d.dispatchAccess(submit, in, reply) // dispatch_access.go (P2-T11)
 	case "ai.request", "ai.cancel":
 		return d.dispatchAI(submit, in, reply) // dispatch_ai.go: the broadcast AI of the room
+	case "lobby.set", "lobby.accept", "lobby.reject", "lobby.accept_all", "lobby.reject_all":
+		return d.dispatchLobby(submit, in, reply) // dispatch_lobby.go (P2-T16)
 	}
 	return ErrUnhandledType
 }
@@ -474,6 +476,13 @@ func (d *HubDispatcher) submitJoin(sub context.Context, in Inbound, rj *protocol
 		// Runs on the hub goroutine just before the response frame is queued: the router must see
 		// the membership by the time the client can answer.
 		Committed: func(waiting bool) { s.SetMembership(roomMembership{room: string(target), waiting: waiting}) },
+		// Runs on the hub goroutine when a waiter leaves the lobby without joining (rejected, timed out, refused at
+		// the admission): the session is no longer waiting. A pointer that moved on (the session left or joined elsewhere) stays.
+		Released: func() {
+			if m := s.Membership(); m != nil && m.Waiting() && m.RoomID() == string(target) {
+				s.SetMembership(nil)
+			}
+		},
 		// Runs on the hub goroutine just before the frame is queued: the answer is in the dedupe
 		// cache by the time the client can see it, so a retry of the same id never finds a gap.
 		Remember: reply.Remember,

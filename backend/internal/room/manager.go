@@ -58,6 +58,9 @@ type Config struct {
 	// NoBan turns the bans off (room.ban_enabled: false; cmd/server maps NoBan = !room.ban_enabled): moderation.ban falls
 	// back to a kick, nothing is recorded and join step 7 denies nobody. The zero value keeps the bans on.
 	NoBan bool
+	// LobbyMaxWait is how long a session may wait in the lobby (lobby.max_wait, 02 section 5.4); zero or
+	// less is the default of 15 minutes (lobby.go). There is no configuration key for it yet.
+	LobbyMaxWait time.Duration
 }
 
 // DefaultConfig returns the values fixed by 01 section 3.
