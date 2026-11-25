@@ -23,7 +23,7 @@ func TestTsgenDeterministicAndComplete(t *testing.T) {
 		"export interface AnnotatePermissions extends AnnotateTarget", "export interface SessionError extends ErrorBody",
 		"export type TimeLimitStarted = TimeLimitState;", "export type RecordingNotice = ModerationRecordingNotice;",
 		"export type ErrorCode =\n  | \"protocol.bad_json\"", "export type Role =\n  | \"host\"",
-		"export type CollabMsg =", "export const ReservedRoomIDs", "export const EmojiRanges", "export const WbObjectTypes",
+		"export type CollabMsg =", "export const ReservedRoomIDs", `export const GIFMediaHosts: readonly string[] = ["static.klipy.com", "static1.klipy.com", "static2.klipy.com"];`, "export const EmojiRanges", "export const WbObjectTypes",
 		"export const WbNestedTypes", "export type C2SMessageType =", "export type S2CMessageType =", "export interface C2SPayloadMap",
 		"export interface S2CPayloadMap", "export type PayloadOf<", "export const C2S_SPECS", "export const S2C_SPECS", "export interface S2CLimits", "export const ERROR_CODES",
 		"version: number /* uint64 */", "export interface Envelope<T extends MessageType = MessageType, P = unknown>", "export type Msg<T extends MessageType", "& { type: T; payload: P };",

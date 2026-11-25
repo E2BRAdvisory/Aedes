@@ -3160,6 +3160,7 @@ export const ERROR_CODES: readonly ErrorCode[] = [
 // ---- tables of the package (Go variables) ----
 
 export const ReservedRoomIDs: readonly string[] = ["api", "ws", "assets", "static", "fonts", "images", "lang", "auth", "join", "login", "logout", "logged", "newcall", "privacy", "about", "activeRooms", "customizeRoom", "icetest", "widget", "maker", "brand", "buttons", "themes", "stats", "slack", "mattermost", "healthz", "readyz", "metrics", "profile", "isRoomActive", "isWidgetRoomActive", "createRoomToken", "oidcPresenterToken", "oidcIdentity", "hostIdentity", "robots.txt", "sitemap.xml", "favicon.svg"];
+export const GIFMediaHosts: readonly string[] = ["static.klipy.com", "static1.klipy.com", "static2.klipy.com"];
 export const EmojiRanges: readonly (readonly [number, number])[] = [
   [0xA9, 0xA9],
   [0xAE, 0xAE],

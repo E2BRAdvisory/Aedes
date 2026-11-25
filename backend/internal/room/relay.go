@@ -157,10 +157,10 @@ func chatBodyIsPrivate(body protocol.Sealable) bool {
 	return json.Unmarshal(body, &b) == nil && b.Private
 }
 
-// chatGifAllowed is the hook of the GIF task for the allow-list of the GIF CDN hosts that a plaintext
-// body of kind "gif" may point at (protocol.ChatBody.Validate leaves that to the hub, because it is
-// configuration). There is no such configuration yet: every https host the protocol accepted passes.
-func chatGifAllowed(protocol.Sealable) bool { return true }
+// chatGifAllowed checks the GIF CDN allow-list that a plaintext body of kind "gif" may point at
+// (protocol.ChatBody.Validate leaves that to the hub). The list is the one of the GIF proxy and of
+// the CSP: protocol.GIFMediaHosts.
+func chatGifAllowed(body protocol.Sealable) bool { return protocol.ChatBodyGIFAllowed(body) }
 
 // RoomEmojiCmd is chat.room_emoji: a floating reaction, pushed to every member including the
 // sender (receivers take the name from senderId). It is an event.

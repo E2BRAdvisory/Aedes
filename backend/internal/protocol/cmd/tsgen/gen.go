@@ -57,6 +57,7 @@ type tsVar struct {
 func contractVars() []tsVar {
 	return []tsVar{
 		{name: "ReservedRoomIDs", tsTyp: "readonly string[]", value: protocol.ReservedRoomIDs},
+		{name: "GIFMediaHosts", tsTyp: "readonly string[]", value: protocol.GIFMediaHosts()},
 		{name: "EmojiRanges", tsTyp: "readonly (readonly [number, number])[]", hex: true, value: protocol.EmojiRanges},
 		{name: "WbObjectTypes", tsTyp: "readonly string[]", value: protocol.WbObjectTypes},
 		{name: "WbNestedTypes", tsTyp: "readonly string[]", value: protocol.WbNestedTypes},

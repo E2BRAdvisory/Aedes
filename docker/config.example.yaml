@@ -318,7 +318,7 @@ gif:
   enabled: false
   # klipy_key: provided by AEDES_GIF_KLIPY_KEY (the key never reaches the browser)
   limit: 24
-  content_filter: high
+  content_filter: high             # KLIPY vocabulary: off | low | medium | high (anything else stops the server at start-up)
 
 geoip:
   enabled: false                   # sends client IPs to the service in url_template

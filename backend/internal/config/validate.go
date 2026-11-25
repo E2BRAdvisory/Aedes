@@ -560,6 +560,9 @@ func (v *validator) notify(c *Config) {
 	}
 }
 
+// gifContentFilters is KLIPY's vocabulary for content_filter (internal/gif refuses the same).
+var gifContentFilters = []string{"off", "low", "medium", "high"}
+
 func (v *validator) gif(c *Config) {
 	g := &c.GIF
 	if g.Enabled && g.KlipyKey == "" {
@@ -568,6 +571,8 @@ func (v *validator) gif(c *Config) {
 	v.intRange("gif.limit", g.Limit, 1, 50) // [04] GifLimit: 1..50
 	if g.ContentFilter == "" {
 		v.errorf("gif.content_filter", "must not be empty")
+	} else if !contains(gifContentFilters, strings.ToLower(g.ContentFilter)) {
+		v.errorf("gif.content_filter", "must be one of %s (got %q)", strings.Join(gifContentFilters, ", "), g.ContentFilter)
 	}
 }
 
