@@ -65,6 +65,7 @@ const (
 	timerAIRun                   // aithread.go: watchdog of the AI run in flight
 	timerLobbyWait               // lobby.go: the nearest end of a lobby wait (lobby.max_wait)
 	timerTimeLimit               // timelimit.go: deadline of the room time limit, then the end of its grace
+	timerGeoExpiry               // geo.go: expiry of the oldest pending geolocation request
 	// timerUserBase is the first kind reserved for tests of this package: every kind above stays below it.
 	timerUserBase TimerKind = 1000
 )
@@ -130,6 +131,14 @@ type roomState struct {
 	mod *modState
 	// ann is the screen-share annotation state of the room (P2-T21, annotate.go); nil until first used.
 	ann *annState
+	// captions is the state of the captions requested for everybody (P2-T22, captions.go); nil: none requested.
+	captions *captionsState
+	// files is the routing record of the file transfers announced through the server (P2-T22, files.go); nil until the first one.
+	files *fileState
+	// player is the shared player opened for the whole room (P2-T22, player.go); nil: none.
+	player *playerState
+	// geo is the geolocation requests waiting for an answer (P2-T22, geo.go); nil until the first one.
+	geo *geoState
 
 	// replied and deferring are the bookkeeping of execMember for the member command being executed;
 	// deferred holds the replies of the member commands whose answer was deferred (deferReply).
@@ -229,6 +238,8 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 		h.st.lobby = append(h.st.lobby, seed.lobby...)
 		h.st.lobbyWaiting = len(h.st.lobby)
 		h.restorePolls(seed.polls)
+		h.st.captions = seed.captions // captions.go (P2-T22)
+		h.st.player = seed.player     // player.go (P2-T22)
 		h.st.access.restore(seed.access)
 		h.restoreMod(seed.mod)
 		h.st.ann = adoptAnn(seed.ann)
@@ -483,8 +494,9 @@ func (h *hub) publishMembers() {
 		access: h.st.access.seed(),
 		mod:    h.st.mod.seed(),
 	}
-	h.st.lastGood.ann = h.st.ann                    // a REFERENCE, like the whiteboard (annotate.go)
-	h.st.lastGood.timeLimit = h.st.timeLimit.seed() // timelimit.go
+	h.st.lastGood.ann = h.st.ann                                              // a REFERENCE, like the whiteboard (annotate.go)
+	h.st.lastGood.timeLimit = h.st.timeLimit.seed()                           // timelimit.go
+	h.st.lastGood.captions, h.st.lastGood.player = h.st.captions, h.st.player // captions.go, player.go (P2-T22)
 }
 
 // ---- sending ----

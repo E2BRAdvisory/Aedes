@@ -157,4 +157,7 @@ type roomSeed struct {
 	ann    *annState // REFERENCE to the annotation state of the room, never a copy (annotate.go)
 	// timeLimit is the immutable time limit of the room, shared with the hub that was rebuilt (timelimit.go).
 	timeLimit *timeLimit
+	// captions and player are immutable once set (a change replaces the pointer), so the seed shares them (P2-T22).
+	captions *captionsState
+	player   *playerState
 }

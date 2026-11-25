@@ -165,6 +165,14 @@ func (d *HubDispatcher) Dispatch(submit context.Context, in Inbound, reply *Repl
 		"annotate.shape.delete", "annotate.shape.clear", "annotate.text.draft", "annotate.text.create", "annotate.text.restore", "annotate.text.update",
 		"annotate.text.move", "annotate.text.delete", "annotate.text.clear":
 		return d.dispatchAnnotate(submit, in, reply) // dispatch_annotate.go (P2-T21)
+	case "caption.request_start", "caption.stop", "caption.consent", "caption.relay":
+		return d.dispatchCaptions(submit, in, reply) // dispatch_captions.go (P2-T22)
+	case "file.meta", "file.abort", "file.receive_abort":
+		return d.dispatchFiles(submit, in, reply) // dispatch_files.go (P2-T22)
+	case "player.open", "player.close":
+		return d.dispatchPlayer(submit, in, reply) // dispatch_player.go (P2-T22)
+	case "geo.request", "geo.grant", "geo.deny":
+		return d.dispatchGeo(submit, in, reply) // dispatch_geo.go (P2-T22)
 	}
 	return ErrUnhandledType
 }

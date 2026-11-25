@@ -72,6 +72,9 @@ type Config struct {
 	// bounds it, so with room.time_limit set and room.max_duration at 0 a presenter can ask for up to 99:59:59.
 	// An operator who wants a ceiling sets room.max_duration (the config validator requires time_limit <= max_duration).
 	TimeLimit, MaxDuration time.Duration
+	// CaptionLanguages is the catalogue of the languages a caption request may name (BCP-47 tags, compared
+	// case-insensitively); empty accepts every well-formed tag (captions.go, P2-T22).
+	CaptionLanguages []string
 }
 
 // DefaultConfig returns the values fixed by 01 section 3.

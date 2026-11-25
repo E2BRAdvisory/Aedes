@@ -441,6 +441,8 @@ func (h *hub) buildJoined(p *peer, hostID PeerID, now time.Time, resumed bool) (
 		Annotations: h.annotationsState(),
 		AIPolicy:    h.aiPolicy(),
 		APIToken:    grant,
+		Player:      h.playerView(),   // player.go (P2-T22)
+		Captions:    h.captionsView(), // captions.go (P2-T22)
 	}
 	j.RecordingNotice = h.modRecordingNotice() // moderation.go (P2-T15): at most ~1.2 KiB
 	if p.role.PresenterLevel() {
@@ -662,6 +664,7 @@ func (h *hub) afterMemberLeft(gone *peer, wasHost bool, reason protocol.LeaveRea
 	h.reelectAfter(gone, wasHost, reason) // roles.go (P2-T12)
 	h.modAfterLeft(gone)                  // moderation.go (P2-T15): the recording notice ends with who set it
 	h.annAfterLeft(gone)                  // annotate.go (P2-T21)
+	h.relaysMemberLeft(gone)              // captions.go, files.go, geo.go (P2-T22)
 }
 
 // ---- lookups and helpers ----
