@@ -64,7 +64,7 @@ function rig(over: Partial<SignalingClientOptions> = {}, shared?: { mock?: MockS
   const warnings: string[] = [];
   const events: { type: string; payload: unknown }[] = [];
   bus.on('signaling.state', (e) => states.push(e.state));
-  for (const t of ['session.welcome', 'room.joined', 'room.exit', 'room.denied', 'webrtc.offer', 'chat.relay', 'session.kicked', 'session.shutdown', 'session.pong', 'lobby.waiting', 'wb.pointer'] as CoreEventName[]) {
+  for (const t of ['session.welcome', 'room.joined', 'room.exit', 'room.denied', 'webrtc.offer', 'chat.relay', 'session.kicked', 'session.shutdown', 'session.pong', 'lobby.waiting', 'breakout.warning'] as CoreEventName[]) {
     bus.on(t, (payload: unknown) => events.push({ type: t, payload }));
   }
   const client = new SignalingClient({
@@ -432,9 +432,9 @@ describe('inbound validation', () => {
 
   it('normalises a missing payload to {} before it reaches the bus', async () => {
     const r = await openRig();
-    r.mock.socket.receive({ id: mockId(), type: 'wb.pointer', timestamp: 1 });
-    expect(r.events.find((e) => e.type === 'wb.pointer')).toBeDefined();
-    expect((must(r.events.find((e) => e.type === 'wb.pointer')).payload as { payload: unknown }).payload).toEqual({});
+    r.mock.socket.receive({ id: mockId(), type: 'breakout.warning', timestamp: 1 });
+    expect(r.events.find((e) => e.type === 'breakout.warning')).toBeDefined();
+    expect((must(r.events.find((e) => e.type === 'breakout.warning')).payload as { payload: unknown }).payload).toEqual({});
   });
 
   it('dedupes relays on (senderId, id) with a 256-entry LRU', async () => {
@@ -774,7 +774,7 @@ describe('liveness probe and clock', () => {
   it('any inbound frame postpones the probe', async () => {
     const r = await openRig();
     await tick(15_000);
-    r.mock.push(r.mock.socket, 'wb.pointer', {});
+    r.mock.push(r.mock.socket, 'breakout.warning', {});
     await tick(15_000);
     expect(r.mock.socket.framesOf('session.ping')).toHaveLength(0);
     await tick(5_000);
@@ -1190,7 +1190,7 @@ describe('relay codec hook (#clavis, P4-T18)', () => {
       },
       unwrap: async (msg) => {
         await Promise.resolve();
-        if (msg.type === 'wb.pointer' && 'drop' in msg.payload) return null;
+        if (msg.type === 'breakout.warning' && 'drop' in msg.payload) return null;
         return msg;
       },
     };
@@ -1205,11 +1205,11 @@ describe('relay codec hook (#clavis, P4-T18)', () => {
     expect(r.mock.socket.sent.join('')).not.toContain('secret text');
     expect(wrapped).toContain('chat.relay');
     // inbound: dropped frame never reaches the bus, order of the others is kept
-    r.mock.push(r.mock.socket, 'wb.pointer', { n: 1 });
-    r.mock.push(r.mock.socket, 'wb.pointer', { drop: true });
-    r.mock.push(r.mock.socket, 'wb.pointer', { n: 2 });
+    r.mock.push(r.mock.socket, 'breakout.warning', { n: 1 });
+    r.mock.push(r.mock.socket, 'breakout.warning', { drop: true });
+    r.mock.push(r.mock.socket, 'breakout.warning', { n: 2 });
     await tick();
-    const got = r.events.filter((e) => e.type === 'wb.pointer').map((e) => (e.payload as { payload: { n: number } }).payload.n);
+    const got = r.events.filter((e) => e.type === 'breakout.warning').map((e) => (e.payload as { payload: { n: number } }).payload.n);
     expect(got).toEqual([1, 2]);
   });
 });
@@ -1452,17 +1452,24 @@ describe('review fixes', () => {
   it('validates the results of poll.create / breakout.state / translate.request and hands the others over as unknown', async () => {
     const r = await openRig();
     await joinRoom(r);
+    const snapshotAck: unknown[] = [{ snapshotId: 's1', version: 7, parts: 2 }, { snapshotId: 's1', version: 'x', parts: 2 }];
     r.mock.onFrame = (socket, f) => {
       if (f.type === 'poll.create') r.mock.ack(socket, f.id, true, { pollId: 'nope' });
       else if (f.type === 'translate.request') r.mock.ack(socket, f.id, true, { text: 'ciao', targetLanguage: 'it' });
-      else if (f.type === 'wb.snapshot.get') r.mock.ack(socket, f.id, true, { anything: [1, 2] });
+      else if (f.type === 'player.close') r.mock.ack(socket, f.id, true, { anything: [1, 2] });
+      else if (f.type === 'wb.snapshot.get') r.mock.ack(socket, f.id, true, snapshotAck.shift());
       else return false;
       return true;
     };
     const bad = r.client.request('poll.create', { question: 'Q?', options: ['a', 'b'], anonymous: false }).catch((e: unknown) => e);
     const good = r.client.request('translate.request', { text: 'hello', targetLanguage: 'it' });
-    const raw = r.client.request('wb.snapshot.get', {});
+    const raw = r.client.request('player.close', {});
+    const snap = r.client.request('wb.snapshot.get', {});
     await tick();
+    expect(await snap).toEqual({ kind: 'ack', result: { snapshotId: 's1', version: 7, parts: 2 } });
+    const snapBad = r.client.request('wb.snapshot.get', {}).catch((e: unknown) => e);
+    await tick();
+    expect(((await snapBad) as SignalingRequestError).code).toBe('protocol.invalid_payload');
     expect(((await bad) as SignalingRequestError).code).toBe('protocol.invalid_payload');
     expect(await good).toEqual({ kind: 'ack', result: { text: 'ciao', targetLanguage: 'it' } });
     const unchecked = await raw;

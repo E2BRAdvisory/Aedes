@@ -54,6 +54,8 @@ import {
   ShutdownMessageMaxLen,
   URLMaxLen,
   UUIDv7Pattern,
+  WbAuthorNameMaxLen,
+  WbCoordinateMax,
   WbObjectsMax,
   type AckResultMap,
   type ErrorCode,
@@ -353,10 +355,56 @@ const pollView = obj(
 );
 const pollList = obj({ polls: arr(pollView, { max: PollsPerRoomMax }) });
 
-const wbSnapshot = obj(
-  { snapshotId: str({ min: 1, max: 64 }), version: count, part: num({ int: true, min: 1 }), parts: num({ int: true, min: 1 }), objects: arr(shape, { max: WbObjectsMax }) },
+const wbStoredObject = obj({
+  objectId: str({ pattern: objectId }),
+  object: shape, // a Fabric object or a sealed wrapper: the codec opens it, the whiteboard model sanitises it (core/collab/whiteboard)
+  version: count,
+  authorId: peerId,
+  authorName: str({ max: WbAuthorNameMaxLen }),
+});
+
+const wbSnapshotMembers = obj(
+  {
+    snapshotId: str({ min: 1, max: 64 }),
+    version: count,
+    part: num({ int: true, min: 1 }),
+    parts: num({ int: true, min: 1, max: WbObjectsMax }),
+    objects: arr(wbStoredObject, { max: WbObjectsMax }),
+  },
   { meta: wbMeta },
 );
+
+/** `WbSnapshot.Validate`: numbering, and `meta` in part 1 and only there (the sizes are the frame budget of the type). */
+const wbSnapshot: Check = (v, p) => {
+  const bad = wbSnapshotMembers(v, p);
+  if (bad !== null || !isRecord(v)) return bad;
+  const { part, parts } = v as { part: number; parts: number };
+  if (part > parts) return `${p}/part`;
+  return (part === 1) === (v['meta'] !== undefined) ? null : `${p}/meta`;
+};
+
+/** `WbAction.Validate` as the hub emits it: only `bgcolor` and `clear` carry a version (the other actions are not mutations). */
+const wbAction: Check = (v, p) => {
+  const bad = obj(
+    { action: oneOf('bgcolor', 'undo', 'redo', 'clear', 'open', 'close', 'lock', 'unlock', 'participant_names') },
+    { version: count, color: str({ pattern: hexColor }), enabled: bool },
+  )(v, p);
+  if (bad !== null || !isRecord(v)) return bad;
+  const has = (k: string): boolean => v[k] !== undefined;
+  switch (v['action']) {
+    case 'bgcolor':
+      if (!has('color')) return `${p}/color`;
+      return has('version') ? null : `${p}/version`;
+    case 'clear':
+      return has('version') ? null : `${p}/version`;
+    case 'participant_names':
+      return has('enabled') ? null : `${p}/enabled`;
+    default:
+      return null;
+  }
+};
+
+const wbCoordinate = num({ min: -WbCoordinateMax, max: WbCoordinateMax });
 
 /** Error code of a frame body outside the registry degrades to `internal` (see `normaliseErrorCode`). */
 export function normaliseErrorCode(code: unknown): ErrorCode {
@@ -489,12 +537,10 @@ export const S2C_PAYLOAD_CHECKS: { readonly [K in S2CMessageType]?: Check } = {
   'caption.relay': obj({ body: sealedOrObject(CaptionRelayBodyMaxBytes) }),
 
   'wb.snapshot': wbSnapshot,
-  'wb.object.upsert': obj({ objectId: str({ pattern: objectId }), version: count, authorId: peerId, authorName: str({ max: 64 }), object: shape }),
+  'wb.object.upsert': obj({ objectId: str({ pattern: objectId }), version: count, authorId: peerId, authorName: str({ max: WbAuthorNameMaxLen }), object: shape }),
   'wb.object.remove': obj({ objectId: str({ pattern: objectId }), version: count }),
-  'wb.action': obj(
-    { action: oneOf('bgcolor', 'undo', 'redo', 'clear', 'open', 'close', 'lock', 'unlock', 'participant_names'), version: count },
-    { color: str({ pattern: hexColor }), enabled: bool },
-  ),
+  'wb.pointer': obj({ x: wbCoordinate, y: wbCoordinate, active: bool }),
+  'wb.action': wbAction,
   'annotate.permissions': obj({ screenOwnerId: peerId, allowed: bool }),
   'player.open': obj({ url: mediaUrl }),
   'player.close': emptyObject,
@@ -523,7 +569,6 @@ export const SHAPE_ONLY_TYPES: readonly S2CMessageType[] = [
   'geo.request',
   'geo.grant',
   'geo.deny',
-  'wb.pointer',
   'annotate.stroke',
   'annotate.laser',
   'annotate.shape.create',
@@ -573,6 +618,7 @@ export const ACK_RESULT_CHECKS = {
   'moderation.kick': affected,
   'moderation.ban': affected,
   'moderation.eject_all': affected,
+  'wb.snapshot.get': obj({ snapshotId: str({ min: 1, max: 64 }), version: count, parts: num({ int: true, min: 1, max: WbObjectsMax }) }),
   'wb.object.upsert': version,
   'wb.object.remove': version,
   'wb.action': version,

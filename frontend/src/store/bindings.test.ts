@@ -289,7 +289,11 @@ describe('collaboration, AI and media', () => {
     bus.emit('wb.action', srv('wb.action', { action: 'open', version: 3 }));
     bus.emit('wb.action', srv('wb.action', { action: 'lock' }));
     bus.emit('wb.action', srv('wb.action', { action: 'bgcolor', color: '#ffffff' }));
-    expect(collabStore.getState().whiteboard).toMatchObject({ open: true, locked: true, bg: '#ffffff', version: 3 });
+    // the flags follow the frames; the version does not (it belongs to the whiteboard model, which applies frames in order)
+    expect(collabStore.getState().whiteboard).toMatchObject({ open: true, locked: true, bg: '#ffffff', version: 0 });
+    bus.emit('wb.object.upsert', srv('wb.object.upsert', { objectId: 'o', version: 12, authorId: 'p1', authorName: 'x', object: { type: 'rect' } }));
+    bus.emit('wb.object.remove', srv('wb.object.remove', { objectId: 'o', version: 13 }));
+    expect(collabStore.getState().whiteboard.version).toBe(0);
 
     bus.emit('annotate.permissions', srv('annotate.permissions', { screenOwnerId: 'p1', allowed: false }));
     bus.emit('annotate.permissions', srv('annotate.permissions', { screenOwnerId: 'p1', allowed: false }));

@@ -322,15 +322,10 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
   });
 
   // ---- collaboration ------------------------------------------------------------------------------------------
-  on('wb.snapshot', ({ payload: p }) => {
-    collab.getState().applyWbSnapshot(p.version);
-  });
-  on('wb.object.upsert', ({ payload: p }) => {
-    collab.getState().applyWbOp(p.version);
-  });
-  on('wb.object.remove', ({ payload: p }) => {
-    collab.getState().applyWbOp(p.version);
-  });
+  // ---- P5-T05: the whiteboard version, object count and sync state come from the model (core/collab/whiteboard/sync.ts, through
+  // `collabStore.setWbSync`): applying the version of a raw frame here would run ahead of the model on a version gap. Only the flags of
+  // `wb.action` (open, lock, background, participant names) are mirrored from the frames, they do not depend on the version order.
+  // ---- end P5-T05 ----
   on('wb.action', ({ payload: p }) => {
     const c = collab.getState();
     switch (p.action) {
@@ -357,7 +352,6 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
       case 'redo':
         break;
     }
-    c.applyWbOp(p.version);
   });
   on('annotate.permissions', ({ payload: p }) => {
     const cur = collab.getState().annotate.disabledFor.filter((id) => id !== p.screenOwnerId);

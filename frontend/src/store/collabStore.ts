@@ -24,14 +24,22 @@ export interface TransferView {
   state: TransferState;
 }
 
+/** State of the board model (P5-T05): `idle` until a join, `loading` while a snapshot is awaited, `error` after a failed request. */
+export type WhiteboardSyncState = 'idle' | 'loading' | 'ready' | 'error';
+
 export interface CollabState {
   whiteboard: {
     open: boolean;
     locked: boolean;
     participantNames: boolean;
+    /** Room version of the board as the model (core/collab/whiteboard) has applied it. */
     version: number;
+    /** Objects on the board as shown (opaque ones included). */
     objectCount: number;
     bg: string | null;
+    sync: WhiteboardSyncState;
+    /** Objects that exist but cannot be shown (sealed without a key, refused by the rules, dropped by the codec). */
+    unreadable: number;
   };
   editor: { open: boolean; locked: boolean; openForAll: boolean };
   annotate: { active: boolean; disabledFor: string[]; ownerPeerId: string | null };
@@ -41,9 +49,8 @@ export interface CollabState {
   files: { transfers: ReadonlyMap<string, TransferView> };
 
   applyWbMeta(meta: WbMeta): void;
-  /** `applyWbSnapshot`/`applyWbOp` only track the room version: the object model lives in core/collab. */
-  applyWbSnapshot(version: number, objectCount?: number): void;
-  applyWbOp(version: number | undefined): void;
+  /** The object model lives in core/collab/whiteboard; the store only mirrors what the UI reads (version, count, sync state). */
+  setWbSync(patch: Partial<Pick<CollabState['whiteboard'], 'sync' | 'version' | 'objectCount' | 'unreadable'>>): void;
   applyWbAction(patch: Partial<CollabState['whiteboard']>): void;
   setEditor(patch: Partial<CollabState['editor']>): void;
   setAnnotate(patch: Partial<CollabState['annotate']>): void;
@@ -61,7 +68,16 @@ export interface CollabState {
 }
 
 const initial = () => ({
-  whiteboard: { open: false, locked: false, participantNames: false, version: 0, objectCount: 0, bg: null as string | null },
+  whiteboard: {
+    open: false,
+    locked: false,
+    participantNames: false,
+    version: 0,
+    objectCount: 0,
+    bg: null as string | null,
+    sync: 'idle' as WhiteboardSyncState,
+    unreadable: 0,
+  },
   editor: { open: false, locked: false, openForAll: false },
   annotate: { active: false, disabledFor: [] as string[], ownerPeerId: null as string | null },
   polls: [] as PollView[],
@@ -97,14 +113,8 @@ export const collabStore = createStore<CollabState>()((set) => ({
       },
     }));
   },
-  applyWbSnapshot: (version, objectCount) => {
-    set((s) => ({
-      whiteboard: { ...s.whiteboard, version: Math.max(s.whiteboard.version, version), objectCount: objectCount ?? s.whiteboard.objectCount },
-    }));
-  },
-  applyWbOp: (version) => {
-    if (version === undefined) return;
-    set((s) => ({ whiteboard: { ...s.whiteboard, version: Math.max(s.whiteboard.version, version) } }));
+  setWbSync: (patch) => {
+    set((s) => ({ whiteboard: { ...s.whiteboard, ...patch } }));
   },
   applyWbAction: (patch) => {
     set((s) => ({ whiteboard: { ...s.whiteboard, ...patch } }));

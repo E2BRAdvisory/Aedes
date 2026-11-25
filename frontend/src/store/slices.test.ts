@@ -231,7 +231,7 @@ describe('collabStore', () => {
     collabStore.getState().reset();
   });
 
-  it('upserts and removes polls, whiteboard version is monotonic', () => {
+  it('upserts and removes polls', () => {
     const c = collabStore.getState();
     c.upsertPoll(poll('a'));
     c.upsertPoll(poll('a', 3));
@@ -239,10 +239,16 @@ describe('collabStore', () => {
     expect(collabStore.getState().polls.map((p) => [p.id, p.totalVotes])).toEqual([['a', 3], ['b', 0]]);
     c.removePoll('a');
     expect(collabStore.getState().polls.map((p) => p.id)).toEqual(['b']);
-    c.applyWbOp(9);
-    c.applyWbOp(4);
-    c.applyWbOp(undefined);
-    expect(collabStore.getState().whiteboard.version).toBe(9);
+  });
+
+  it('whiteboard: the sync state is set as given (the model owns the version, the store never runs ahead of it)', () => {
+    const c = collabStore.getState();
+    expect(collabStore.getState().whiteboard).toMatchObject({ sync: 'idle', unreadable: 0, version: 0, objectCount: 0 });
+    c.setWbSync({ sync: 'loading', version: 9, objectCount: 3 });
+    c.setWbSync({ sync: 'ready', version: 4, unreadable: 1 }); // lower on purpose: another board (the room was recreated)
+    expect(collabStore.getState().whiteboard).toMatchObject({ sync: 'ready', version: 4, objectCount: 3, unreadable: 1 });
+    c.reset();
+    expect(collabStore.getState().whiteboard).toMatchObject({ sync: 'idle', version: 0, objectCount: 0, unreadable: 0 });
   });
 
   it('replaces an interim caption of the same peer and bounds the list', () => {

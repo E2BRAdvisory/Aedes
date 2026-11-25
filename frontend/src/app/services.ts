@@ -46,6 +46,9 @@ import { Recorder, type RecorderOptions, type RecordingOutcome, type RecordingSn
 import { formatElapsed } from '../core/media/recorder/mime'; // P5-T18
 import { openRecordingSink, type SavePicker } from '../core/media/recorder/sinks'; // P5-T18
 import type { SignalingClient as RecordingSignalingClient } from '../core/signaling/SignalingClient'; // P5-T18
+import { newObjectId as newWhiteboardObjectId, WhiteboardSync, type WbEnv, type WbPointerView, type WbPort, type WbResult, type WbSyncState, type WhiteboardSyncOptions } from '../core/collab/whiteboard/sync'; // P5-T05
+import type { WbChange, WbEntry } from '../core/collab/whiteboard/model'; // P5-T05
+import type { WbAction } from '../core/signaling/protocol.gen'; // P5-T05
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -1767,3 +1770,153 @@ export function buildRecording(wiring: RecordingWiring): RecordingHandle {
   };
 }
 // ---- end P5-T18 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T05: whiteboard model and synchronisation (the canvas, tools and toolbar are P5-T06) ---------------------------------
+
+export type { WbChange, WbEntry, WbOpaque, WbStatus } from '../core/collab/whiteboard/model';
+export type { WbPointerView, WbRejection, WbResult, WbSyncState } from '../core/collab/whiteboard/sync';
+export type { ReduceRequest, ReducedImage } from '../core/collab/whiteboard/sanitize';
+
+/**
+ * What the whiteboard canvas needs. The default is inert (an empty board, every command refused with `client.disconnected`);
+ * `buildWhiteboard` + `setWhiteboard` make it real for one room visit. The board itself (objects, paint order, local edits
+ * not yet settled) lives in `core/collab/whiteboard/model.ts`; the store only mirrors version, count and sync state.
+ */
+export interface WhiteboardApi {
+  /** False for the inert default. */
+  readonly active: boolean;
+  /** A fresh `objectId` (grammar of 02 section 5.10). */
+  newObjectId(): string;
+  /** `object` is what Fabric's `toObject()` gave: it is sanitised, fitted to 512 KiB (images reduced) and shown at once. */
+  upsert(id: string, object: unknown): Promise<WbResult>;
+  remove(id: string): Promise<WbResult>;
+  /** Presenter commands: `bgcolor`, `undo`, `redo`, `clear`, `open`, `close`, `lock`, `unlock`, `participant_names`. */
+  action(action: WbAction): Promise<WbResult>;
+  /** The local pointer (throttled to 20/s, sent only while the participant pointers are on). `active: false` hides it. */
+  pointer(x: number, y: number, active: boolean): void;
+  /** The canvas is manipulating `id`: changes from the hub to it wait; `endEdit(id, true)` is followed by the final `upsert`. */
+  beginEdit(id: string): void;
+  endEdit(id: string, commit: boolean): void;
+  entry(id: string): WbEntry | undefined;
+  /** The board in paint order (bottom first); the same array until something changes. */
+  ordered(): readonly (readonly [string, WbEntry])[];
+  subscribe(listener: (change: WbChange) => void): () => void;
+  /** Remote pointers, for `useSyncExternalStore`. */
+  readonly pointers: { subscribe(listener: () => void): () => void; getSnapshot(): readonly WbPointerView[] };
+  /** Asks the hub for the whole board again (spaced like the automatic requests). */
+  requestSnapshot(): void;
+}
+
+const NO_POINTERS: readonly WbPointerView[] = [];
+const NO_BOARD: readonly (readonly [string, WbEntry])[] = [];
+const INERT_WHITEBOARD: WhiteboardApi = {
+  active: false,
+  newObjectId: newWhiteboardObjectId,
+  upsert: () => Promise.resolve({ ok: false, code: 'client.disconnected' }),
+  remove: () => Promise.resolve({ ok: false, code: 'client.disconnected' }),
+  action: () => Promise.resolve({ ok: false, code: 'client.disconnected' }),
+  pointer: () => undefined,
+  beginEdit: () => undefined,
+  endEdit: () => undefined,
+  entry: () => undefined,
+  ordered: () => NO_BOARD,
+  subscribe: () => () => undefined,
+  pointers: { subscribe: () => () => undefined, getSnapshot: () => NO_POINTERS },
+  requestSnapshot: () => undefined,
+};
+
+let whiteboardApi: WhiteboardApi = INERT_WHITEBOARD;
+
+export function getWhiteboard(): WhiteboardApi {
+  return whiteboardApi;
+}
+
+/** Injection point (and test seam). Returns the previous API; `null` restores the inert one. */
+export function setWhiteboard(api: WhiteboardApi | null): WhiteboardApi {
+  const previous = whiteboardApi;
+  whiteboardApi = api ?? INERT_WHITEBOARD;
+  return previous;
+}
+
+export interface WhiteboardWiring {
+  bus: EventBus;
+  /** The signaling client (the relay codec of `#clavis` seals and opens the objects on its way). */
+  client: WbPort;
+  /** Bitmap work of the canvas feature (`blob:` to data URL, image reduction); without it such objects are refused. */
+  images?: WhiteboardSyncOptions['images'];
+  /** Test seam: clock. */
+  clock?: WhiteboardSyncOptions['clock'];
+}
+
+export interface WhiteboardHandle {
+  api: WhiteboardApi;
+  /** Idempotent; also runs on `room.exit`. Releases listeners, timers and the model. */
+  dispose(): void;
+}
+
+/**
+ * Builds the whiteboard engine for one room visit: listens to `room.joined`, `wb.*`, `room.peer.left` and `room.exit` on the
+ * bus and mirrors its state into `collabStore` (`setWbSync`, flags of the snapshot metadata). The room wiring calls
+ * `setWhiteboard(handle.api)` next to the mesh engine and `handle.dispose()` when it ends, like the file transfer.
+ */
+export function buildWhiteboard(wiring: WhiteboardWiring): WhiteboardHandle {
+  const env: WbEnv = {
+    selfId: () => roomStore.getState().selfPeerId,
+    isPresenter: () => presenterLevel(roomStore.getState().role ?? undefined),
+    locked: () => collabStore.getState().whiteboard.locked,
+    participantNames: () => collabStore.getState().whiteboard.participantNames,
+    // `on`, but also while the key is being derived (`pending`) or failed (`error`): a room that expects a key stays closed (the
+    // relay codec seals what leaves or refuses it, it never sends it in clear)
+    sealed: () => {
+      const status = clavisService.getSnapshot().status;
+      return roomStore.getState().clavis.enabled || status === 'on' || status === 'pending' || status === 'error';
+    },
+    nameOf: (peerId) => peersStore.getState().peers.get(peerId)?.name,
+  };
+  const options: WhiteboardSyncOptions = {
+    bus: wiring.bus,
+    client: wiring.client,
+    env,
+    sink: {
+      state: (s: WbSyncState) => {
+        collabStore.getState().setWbSync({ sync: s.status, version: s.version, objectCount: s.objectCount, unreadable: s.unreadable });
+      },
+      meta: (m) => {
+        collabStore.getState().applyWbAction({ open: m.open, locked: m.locked, participantNames: m.participantNames, bg: m.bg });
+      },
+    },
+  };
+  if (wiring.images) options.images = wiring.images;
+  if (wiring.clock) options.clock = wiring.clock;
+  const sync = new WhiteboardSync(options);
+  const api: WhiteboardApi = {
+    active: true,
+    newObjectId: newWhiteboardObjectId,
+    upsert: (id, object) => sync.upsert(id, object),
+    remove: (id) => sync.remove(id),
+    action: (action) => sync.action(action),
+    pointer: (x, y, active) => {
+      sync.pointer(x, y, active);
+    },
+    beginEdit: (id) => {
+      sync.beginEdit(id);
+    },
+    endEdit: (id, commit) => {
+      sync.endEdit(id, commit);
+    },
+    entry: (id) => sync.entry(id),
+    ordered: () => sync.model.ordered(),
+    subscribe: (listener) => sync.subscribe(listener),
+    pointers: { subscribe: sync.pointers.subscribe, getSnapshot: sync.pointers.getSnapshot },
+    requestSnapshot: () => {
+      sync.requestSnapshot();
+    },
+  };
+  return {
+    api,
+    dispose: () => {
+      sync.dispose();
+    },
+  };
+}
+// ---- end P5-T05 ----------------------------------------------------------------------------------------------------

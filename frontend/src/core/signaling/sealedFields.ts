@@ -57,7 +57,7 @@ import {
   type ServerToClient,
   type Sealed,
 } from './protocol.gen';
-import { chatBody, isRecord } from './payloads';
+import { chatBody, isRecord, isSealedShape } from './payloads';
 import { isSafeImageSrc } from './safeUrl';
 import type { OpenFailure, OpenResult, SealKind } from '../crypto/clavis';
 import type { JsonBudget } from '../crypto/jsonBudget';
@@ -373,6 +373,16 @@ const plainWbObject: Plain = (v) => {
   return o === null ? fail : pass(o);
 };
 
+/**
+ * The plaintext rules of a whiteboard object (the receiving side of 02 section 5.10, twin of `sanitizeWbObject` in wb.go):
+ * a sanitised copy, or `null` when the object is refused. Shared with `core/collab/whiteboard/sanitize.ts` (P5-T05) so that
+ * the codec, the model and the sender apply one and the same verdict.
+ */
+export function sanitizeWbPlain(value: unknown): Record<string, unknown> | null {
+  const r = plainWbObject(value);
+  return r.ok ? (r.value as Record<string, unknown>) : null;
+}
+
 // ---- structure limits of the opened JSON ------------------------------------------------------------------------
 
 /** Nesting depth of the plaintext of a sealed body other than a whiteboard object (body, array, point). */
@@ -395,6 +405,13 @@ export interface SealedSlot {
   readonly tokensMax: number;
   /** A member of a list: a failure removes the entry instead of the message. */
   readonly listPath: Path | null;
+  /**
+   * The message is delivered even when the field cannot be used, with the field made inert: a ciphertext that did not open
+   * stays the (still sealed) wrapper, anything else (plaintext in a room with a key, a body that breaks the plaintext
+   * rules) becomes `{}`, so nothing of it is readable. The consumer sees an unreadable entry with a valid version, author
+   * and id, instead of a frame that never arrived (a hole in the version sequence of the whiteboard).
+   */
+  readonly opaqueOnFailure: boolean;
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
@@ -408,7 +425,7 @@ const get = (root: unknown, path: Path): unknown => {
 };
 
 const SMALL = DefaultMessageMaxBytes;
-const slot = (path: Path, kind: SealKind, binding: string | null, plain: Plain, maxWireChars: number, listPath: Path | null = null): SealedSlot => ({
+const slot = (path: Path, kind: SealKind, binding: string | null, plain: Plain, maxWireChars: number, listPath: Path | null = null, opaqueOnFailure = false): SealedSlot => ({
   path,
   kind,
   binding,
@@ -417,6 +434,7 @@ const slot = (path: Path, kind: SealKind, binding: string | null, plain: Plain, 
   depthMax: kind === 'wb' ? WbObjectDepthMax : BODY_DEPTH_MAX,
   tokensMax: kind === 'wb' ? WbObjectTokensMax : BODY_TOKENS_MAX,
   listPath,
+  opaqueOnFailure,
 });
 
 const annId = (p: Record<string, unknown>): string | null => {
@@ -433,11 +451,11 @@ export function slotsOf(type: string, payload: Record<string, unknown>, envelope
     case 'caption.relay':
       return [slot(['body'], 'caption', envelopeId, plainSpeech, CaptionRelayBodyMaxBytes)];
     case 'wb.object.upsert':
-      return [slot(['object'], 'wb', str(payload['objectId']), plainWbObject, WbObjectMaxBytes)];
+      return [slot(['object'], 'wb', str(payload['objectId']), plainWbObject, WbObjectMaxBytes, null, true)];
     case 'wb.snapshot': {
       const objects = payload['objects'];
       if (!Array.isArray(objects)) return [];
-      return objects.map((o: unknown, i) => slot(['objects', i, 'object'], 'wb', isRecord(o) ? str(o['objectId']) : null, plainWbObject, WbObjectMaxBytes, ['objects']));
+      return objects.map((o: unknown, i) => slot(['objects', i, 'object'], 'wb', isRecord(o) ? str(o['objectId']) : null, plainWbObject, WbObjectMaxBytes, ['objects'], true));
     }
     case 'annotate.stroke':
       return [slot(['stroke'], 'annotate', str(payload['screenOwnerId']), plainStroke, SMALL)];
@@ -490,6 +508,17 @@ function setIn(root: Record<string, unknown>, path: Path, value: unknown): Recor
 
 const isSealedField = (v: unknown): boolean => isRecord(v) && v['enc'] !== undefined;
 
+/** The plaintext values that `openMessage` produced from a sealed field (and nothing else). */
+const openedByCodec = new WeakSet<object>();
+
+/**
+ * Was this value produced by opening a sealed field? A consumer in a room with `#clavis` that must never show what was not
+ * opened (a server can put plaintext anywhere) asks this about every object it is about to draw.
+ */
+export function wasOpenedByCodec(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && openedByCodec.has(value);
+}
+
 // ---- the codec hook ----------------------------------------------------------------------------------------------
 
 export interface SealingOptions {
@@ -533,8 +562,15 @@ export async function openMessage(msg: ServerToClient, sealer: FieldSealer, opts
   const dropped = new Map<string, number[]>(); // list path -> indexes of the entries to remove
   for (const s of slots) {
     const index = s.listPath !== null ? (s.path[s.listPath.length] as number) : -1;
-    const drop = (reason: FieldFailure): boolean => {
+    const drop = (reason: FieldFailure, opened = false): boolean => {
       report(reason);
+      if (s.opaqueOnFailure && s.binding !== null) {
+        // only a well-formed wrapper may stay (it is ciphertext); anything that merely LOOKS sealed (an `enc` member and a readable
+        // body) is replaced, or a hostile server could have plaintext shown as content
+        const field = get(payload, s.path);
+        next = setIn(next, s.path, opened && isSealedShape(field) ? field : {});
+        return false;
+      }
       if (s.listPath === null) return true;
       const key = s.listPath.join('/');
       dropped.set(key, [...(dropped.get(key) ?? []), index]);
@@ -551,7 +587,7 @@ export async function openMessage(msg: ServerToClient, sealer: FieldSealer, opts
     }
     const opened = await sealer.open(s.kind, s.binding, field, s.maxWireChars, { depthMax: s.depthMax, tokensMax: s.tokensMax });
     if (!opened.ok) {
-      if (drop(opened.reason)) return null;
+      if (drop(opened.reason, true)) return null;
       continue;
     }
     const checked = s.plain(opened.value);
@@ -559,6 +595,7 @@ export async function openMessage(msg: ServerToClient, sealer: FieldSealer, opts
       if (drop('invalid')) return null;
       continue;
     }
+    if (typeof checked.value === 'object' && checked.value !== null) openedByCodec.add(checked.value);
     next = setIn(next, s.path, checked.value);
   }
   for (const [key, indexes] of dropped) {
