@@ -61,6 +61,9 @@ type Config struct {
 	// LobbyMaxWait is how long a session may wait in the lobby (lobby.max_wait, 02 section 5.4); zero or
 	// less is the default of 15 minutes (lobby.go). There is no configuration key for it yet.
 	LobbyMaxWait time.Duration
+	// AnnotationShapesMax and AnnotationTextsMax cap the stored annotations of a room
+	// (room.annotations.max_shapes, max_texts); 0 takes the 500 and 200 of 02 section 5.11 (annotate.go).
+	AnnotationShapesMax, AnnotationTextsMax int
 }
 
 // DefaultConfig returns the values fixed by 01 section 3.

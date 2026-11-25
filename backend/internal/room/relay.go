@@ -220,9 +220,9 @@ func (c PeerStatusCmd) exec(h *hub) {
 
 // onScreenStopped is the hook of the annotation task (P2-T21) for `peer.status{media:{screen:false}}`:
 // the annotation permissions and every annotation drawn on the screen of owner are dropped (02
-// section 5.5). It runs after the push, on the hub goroutine, whenever the sender stated screen:false
-// (also when it was already false: the cleanup is idempotent). It is empty until that task lands.
-func (h *hub) onScreenStopped(owner *peer) {}
+// section 5.5). It runs after the push, on the hub goroutine, only when the sender changed screen to false (a status
+// that changes nothing returns before the hook). The body is annScreenStopped (annotate.go), which is idempotent.
+func (h *hub) onScreenStopped(owner *peer) { h.annScreenStopped(owner) }
 
 // applyMediaPatch sets the flags of patch on m and returns the patch of those that changed value.
 func applyMediaPatch(m *protocol.PeerMedia, patch protocol.PeerMediaPatch) protocol.PeerMediaPatch {

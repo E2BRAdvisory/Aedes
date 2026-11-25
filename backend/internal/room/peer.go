@@ -153,5 +153,6 @@ type roomSeed struct {
 	wb     *wbBoard
 	polls  *pollsSeed // immutable snapshot of the polls and of the pinned voter keys (polls.go)
 	access accessSeed
-	mod    *modSeed // the ban list and the recording notice (moderation.go)
+	mod    *modSeed  // the ban list and the recording notice (moderation.go)
+	ann    *annState // REFERENCE to the annotation state of the room, never a copy (annotate.go)
 }

@@ -436,7 +436,7 @@ func (h *hub) buildJoined(p *peer, hostID PeerID, now time.Time, resumed bool) (
 		ICE:         h.iceConfig(p.id, now),
 		Polls:       h.pollViews(p),
 		Wb:          h.wbMeta(),
-		Annotations: protocol.AnnotationsState{Disabled: []string{}, Shapes: []protocol.StoredShape{}, Texts: []protocol.StoredText{}},
+		Annotations: h.annotationsState(),
 		AIPolicy:    h.aiPolicy(),
 		APIToken:    grant,
 	}
@@ -468,6 +468,11 @@ func (h *hub) encodeJoined(ackOf string, j protocol.RoomJoined) ([]byte, error) 
 	}
 	if b, err = h.encodeAck("room.joined", ackOf, j); err != nil {
 		return nil, err
+	}
+	if len(b) > protocol.OutboundEnvelopeMaxBytes { // third stage: never fail a join because of the annotations
+		if b, err = h.annFallback(ackOf, j, b); err != nil {
+			return nil, err
+		}
 	}
 	if len(b) > protocol.OutboundEnvelopeMaxBytes {
 		return nil, fmt.Errorf("room.joined is %d bytes without avatars: over the %d byte cap", len(b), protocol.OutboundEnvelopeMaxBytes)
@@ -654,6 +659,7 @@ func (h *hub) dropMember(id PeerID, reason protocol.LeaveReason) {
 func (h *hub) afterMemberLeft(gone *peer, wasHost bool, reason protocol.LeaveReason) {
 	h.reelectAfter(gone, wasHost, reason) // roles.go (P2-T12)
 	h.modAfterLeft(gone)                  // moderation.go (P2-T15): the recording notice ends with who set it
+	h.annAfterLeft(gone)                  // annotate.go (P2-T21)
 }
 
 // ---- lookups and helpers ----

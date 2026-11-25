@@ -125,6 +125,8 @@ type roomState struct {
 
 	// mod is the ban list and the recording notice (P2-T15, moderation.go); nil until first used.
 	mod *modState
+	// ann is the screen-share annotation state of the room (P2-T21, annotate.go); nil until first used.
+	ann *annState
 
 	// replied and deferring are the bookkeeping of execMember for the member command being executed;
 	// deferred holds the replies of the member commands whose answer was deferred (deferReply).
@@ -226,6 +228,7 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 		h.restorePolls(seed.polls)
 		h.st.access.restore(seed.access)
 		h.restoreMod(seed.mod)
+		h.st.ann = adoptAnn(seed.ann)
 	}
 	h.publishMembers()
 	h.updateIdle()
@@ -476,6 +479,7 @@ func (h *hub) publishMembers() {
 		access: h.st.access.seed(),
 		mod:    h.st.mod.seed(),
 	}
+	h.st.lastGood.ann = h.st.ann // a REFERENCE, like the whiteboard (annotate.go)
 }
 
 // ---- sending ----

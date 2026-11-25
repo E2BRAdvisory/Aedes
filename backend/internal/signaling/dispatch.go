@@ -161,6 +161,10 @@ func (d *HubDispatcher) Dispatch(submit context.Context, in Inbound, reply *Repl
 		return d.dispatchAI(submit, in, reply) // dispatch_ai.go: the broadcast AI of the room
 	case "lobby.set", "lobby.accept", "lobby.reject", "lobby.accept_all", "lobby.reject_all":
 		return d.dispatchLobby(submit, in, reply) // dispatch_lobby.go (P2-T16)
+	case "annotate.permissions", "annotate.stroke", "annotate.laser", "annotate.shape.create", "annotate.shape.restore", "annotate.shape.move",
+		"annotate.shape.delete", "annotate.shape.clear", "annotate.text.draft", "annotate.text.create", "annotate.text.restore", "annotate.text.update",
+		"annotate.text.move", "annotate.text.delete", "annotate.text.clear":
+		return d.dispatchAnnotate(submit, in, reply) // dispatch_annotate.go (P2-T21)
 	}
 	return ErrUnhandledType
 }
