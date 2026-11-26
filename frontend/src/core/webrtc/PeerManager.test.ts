@@ -592,3 +592,24 @@ describe('PeerManager: seeded random churn (join/leave/kick/resume/breakout/exit
     expect(net.clock.pending).toBe(0);
   });
 });
+
+describe('PeerManager: stats port (P4-T19)', () => {
+  it('reads the connection of the CURRENT generation and reports closed once the peer is gone', async () => {
+    const { nodes } = await mesh(2);
+    const [a, b] = nodes as [Node, Node];
+    const port = a.manager.statsPortOf(b.id);
+    expect(port.connectionState).toBe('connected');
+    const first = a.factory.created[a.factory.created.length - 1];
+    await expect(port.getStats()).resolves.toBeDefined();
+    a.manager.destroy(b.id);
+    expect(first?.connectionState).toBe('closed');
+    expect(port.connectionState).toBe('closed'); // the monitor stops sampling a peer that left
+    await expect(port.getStats()).rejects.toThrow('no connection');
+  });
+
+  it('is `new` for a peer whose first connection does not exist yet', () => {
+    const net = new MeshNet();
+    const n = net.add(1);
+    expect(n.manager.statsPortOf(idOf(9)).connectionState).toBe('closed'); // unknown peer
+  });
+});

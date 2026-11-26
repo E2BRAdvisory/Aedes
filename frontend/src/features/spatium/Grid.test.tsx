@@ -133,6 +133,21 @@ describe('Spatium Grid: layout', () => {
     expect(tiles()).toHaveLength(3);
   });
 
+  it('draws the screen overlay (P4-T19 mount point of the annotations) over shared-screen tiles only, with the owner in the tile', () => {
+    join(['a', 'b']);
+    const overlay = vi.fn((t: { id: string; peerId: string }) => <div data-testid="ov" data-owner={t.peerId} data-tile={t.id} />);
+    render(<Grid screenOverlay={overlay} />);
+    expect(screen.queryByTestId('ov')).toBeNull(); // nobody shares: no overlay on the camera tiles
+    act0(() => {
+      peersStore.getState().setPeerStream('a', 'screen', fakeStream('scr'));
+    });
+    const ov = screen.getByTestId('ov');
+    expect(ov.dataset['owner']).toBe('a');
+    expect(ov.dataset['tile']).toBe('a:screen');
+    expect(ov.closest('[data-tile-id="a:screen"]')).not.toBeNull(); // inside the screen tile, over its video
+    expect(screen.getAllByTestId('ov')).toHaveLength(1);
+  });
+
   it('shows our own screen as a tile too', () => {
     join(['a']);
     render(<Grid />);

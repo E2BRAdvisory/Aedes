@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { useI18n } from '../../i18n/react';
@@ -27,6 +27,12 @@ export interface GridProps {
    * same array for the same tile while nothing changed, or every tile re-renders.
    */
   tileMenuItems?: (tile: TileDescriptor) => readonly TileMenuItem[] | undefined;
+  /**
+   * P4-T19 (mount point of the annotations, P5-T08): drawn over the picture of every SHARED SCREEN tile; `tile.peerId` is the
+   * owner of the screen and `findTileVideo(tile.id)` gives the video element. Return the same node for the same tile while nothing
+   * changed, or the tile re-renders.
+   */
+  screenOverlay?: (tile: TileDescriptor) => ReactNode;
 }
 
 /** Tile ids in display order: own camera, own screen, then every remote peer (join order) camera + screen. */
@@ -50,7 +56,7 @@ const selectRemoteIds = (s: PeersState): string[] => [...s.peers.keys()].sort();
  * effect with `element.style.setProperty` (CSSOM). The markup itself has no `style` attribute, so the layout keeps
  * working under a `style-src` that forbids inline styles; everything else is classes and `data-*` attributes.
  */
-export function Grid({ mediaUnlock, tileMenuItems }: GridProps) {
+export function Grid({ mediaUnlock, tileMenuItems, screenOverlay }: GridProps) {
   const { t } = useI18n();
   const rootRef = useRef<HTMLDivElement>(null);
   const size = useElementSize(rootRef);
@@ -167,7 +173,7 @@ export function Grid({ mediaUnlock, tileMenuItems }: GridProps) {
   };
 
   const renderTile = (tile: TileDescriptor, variant: 'grid' | 'stage' | 'strip') => (
-    <VideoTile key={tile.id} tile={tile} variant={variant} pinned={pinValid && pinnedId === tile.id} onPin={onPin} extraMenuItems={tileMenuItems?.(tile)} />
+    <VideoTile key={tile.id} tile={tile} variant={variant} pinned={pinValid && pinnedId === tile.id} onPin={onPin} extraMenuItems={tileMenuItems?.(tile)} overlay={tile.kind === 'screen' ? screenOverlay?.(tile) : undefined} />
   );
 
   return (

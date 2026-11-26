@@ -33,7 +33,7 @@ import { createShortcutController, PTT_ACTION, SHORTCUT_DEFS, type ShortcutHandl
 import { announce } from '../ui/announcer';
 import { playSound } from '../ui/sounds';
 import { DEFAULT_FILE_MAX_BYTES, FileTransfer, type AcceptResult, type FileTransferOptions, type SendRefusal } from '../core/webrtc/FileTransfer'; // P5-T04
-import type { DataChannelMux } from '../core/webrtc/DataChannelMux'; // P5-T04
+import { DataChannelMux } from '../core/webrtc/DataChannelMux'; // P5-T04, P4-T19
 import type { SignalingClient as FileSignalingClient } from '../core/signaling/SignalingClient'; // P5-T04
 import { transferStore } from '../store/transferStore'; // P5-T04
 import { peersStore } from '../store/peersStore'; // P5-T04
@@ -49,6 +49,23 @@ import type { SignalingClient as RecordingSignalingClient } from '../core/signal
 import { newObjectId as newWhiteboardObjectId, WhiteboardSync, type WbEnv, type WbPointerView, type WbPort, type WbResult, type WbSyncState, type WhiteboardSyncOptions } from '../core/collab/whiteboard/sync'; // P5-T05
 import type { WbChange, WbEntry } from '../core/collab/whiteboard/model'; // P5-T05
 import type { WbAction } from '../core/signaling/protocol.gen'; // P5-T05
+import { createEventBus } from '../core/events/EventBus'; // P4-T19
+import { SignalingClient, type SignalingClientOptions } from '../core/signaling/SignalingClient'; // P4-T19
+import type { ClientMeta, ModerationResult, SessionWelcome } from '../core/signaling/protocol.gen'; // P4-T19
+import { LocalMedia, type LocalMediaOptions } from '../core/media/LocalMedia'; // P4-T19
+import { SinkController } from '../core/media/sinkId'; // P4-T19
+import { AudioUnlock } from '../core/media/audioUnlock'; // P4-T19
+import { NoiseSuppressor } from '../core/media/noise/NoiseSuppressor'; // P4-T19
+import type { MediaDevicesLike, PlatformInfo } from '../core/media/types'; // P4-T19
+import { StatsMonitor } from '../core/webrtc/StatsMonitor'; // P4-T19
+import { PeerSession } from '../core/webrtc/PeerSession'; // P4-T19
+import { bindStores } from '../store/bindings'; // P4-T19
+import { uiStore } from '../store/uiStore'; // P4-T19
+import { t } from '../i18n'; // P4-T19
+import { mediaStore } from '../store/mediaStore'; // P4-T19
+import { viewStore } from '../store/viewStore'; // P4-T19
+import { clearJoinToken, getJoinToken } from './joinToken'; // P4-T19
+import { buildRoomJoin, peerMediaFor, RoomFlow, releasesMedia, type EndReason } from './roomFlow'; // P4-T19
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -58,6 +75,11 @@ export interface RoomSession {
   start(request: JoinParams): void;
   /** Leaves the room and releases connections, tracks, listeners and timers. */
   leave(): void;
+  /**
+   * The room page unmounted (P4-T19). The exit runs after a macrotask unless `start()` comes back first: React StrictMode (and a
+   * quick remount) runs cleanup and mount back to back, and must neither leave the room nor join it twice.
+   */
+  release?(): void;
 }
 
 let roomSession: RoomSession | null = null;
@@ -244,6 +266,8 @@ export interface RoomCommands {
   raiseHand(on: boolean): Promise<void>;
   /** Leaves the room (`room.leave`, tracks and connections released). Idempotent. */
   leave(): void;
+  /** `peer.rename` of the own name (P4-T19). `code` is a stable registry code (`room.name_taken`, `peer.name_locked`, ...). */
+  rename?(displayName: string): Promise<{ ok: true } | { ok: false; code: string }>;
 }
 
 /** Safe defaults: nothing is supported and every command is a no-op, so an unwired dock never throws. */
@@ -263,6 +287,7 @@ export const nullRoomCommands: RoomCommands = {
   leave: () => {
     getRoomSession()?.leave();
   },
+  rename: () => Promise.resolve({ ok: false, code: 'client.disconnected' }),
 };
 
 /** Command facades. Replace members with `setMediaCommands` / `setRoomCommands` (they are read at call time). */
@@ -1182,6 +1207,11 @@ export function setConnectivityIceConfig(getter: (() => unknown) | null): void {
   connectivityIce = getter;
 }
 
+/** The session credential of the connectivity test right now (`Bearer <apiToken>` while a room is joined). */
+export function connectivityAuthorization(): string | undefined {
+  return connectivityAuth?.();
+}
+
 function defaultProbe(): IceProbeHandle {
   return startIceProbe({
     getAuthorization: () => connectivityAuth?.(),
@@ -1920,3 +1950,679 @@ export function buildWhiteboard(wiring: WhiteboardWiring): WhiteboardHandle {
   };
 }
 // ---- end P5-T05 ----------------------------------------------------------------------------------------------------
+
+// ---- P4-T19: room runtime (join -> mesh, reconnection, exit) -------------------------------------------------------------
+//
+// ONE live "visit" at a time (the prejoin, then the room, then what is left after an end screen), built on first use, and at most
+// one visit that is still leaving (a recording being saved). The stores are global, so a new visit does not touch anything until
+// the old one is gone: its first actions wait for the exit (`gated`). The bus is shared and lives as long as the runtime
+// (`bindStores` once); every engine of a visit subscribes to it and releases its listeners with the visit (a test counts them).
+// The command facades above (`setMediaCommands`, `setMeshCommands`, ...) are registered WITH OWNERSHIP: at the end of a visit
+// only what it registered is cleared, never what a newer visit has put in its place.
+
+export type { EndReason, FlowJoinOutcome } from './roomFlow';
+
+/** Seams of the wiring: tests inject fakes, the app passes nothing. */
+export interface RoomRuntimeEnv {
+  /** Options of the signaling client: `fetch`, `createSocket`, `clock`, `storage`, `pageEnv`, `createBroadcastChannel`... */
+  signaling?: Partial<Omit<SignalingClientOptions, 'bus' | 'client' | 'relayCodec' | 'onNotice'>>;
+  mesh?: Partial<Pick<MeshEngineOptions, 'createPeerConnection' | 'createStream' | 'clock' | 'logger' | 'statsIntervalMs'>>;
+  /** `null`: no capture at all. Default: `navigator.mediaDevices`. */
+  mediaDevices?: MediaDevicesLike | null;
+  platform?: PlatformInfo;
+  /** Virtual background (workers, wasm) and RNNoise are real browser engines: tests switch them off. Default on. */
+  effects?: boolean;
+  noise?: boolean;
+  localMedia?: Partial<LocalMediaOptions>;
+  recording?: Partial<RecorderOptions>;
+  files?: Partial<FileTransferOptions>;
+  /** Install id of the browser (`room.join.clientUuid`). Default: kept in `localStorage`. */
+  clientUuid?: string;
+  /** Reload for a stale bundle (close 4003). */
+  reload?: () => void;
+  timers?: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(handle: unknown): void };
+}
+
+export interface RoomRuntime {
+  readonly session: RoomSession;
+  /** Delegating facades: they build the visit on first use. Registered by `installRoomRuntime`. */
+  readonly prejoinMedia: PrejoinMedia;
+  readonly prejoinJoin: PrejoinJoin;
+  /** The shared bus (tests emit on it and count its listeners). */
+  readonly bus: EventBus;
+  /** Flow phase of the live visit, `null` without a visit. */
+  phase(): string | null;
+  /** Resolves when the visit that is leaving (if any) has released everything. */
+  whenExited(): Promise<void>;
+  /** Leaves the live visit and unbinds the stores from the bus. */
+  dispose(): Promise<void>;
+}
+
+const CLIENT_UUID_KEY = 'aedes:client-uuid:v1';
+const EXIT_RECORDING_WAIT_MS = 15_000;
+
+function browserClientUuid(): string {
+  try {
+    const stored = window.localStorage.getItem(CLIENT_UUID_KEY);
+    if (stored !== null && /^[A-Za-z0-9-]{8,100}$/.test(stored)) return stored;
+    const fresh = crypto.randomUUID();
+    window.localStorage.setItem(CLIENT_UUID_KEY, fresh);
+    return fresh;
+  } catch {
+    return crypto.randomUUID(); // storage blocked: a new id for this page view
+  }
+}
+
+function clientMeta(platform: PlatformInfo): ClientMeta {
+  const raw = typeof document === 'undefined' ? null : document.querySelector('meta[name="aedes-version"]')?.getAttribute('content');
+  const version = typeof raw === 'string' && /^[\w.+-]{1,32}$/.test(raw) ? raw : '0.0.0';
+  return { app: 'aedes-web', version, device: platform.mobile ? 'mobile' : 'desktop' };
+}
+
+function codeOf(error: unknown): string {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+  return typeof code === 'string' ? code : 'unknown';
+}
+
+/** The moderation requests of 02 section 5.6 / 5.3 as the `ModerationService` facade. Never throws: failures are `{ok:false, code}`. */
+function makeModerationService(client: Pick<SignalingClient, 'request'>): ModerationService {
+  type Answer = Promise<{ readonly kind: string; readonly result?: unknown }>;
+  const outcome = (answer: Answer): Promise<ModerationOutcome> =>
+    answer.then(
+      (r): ModerationOutcome => {
+        const banned = r.kind === 'ack' ? (r.result as Partial<ModerationResult> | undefined)?.banned : undefined;
+        return banned === undefined ? { ok: true } : { ok: true, banned };
+      },
+      (error: unknown): ModerationOutcome => ({ ok: false, code: codeOf(error) }),
+    );
+  const to = (target: string | undefined): { targetPeerId?: string } => (target === undefined ? {} : { targetPeerId: target });
+  const why = (reason: string | undefined): { reason?: string } => (reason === undefined || reason === '' ? {} : { reason });
+  return {
+    mute: (target) => outcome(client.request('moderation.mute', {}, to(target))),
+    hide: (target) => outcome(client.request('moderation.hide', {}, to(target))),
+    stopScreen: (target) => outcome(client.request('moderation.stop_screen', {}, to(target))),
+    kick: (target, reason) => outcome(client.request('moderation.kick', why(reason), { targetPeerId: target })),
+    ban: (target, reason) => outcome(client.request('moderation.ban', why(reason), { targetPeerId: target })),
+    ejectAll: (reason) => outcome(client.request('moderation.eject_all', why(reason))),
+    setRoomLock: (password) => outcome(password === null ? client.request('room.unlock', {}) : client.request('room.lock', { password })),
+    setJoinLock: (enabled) => outcome(client.request('room.joinlock.set', { enabled })),
+  };
+}
+
+let leaveGuard: ((proceed: () => void) => boolean) | null = null;
+
+/**
+ * The room page registers its question before leaving (P4-T19, the editor's save prompt): the guard returns true when it took the
+ * decision (it will call `proceed` later, or never), false to leave at once. Cleared on unmount.
+ */
+// Known limit: the guard sees only `services.room.leave()` (dock button, `x` shortcut, lobby). Leaving by the browser's back button
+// unmounts the page and goes through `release()`: an unmount cannot be blocked, so the last holder of the shared document is not
+// asked in that case (`pagehide` stays best effort, as in 02 section 4.4).
+export function setLeaveGuard(guard: ((proceed: () => void) => boolean) | null): void {
+  leaveGuard = guard;
+}
+
+let mediaUnlockRegistry: { register(element: HTMLMediaElement): () => void } | null = null;
+
+/** Registry of media elements blocked by the autoplay policy, for `Grid.mediaUnlock` (null before a visit exists). */
+export function getMediaUnlock(): { register(element: HTMLMediaElement): () => void } | null {
+  return mediaUnlockRegistry;
+}
+
+interface Visit {
+  readonly flow: RoomFlow;
+  /** Applies the URL parameters that act on the local state (noise-suppression default, "hide me"). Once per visit. */
+  applyJoinParams(request: JoinParams): void;
+  /** Recording saved, `room.leave`, everything released. Idempotent. */
+  exit(): Promise<void>;
+  readonly media: PrejoinMedia;
+  readonly join: PrejoinJoin;
+}
+
+/** Builds the runtime. Nothing is created until the first prejoin or room call asks for a visit. */
+export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
+  const bus = createEventBus();
+  const unbindStores = bindStores(bus, { moderation: getModerationMedia, announce: announceForScreenReaders });
+  const timers = env.timers ?? { setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms), clearTimeout: (h) => { globalThis.clearTimeout(h as ReturnType<typeof setTimeout>); } };
+  let visit: Visit | null = null;
+  let exiting: Promise<void> | null = null;
+  let releaseTimer: unknown = null;
+
+  const cancelRelease = (): void => {
+    if (releaseTimer === null) return;
+    timers.clearTimeout(releaseTimer);
+    releaseTimer = null;
+  };
+  /** Runs `fn` now, or after the visit that is still leaving. */
+  const gated = <T,>(fn: () => T): T | Promise<T> => (exiting === null ? fn() : exiting.then(fn));
+
+  const exitVisit = (): Promise<void> => {
+    cancelRelease();
+    const v = visit;
+    if (v === null) return exiting ?? Promise.resolve();
+    visit = null;
+    const done = v.exit().then(
+      () => undefined,
+      () => undefined,
+    );
+    const chained: Promise<void> = (exiting === null ? done : Promise.all([exiting, done]).then(() => undefined)).then(() => {
+      if (exiting === chained) exiting = null;
+    });
+    exiting = chained;
+    return chained;
+  };
+
+  const ensure = (roomId?: string): Visit => {
+    if (visit !== null) {
+      // another room than the visit's, or a prejoin (no room) while the visit of a room that was just left waits for its deferred
+      // exit: the old visit is left now. Only `session.start` of the SAME room cancels a deferred exit (StrictMode remount).
+      const otherRoom = roomId !== undefined && visit.flow.roomId !== null && visit.flow.roomId !== roomId;
+      if (otherRoom || (roomId === undefined && releaseTimer !== null)) void exitVisit();
+    }
+    visit ??= makeVisit();
+    return visit;
+  };
+
+  function makeVisit(): Visit {
+    const disposers: (() => void)[] = []; // run in reverse order at the end of the visit
+    const undoFacades: (() => void)[] = [];
+    let finished: Promise<void> | null = null;
+    const platform = env.platform ?? detectPlatform(typeof navigator === 'undefined' ? undefined : navigator);
+    const nav = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { userActivation?: { isActive: boolean } });
+    const mediaDevices: MediaDevicesLike | undefined = env.mediaDevices === null ? undefined : (env.mediaDevices ?? nav?.mediaDevices);
+    const onBus: EventBus['on'] = (type, fn) => {
+      const off = bus.on(type, fn);
+      disposers.push(off);
+      return off;
+    };
+
+    interface Engine {
+      mesh: MeshEngine;
+      recording: RecordingHandle;
+      dispose(): Promise<void>;
+    }
+    // what the engines publish to the mesh: the track that is ON THE AIR (after the virtual background / noise suppression)
+    const published = new Map<TransceiverRole, MediaStreamTrack | null>();
+    let engine: Engine | null = null;
+    // eslint-disable-next-line prefer-const -- the callbacks above read it; the flow needs the client, which needs those callbacks
+    let flow!: RoomFlow;
+    const downstream: TrackChangePort = (role, track) => {
+      published.set(role, track);
+      engine?.mesh.trackPort(role, track);
+      engine?.recording.api.onLocalTrack(role, track);
+    };
+
+    // ---- local media: the prejoin owns it until the room takes over (the tracks stay on across the join)
+    const unlock = new AudioUnlock({ target: document, isHidden: () => document.hidden });
+    disposers.push(() => { unlock.dispose(); });
+    const sinks = new SinkController({ target: document, userActivation: nav?.userActivation });
+    const noise = env.noise === false ? null : new NoiseSuppressor({ bus });
+    const effectsService = env.effects === false ? null : createEffectsService({ bus, ios: platform.iosSafari });
+    const localMedia = new LocalMedia({
+      bus,
+      onTrackChange: noise === null ? downstream : noise.port(downstream),
+      mediaDevices,
+      platform,
+      userActivation: nav?.userActivation,
+      sink: sinks,
+      audioUnlock: unlock,
+      firefox: nav !== undefined && /Firefox\//.test(nav.userAgent),
+      ...(effectsService === null ? {} : { camProcessor: effectsService.processor }),
+      ...env.localMedia,
+    });
+    disposers.push(() => { localMedia.dispose(); });
+    if (effectsService !== null) {
+      disposers.push(() => { effectsService.dispose(); });
+      void effectsService.restore().catch(() => undefined);
+    }
+    if (noise !== null) disposers.push(() => { noise.destroy(); });
+    localMedia.restoreSelection(settingsStore.getState().devices);
+
+    // ---- signaling
+    const client = new SignalingClient({
+      bus,
+      client: clientMeta(platform),
+      ...(nav === undefined ? {} : { locale: nav.language }),
+      getPeerToken: () => (flow.roomId === null ? undefined : getJoinToken(flow.roomId)),
+      onNotice: (notice) => { flow.onNotice(notice); },
+      ...env.signaling,
+    });
+
+    // ---- what the stores do not hold: the token of the REST calls and the last ICE configuration
+    let apiToken: { token: string; expiresAt: number } | null = null;
+    let iceConfig: unknown = null;
+    let tokenTimer: unknown = null;
+    const scheduleTokenRefresh = (): void => {
+      if (tokenTimer !== null) timers.clearTimeout(tokenTimer);
+      tokenTimer = null;
+      if (apiToken === null) return;
+      const wait = Math.max(5_000, client.toLocalTime(apiToken.expiresAt) - Date.now() - 120_000);
+      tokenTimer = timers.setTimeout(() => {
+        tokenTimer = null;
+        client.request('session.token.refresh', {}).then(
+          (response) => {
+            const grant = response.kind === 'ack' ? response.result : undefined;
+            if (grant !== undefined) {
+              apiToken = { token: grant.apiToken, expiresAt: grant.expiresAt };
+              scheduleTokenRefresh();
+            }
+          },
+          () => undefined, // a resume brings a fresh one in `room.joined`
+        );
+      }, wait);
+    };
+    disposers.push(() => {
+      if (tokenTimer !== null) timers.clearTimeout(tokenTimer);
+      tokenTimer = null;
+    });
+    onBus('session.welcome', ({ payload }) => {
+      iceConfig = payload.ice;
+    });
+    onBus('room.joined', ({ payload }) => {
+      iceConfig = payload.ice;
+      apiToken = { token: payload.apiToken.apiToken, expiresAt: payload.apiToken.expiresAt };
+      scheduleTokenRefresh();
+    });
+
+    // ---- the media state the others see (`peer.status`): ONE publisher, driven by what is really on the air
+    type Sent = Partial<Record<'hasAudio' | 'hasVideo' | 'audio' | 'video' | 'screen', boolean>>;
+    let lastSent: Sent | null = null;
+    const syncStatus = (): void => {
+      if (lastSent === null) return;
+      const m = mediaStore.getState();
+      const want = {
+        hasAudio: m.devices.audioinput.length > 0 || m.local.mic.stream !== null,
+        hasVideo: m.devices.videoinput.length > 0 || m.local.cam.stream !== null,
+        audio: m.local.mic.enabled,
+        video: m.local.cam.enabled && m.local.cam.stream !== null,
+        screen: m.local.screen.stream !== null,
+      };
+      const patch: Partial<typeof want> = {};
+      for (const key of Object.keys(want) as (keyof typeof want)[]) if (lastSent[key] !== want[key]) patch[key] = want[key];
+      if (Object.keys(patch).length === 0) return;
+      if (client.send('peer.status', { media: patch })) lastSent = { ...lastSent, ...patch };
+    };
+    onBus('room.joined', ({ payload }) => {
+      const media = payload.self.media;
+      lastSent = { hasAudio: media.hasAudio, hasVideo: media.hasVideo, audio: media.audio, video: media.video, screen: media.screen };
+      syncStatus(); // the join may carry a stale state (a rejoin after a fresh session): the real one wins
+    });
+    onBus('media.local', syncStatus);
+    onBus('media.devices', syncStatus);
+    const sendMedia = (patch: { hand?: boolean; privacy?: boolean }): Promise<void> =>
+      client.send('peer.status', { media: patch }) ? Promise.resolve() : Promise.reject(new Error('client.disconnected'));
+
+    // ---- the engines of the room, built at the first welcome of the session and gone with the session
+    const buildEngine = (welcome: SessionWelcome): Engine => {
+      const offs: (() => void)[] = [];
+      const mux = new DataChannelMux({ fileMaxBytes: welcome.features.fileTransfer.maxBytes });
+      const mesh = createMeshEngine({
+        bus,
+        signaling: client,
+        signalingClient: client,
+        mux,
+        // a `fpAuth` hook per PAIR (the key is bound to both ids); `undefined` while no `#clavis` was captured
+        createSession: (options) => {
+          const fpAuth = clavisService.fpAuthFor(options.selfId, options.remoteId);
+          return new PeerSession(fpAuth === undefined ? options : { ...options, fpAuth });
+        },
+        mesh: { currentTrack: (role) => published.get(role) ?? null },
+        createStream: (tracks) => new MediaStream(tracks),
+        ...env.mesh,
+      });
+      const stats = new StatsMonitor({ bus });
+      offs.push(
+        mesh.manager.on('added', ({ peerId, session }) => {
+          stats.addPeer(peerId, mesh.manager.statsPortOf(peerId));
+          offs.push(
+            session.on('state', ({ status, reason }) => {
+              if (status === 'failed' && reason === 'fp_mismatch') clavisService.noteFpMismatch(peerId);
+            }),
+          );
+        }),
+        mesh.manager.on('removed', ({ peerId }) => {
+          stats.removePeer(peerId);
+          clavisService.clearPeer(peerId);
+        }),
+      );
+      stats.start();
+      const meshApi = meshCommandsOf(mesh);
+      setMeshCommands(meshApi);
+      const panel = (visible: boolean): void => {
+        stats.setPanelVisible(visible);
+      };
+      registerNetworkPanel(panel);
+      const files = buildFileTransfer({ mux, bus, client, ...(env.files === undefined ? {} : { options: env.files }) });
+      setFileTransfer(files.commands);
+      const unbindEditor = bindEditor(mux, bus);
+      const wb = buildWhiteboard({ bus, client });
+      setWhiteboard(wb.api);
+      const recording = buildRecording({ bus, client, ...(env.recording === undefined ? {} : { options: env.recording }) });
+      setRecording(recording.api);
+      for (const [role, track] of published) recording.api.onLocalTrack(role, track);
+      const auth = (): string | undefined => (apiToken === null ? undefined : `Bearer ${apiToken.token}`);
+      const ice = (): unknown => iceConfig;
+      setConnectivityAuthorization(auth);
+      setConnectivityIceConfig(ice);
+      let done: Promise<void> | null = null;
+      return {
+        mesh,
+        recording,
+        dispose: () => {
+          done ??= (async () => {
+            // the recording is stopped and saved in the background while everything else goes at once: a rejoin during the save
+            // builds a NEW engine and nothing of this one may still listen to the bus
+            const saved = recording.dispose();
+            for (const off of offs.splice(0)) off();
+            unbindEditor();
+            wb.dispose();
+            files.dispose();
+            stats.dispose();
+            if (networkPanelSink === panel) registerNetworkPanel(null);
+            mesh.dispose();
+            mux.dispose();
+            if (meshCommands === meshApi) setMeshCommands(null);
+            if (fileTransferCommands === files.commands) setFileTransfer(null);
+            if (whiteboardApi === wb.api) setWhiteboard(null);
+            if (connectivityAuth === auth) setConnectivityAuthorization(null);
+            if (connectivityIce === ice) setConnectivityIceConfig(null);
+            await saved;
+            if (recordingApi === recording.api) setRecording(null);
+          })();
+          return done;
+        },
+      };
+    };
+    onBus('session.welcome', ({ payload }) => {
+      if (engine === null && finished === null) engine = buildEngine(payload);
+    });
+    const disposeEngine = (): Promise<void> => {
+      const e = engine;
+      engine = null;
+      return e === null ? Promise.resolve() : e.dispose();
+    };
+
+    // ---- the flow
+    const moderationImpl = makeModerationService(client);
+    /** Releases everything of the visit, in reverse order of creation. Idempotent. */
+    const finish = (): Promise<void> => {
+      finished ??= (async () => {
+        const engineGone = disposeEngine();
+        client.close('user');
+        for (const off of disposers.splice(0).reverse()) {
+          try {
+            off();
+          } catch {
+            /* a failing release must not keep the others from running */
+          }
+        }
+        await engineGone;
+        if (visit === null) {
+          // no newer visit: the session-level secrets and the media of the stores go too
+          clavisService.reset({ forget: true });
+          clearJoinToken();
+          mediaStore.getState().reset();
+          disposeMediaTools();
+        }
+        for (const undo of undoFacades.splice(0).reverse()) undo();
+      })();
+      return finished;
+    };
+    flow = new RoomFlow({
+      bus,
+      client,
+      prepare: () => {
+        clavisService.installRelayCodec(client);
+      },
+      buildJoin: (request, password) => {
+        const m = mediaStore.getState();
+        const facts = {
+          hasAudio: m.devices.audioinput.length > 0 || m.local.mic.stream !== null,
+          hasVideo: m.devices.videoinput.length > 0 || m.local.cam.stream !== null,
+          micOn: m.local.mic.enabled,
+          camOn: m.local.cam.enabled && m.local.cam.stream !== null,
+          screenOn: m.local.screen.stream !== null,
+        };
+        return buildRoomJoin(request, password, {
+          clientUuid: env.clientUuid ?? browserClientUuid(),
+          client: { device: platform.mobile ? 'mobile' : 'desktop' },
+          media: peerMediaFor(request, facts),
+          fallbackName: settingsStore.getState().displayName || 'Guest',
+        });
+      },
+      // the recording is saved BEFORE `room.leave` (the exit waits for the file, at most 15 s)
+      beforeLeave: async () => {
+        await engine?.recording.api.finishForExit(EXIT_RECORDING_WAIT_MS);
+      },
+      onEnded: (reason: EndReason) => {
+        void disposeEngine(); // detached from `engine` at once (a rejoin builds a new one); its recording finishes in the background
+        if (releasesMedia(reason)) {
+          // a removed participant cannot rejoin from the screen they get: camera and microphone are released at once
+          localMedia.dispose();
+          noise?.destroy();
+        }
+      },
+      teardown: finish,
+      // 4003: the page is NOT reloaded by itself (a mixed-version rollout would loop): the user is told, and the reload is the
+      // action behind "Join again"
+      onReloadNeeded: () => {
+        uiStore.getState().toast('warn', t('The page is out of date. Reload it to continue.', { ns: 'toasts' }), 15_000);
+      },
+      reload: () => {
+        (env.reload ?? ((): void => { window.location.reload(); }))();
+      },
+    });
+
+    // ---- command facades of the visit
+    const visitMedia: PrejoinMedia = {
+      refreshDevices: async () => { await gated(() => localMedia.refreshDevices()); },
+      startMic: async () => { await gated(() => localMedia.startMic()); },
+      startCam: async () => { await gated(() => localMedia.startCam()); },
+      setMicEnabled: (enabled) => { void gated(() => { localMedia.setMicEnabled(enabled); }); },
+      setCamEnabled: (enabled) => {
+        void gated(() => {
+          if (enabled) void localMedia.startCam();
+          else localMedia.stopCam();
+        });
+      },
+      selectDevice: async (kind, deviceId) => { await gated(() => localMedia.selectDevice(kind, deviceId ?? '')); },
+      onNotice: (listener) =>
+        bus.on('media.notice', (n) => {
+          listener({ level: n.level, code: n.code, source: n.source, message: n.message });
+        }),
+      releasePreview: () => {
+        // only a prejoin that was left WITHOUT joining: a visit that joined (or is joining) keeps its tracks
+        const phase = flow.phase;
+        if (phase === 'idle' || phase === 'denied') void exitVisit();
+      },
+    };
+    const visitJoin: PrejoinJoin = {
+      submit: async (request, password, signal) => {
+        await gated(() => undefined);
+        return flow.join(request, password, signal);
+      },
+    };
+    const mediaCommands: MediaCommands = {
+      support: () => ({
+        screen: mediaDevices !== undefined && typeof mediaDevices.getDisplayMedia === 'function' && !platform.mobile,
+        speaker: typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype,
+      }),
+      setMicEnabled: async (on) => {
+        localMedia.setMicEnabled(on);
+        if (on && localMedia.getTrack('mic') === null) {
+          const r = await localMedia.startMic();
+          if (!r.ok && r.code !== 'superseded') throw new Error(r.code);
+        }
+      },
+      startCam: async () => {
+        const r = await localMedia.startCam();
+        if (!r.ok && r.code !== 'superseded') throw new Error(r.code);
+      },
+      stopCam: () => {
+        localMedia.stopCam();
+        return Promise.resolve();
+      },
+      // called synchronously from the click: `getDisplayMedia` is the first thing that runs (user activation)
+      startScreen: async () => {
+        const r = await localMedia.startScreen({ quality: 'native', audio: true });
+        if (!r.ok && r.code !== 'superseded') throw new Error(r.code);
+      },
+      stopScreen: () => {
+        localMedia.stopScreen();
+        return Promise.resolve();
+      },
+      selectDevice: async (kind, deviceId) => {
+        const r = await localMedia.selectDevice(kind, deviceId ?? '');
+        if (!r.ok && r.code !== 'superseded') throw new Error(r.code);
+      },
+      swapCamera: async () => {
+        const list = mediaStore.getState().devices.videoinput;
+        if (list.length < 2) return;
+        const index = list.findIndex((d) => d.deviceId === localMedia.activeDeviceId('cam'));
+        const next = list[(index + 1) % list.length];
+        if (next === undefined) return;
+        const r = await localMedia.selectDevice('cam', next.deviceId);
+        if (!r.ok && r.code !== 'superseded') throw new Error(r.code);
+      },
+    };
+    const roomCommands: RoomCommands = {
+      raiseHand: (on) => sendMedia({ hand: on }),
+      leave: () => {
+        // the page may ask first (the last holder of the shared document is offered to save it): `proceed` is the real exit
+        if (leaveGuard?.(() => { void exitVisit(); }) === true) return;
+        void exitVisit();
+      },
+      rename: async (displayName) => {
+        try {
+          await client.request('peer.rename', { displayName });
+          return { ok: true };
+        } catch (error) {
+          return { ok: false, code: codeOf(error) };
+        }
+      },
+    };
+    const ptt: PushToTalkCommands = {
+      press: (down) => { localMedia.pttPress(down); },
+      setEnabled: (on) => { localMedia.setPushToTalk(on); },
+    };
+    const view: ViewCommands = { setPrivacy: (on) => sendMedia({ privacy: on }) };
+    const moderationMediaImpl: ModerationMedia = {
+      muteMic: () => { localMedia.setMicEnabled(false); },
+      stopCamera: () => { localMedia.stopCam(); },
+      stopScreen: () => { localMedia.stopScreen(); },
+      setNoiseSuppression: (enabled) => { void noise?.setEnabled(enabled); },
+    };
+    const unlockRegistry = {
+      register: (element: HTMLMediaElement): (() => void) => {
+        void unlock.play(element);
+        return () => {
+          unlock.forget(element);
+        };
+      },
+    };
+    const own = <T,>(set: (value: T | null) => unknown, current: () => T | null, mine: T): void => {
+      set(mine);
+      undoFacades.push(() => {
+        if (current() === mine) set(null);
+      });
+    };
+    own(setMediaCommands, () => services.media, mediaCommands);
+    own(setRoomCommands, () => services.room, roomCommands);
+    own(setPushToTalkCommands, () => inputServices.ptt, ptt);
+    own(setViewCommands, () => viewServices.commands, view);
+    own(setModerationMedia, () => moderationMedia, moderationMediaImpl);
+    own(setModerationService, () => moderationService, moderationImpl);
+    own((value) => { mediaUnlockRegistry = value; }, () => mediaUnlockRegistry, unlockRegistry);
+    if (effectsService !== null) own(setEffects, () => effects, effectsService.api);
+    if (noise !== null) own(registerNoiseSuppression, () => noiseSuppressionService, noise);
+    const restart = (): void => {
+      flow.restart();
+    };
+    own(setSessionRestart, () => sessionRestart, restart);
+
+    let paramsApplied = false;
+    return {
+      flow,
+      media: visitMedia,
+      join: visitJoin,
+      applyJoinParams: (request) => {
+        if (paramsApplied) return;
+        paramsApplied = true;
+        if (request.hide === true) viewStore.getState().setHideSelf(true);
+        if (request.noiseSuppression !== undefined) void noise?.applyJoinDefault(request.noiseSuppression);
+      },
+      exit: () => flow.leave(), // recording saved, `room.leave`, then `teardown` = `finish()`
+    };
+  }
+
+  const session: RoomSession = {
+    start: (request) => {
+      const v = ensure(request.roomId);
+      cancelRelease();
+      v.applyJoinParams(request);
+      void gated(() => {
+        v.flow.adopt(request);
+      });
+    },
+    leave: () => {
+      void exitVisit();
+    },
+    release: () => {
+      if (releaseTimer !== null || visit === null) return;
+      releaseTimer = timers.setTimeout(() => {
+        releaseTimer = null;
+        void exitVisit();
+      }, 0);
+    },
+  };
+
+  return {
+    session,
+    prejoinMedia: {
+      refreshDevices: () => ensure().media.refreshDevices(),
+      startMic: () => ensure().media.startMic(),
+      startCam: () => ensure().media.startCam(),
+      setMicEnabled: (enabled) => { ensure().media.setMicEnabled(enabled); },
+      setCamEnabled: (enabled) => { ensure().media.setCamEnabled(enabled); },
+      selectDevice: (kind, deviceId) => ensure().media.selectDevice(kind, deviceId),
+      onNotice: (listener) => bus.on('media.notice', (n) => { listener({ level: n.level, code: n.code, source: n.source, message: n.message }); }),
+      releasePreview: () => { visit?.media.releasePreview(); },
+    },
+    prejoinJoin: { submit: (request, password, signal) => ensure(request.roomId).join.submit(request, password, signal) },
+    bus,
+    phase: () => visit?.flow.phase ?? null,
+    whenExited: () => exiting ?? Promise.resolve(),
+    dispose: async () => {
+      await exitVisit();
+      unbindStores();
+    },
+  };
+}
+
+let installedRuntime: RoomRuntime | null = null;
+
+/**
+ * Builds the runtime of the page and registers its facades: `setRoomSession`, `setPrejoinMedia`, `setPrejoinJoin`. The command
+ * facades of the room (media, room, moderation, mesh, files, recording, ...) register themselves while a visit lives. Called
+ * once by `main.tsx`; a second call replaces the first (the old one is disposed). Returns the runtime for the caller's tests.
+ */
+export function installRoomRuntime(env?: RoomRuntimeEnv): RoomRuntime {
+  void installedRuntime?.dispose();
+  const runtime = createRoomRuntime(env);
+  installedRuntime = runtime;
+  setRoomSession(runtime.session);
+  setPrejoinMedia(runtime.prejoinMedia);
+  setPrejoinJoin(runtime.prejoinJoin);
+  return runtime;
+}
+
+/** Test seam and hot reload: leaves the visit, unbinds the stores and clears the three facades of `installRoomRuntime`. */
+export async function uninstallRoomRuntime(): Promise<void> {
+  const runtime = installedRuntime;
+  installedRuntime = null;
+  setRoomSession(null);
+  setPrejoinMedia(null);
+  setPrejoinJoin(null);
+  await runtime?.dispose();
+}
+// ---- end P4-T19 ----------------------------------------------------------------------------------------------------

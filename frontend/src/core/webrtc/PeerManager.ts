@@ -35,6 +35,7 @@ import {
   type WebRtcInbound,
   type FpAuthHook,
 } from './PeerSession';
+import type { StatsPort } from './StatsMonitor';
 import type { TransceiverRole } from './transceivers';
 
 /**
@@ -227,6 +228,29 @@ export class PeerManager {
     let n = 0;
     for (const r of this.records.values()) for (const pc of r.pcs) if (pc.connectionState !== 'closed') n++;
     return n;
+  }
+
+  /**
+   * `StatsMonitor` port of a peer (P4-T19): `getStats()` and `connectionState` of the connection of the CURRENT generation, read
+   * at call time, so a rebuild (new generation, new `RTCPeerConnection`) is followed without re-registering. Before the first
+   * connection exists it reads `new`; once the peer was destroyed it reads `closed` (the monitor then stops sampling it).
+   */
+  statsPortOf(peerId: string): StatsPort {
+    const records = this.records; // the getter below has its own `this`
+    const live = (): PeerConnectionLike | undefined => {
+      const record = records.get(peerId);
+      return record?.pcs[record.pcs.length - 1];
+    };
+    return {
+      getStats: () => {
+        const pc = live();
+        return pc === undefined ? Promise.reject(new Error('no connection')) : pc.getStats();
+      },
+      get connectionState(): string {
+        const pc = live();
+        return pc !== undefined ? pc.connectionState : records.has(peerId) ? 'new' : 'closed';
+      },
+    };
   }
 
   /** Senders of the current generation of a peer, by role (a role without a `mid` yet is absent). */

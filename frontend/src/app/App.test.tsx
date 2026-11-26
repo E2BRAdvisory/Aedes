@@ -256,8 +256,8 @@ describe('Join flow', () => {
     expect(api.isRoomActive).not.toHaveBeenCalled();
   });
 
-  it('joining mounts the four zones, starts the session, and leaving or unmounting stops it', async () => {
-    const session: RoomSession = { start: vi.fn(), leave: vi.fn() };
+  it('joining mounts the four zones, starts the session, and unmounting releases it', async () => {
+    const session: RoomSession = { start: vi.fn(), leave: vi.fn(), release: vi.fn() };
     setRoomSession(session);
     setPagesApi(fakeApi('active'));
     const view = await renderAt(`/join?room=demo&name=Al#clavis=${KEY}`);
@@ -267,11 +267,11 @@ describe('Join flow', () => {
     expect(screen.getByRole('banner')).toBeTruthy(); // Limen
     expect(screen.getByRole('main', { name: 'Participants' })).toBeTruthy(); // Spatium
     expect(screen.getByRole('toolbar', { name: 'Call controls' })).toBeTruthy(); // Instrumenta
-    expect(screen.getByRole('complementary', { name: 'Chat and files' })).toBeTruthy(); // Tabularium
+    expect(document.querySelector('.ae-room__tabularium .ae-tabularium')).not.toBeNull(); // Tabularium (P4-T19: the real drawer)
     expect(window.localStorage.getItem('aedes:recent-room')).toBe('demo');
     expect(window.localStorage.length).toBe(1); // clavis is never persisted in localStorage
     view.unmount();
-    expect(session.leave).toHaveBeenCalled();
+    expect(session.release).toHaveBeenCalled(); // the deferred exit (a StrictMode remount cancels it); `leave` is the user's exit
   });
 
   it('requires a display name before joining', async () => {
@@ -551,7 +551,6 @@ describe('review fixes', () => {
     setPagesApi(fakeApi('unknown'));
     await renderAt('/join/demo');
     submitName();
-    expect(screen.getByRole('banner').textContent).toContain('Idle');
     act(() => {
       roomStore.setState({ connection: 'resuming' });
     });

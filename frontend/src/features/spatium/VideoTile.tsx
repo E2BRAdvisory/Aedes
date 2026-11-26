@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { useI18n } from '../../i18n/react';
@@ -22,6 +22,8 @@ export interface VideoTileProps {
   onPin: (tileId: string | null) => void;
   /** Entries other features add to the tile menu (moderation, per-tile actions). Keep the array stable (`useMemo`). */
   extraMenuItems?: readonly TileMenuItem[] | undefined;
+  /** P4-T19: drawn over the picture of a SHARED SCREEN tile (annotations). Keep it stable (`useMemo`): the tile is memoised. */
+  overlay?: ReactNode;
 }
 
 /**
@@ -65,7 +67,7 @@ function pickPeer(p: PeerView | null | undefined): PeerFields | null {
  * One video tile (camera or screen of a peer, local or remote). It subscribes to its own peer only and to the fields it
  * draws: `volumeLevel`, RTT and bitrate are not among them, so audio-level and stats updates never re-render it.
  */
-export const VideoTile = memo(function VideoTile({ tile, variant = 'grid', pinned, onPin, extraMenuItems }: VideoTileProps) {
+export const VideoTile = memo(function VideoTile({ tile, variant = 'grid', pinned, onPin, extraMenuItems, overlay }: VideoTileProps) {
   const { t } = useI18n();
   const { self, kind } = tile;
   const remote = usePeersStore(useShallow((s) => (self ? null : pickPeer(s.peers.get(tile.peerId)))));
@@ -157,6 +159,7 @@ export const VideoTile = memo(function VideoTile({ tile, variant = 'grid', pinne
         tabIndex={-1}
         aria-hidden="true"
       />
+      {kind === 'screen' && overlay}
       {!showVideo && kind === 'cam' && <AvatarFallback name={name} avatar={peer.avatar} />}
       {stateLabels.length > 0 && (
         <span id={descriptionId} className="ae-visually-hidden">

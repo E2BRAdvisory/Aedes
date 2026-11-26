@@ -1,55 +1,64 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useStore } from 'zustand';
 
-import { EndState, ModerationControls, ModerationDialogs, Notices, useHasEndState } from '../../features/moderation';
-import { useI18n } from '../../i18n/react';
-import { useRoomStore, type RoomConnection } from '../../store/roomStore';
-import { Dock } from '../../features/instrumenta';
+import { DockVisibility, Dock, PushToTalk, type MoreMenuSlot } from '../../features/instrumenta';
 import { LimenHeader } from '../../features/limen';
+import { EndState, ModerationControls, ModerationDialogs, Notices, renderParticipantActions, useHasEndState, useTileMenuItems } from '../../features/moderation';
+import { RecordingNotice } from '../../features/recording';
+import { Spatium, composeTileMenuItems, useTileViewMenuItems } from '../../features/spatium';
+import { EditorPanel, LeaveSavePrompt, needsSavePrompt } from '../../features/editor';
+import { Tabularium } from '../../features/tabularium/Drawer';
+import { FilesTab } from '../../features/tabularium/files/FilesTab';
+import { useI18n } from '../../i18n/react';
+import { collabStore } from '../../store/collabStore';
+import { peersStore } from '../../store/peersStore';
+import { useRoomStore } from '../../store/roomStore';
+import { uiStore } from '../../store/uiStore';
+import { Button } from '../../ui/Button';
+import { announce } from '../../ui/announcer';
+import { MessageSquareIcon, PencilIcon, RecordIcon, SettingsIcon, WifiIcon, XIcon } from '../../ui/icons';
+import { Spinner } from '../../ui/Spinner';
 import type { JoinParams } from '../joinParams';
-import { clearJoinToken } from '../joinToken';
 import { navigate } from '../navigation';
-import { getRoomSession } from '../services';
+import { getMediaUnlock, getRecording, getRoomSession, loadEditorSession, services, setLeaveGuard } from '../services';
+import { PANEL_NETWORK, PANEL_RECORDING, PANEL_SETTINGS, RoomPanels } from './RoomPanels';
 
 export interface RoomProps {
   request: JoinParams;
 }
 
+const open = (panel: string) => (): void => {
+  uiStore.getState().open(panel);
+};
+
 /**
- * Room page: Limen (header), Spatium (video grid), Instrumenta (dock), Tabularium (chat and files drawer).
- * The zones below are minimal placeholders; their features (P4-T14, P4-T16, ...) replace them.
+ * The room page: Limen (header), Spatium (video grid), Instrumenta (dock), Tabularium (chat, files, participants).
+ *
+ * Lifecycle (P4-T19): the effect STARTS the session (`RoomSession.start`, which adopts the join the prejoin already did, or joins)
+ * and its cleanup RELEASES it (`RoomSession.release`: a deferred exit that a `start` of the same room in the same tick cancels,
+ * so React StrictMode neither leaves nor joins twice). Leaving by the dock goes through `services.room.leave()`.
+ *
+ * MOUNT POINTS for the features that arrive after this task (one line each, see the markers below):
+ *  - `P5 overlay` : full-room overlays (whiteboard, shared player, captions, consent dialogs), inside `<main>`;
+ *  - `P5 tile`    : overlay over the shared-screen tile (annotations): the `screenOverlay` prop of `Spatium`, passed below;
+ *  - `P5 more`    : MoreMenu slots (`moreSlots`);
+ *  - `P5 tiles`   : tile-menu providers (`composeTileMenuItems(...)`);
+ *  - `P5 life`    : `build...`/`dispose` of the feature engines belong to `buildEngine` in `app/services.ts` (room lifetime).
  */
 export function Room({ request }: RoomProps) {
   const { t } = useI18n();
   const connection = useRoomStore((s) => s.connection);
-  // P4-T17: denial / kick / room-closed screens replace the room
   const hasEndState = useHasEndState();
-  const statusLabel = (c: RoomConnection): string => {
-    switch (c) {
-      case 'idle':
-        return t('Idle');
-      case 'connecting':
-        return t('Connecting');
-      case 'joined':
-        return t('Connected');
-      case 'resuming':
-        return t('Reconnecting');
-      case 'lobby':
-        return t('Waiting for the host');
-      case 'denied':
-        return t('Access denied');
-      case 'ended':
-        return t('Call ended');
-    }
-  };
+  const mediaUnlock = getMediaUnlock();
 
-  // Start in an effect and leave in its cleanup: back navigation and unmount release the whole mesh.
+  // Start in an effect and release in its cleanup: back navigation and unmount release the whole mesh.
   useEffect(() => {
     const session = getRoomSession();
     // `request.token` was bound to this room by JoinFlow (a token of another room never gets here).
     session?.start(request);
     return () => {
-      session?.leave();
-      clearJoinToken();
+      // the join token and the key are released by the real exit (`finish()`), not here: a StrictMode remount keeps the visit
+      session?.release?.();
     };
   }, [request]);
 
@@ -57,32 +66,169 @@ export function Room({ request }: RoomProps) {
     document.title = request.roomId;
   }, [request.roomId]);
 
-  // P4-T17
+  // focus and announcement when the room opens
+  const main = useRef<HTMLElement>(null);
+  const joinedOnce = useRef(false);
+  useEffect(() => {
+    if (connection !== 'joined' || joinedOnce.current) return;
+    joinedOnce.current = true;
+    main.current?.focus();
+    announce(t('You joined the room', { ns: 'toasts' }));
+  }, [connection, t]);
+
+  const moderationItems = useTileMenuItems();
+  const viewItems = useTileViewMenuItems();
+  const tileMenuItems = useMemo(
+    () => composeTileMenuItems(moderationItems, viewItems /* P5 tiles: compose the new providers here */),
+    [moderationItems, viewItems],
+  );
+
+  const editorOpen = useStore(collabStore, (s) => s.editor.open);
+  const toggleEditor = useCallback(() => {
+    const next = !collabStore.getState().editor.open;
+    collabStore.getState().setEditor({ open: next });
+    const role = peersStore.getState().self?.role;
+    if (next && (role === 'host' || role === 'presenter')) void loadEditorSession().then((s) => s.openForEveryone(), () => undefined);
+  }, []);
+
+  const moreSlots = useMemo<MoreMenuSlot[]>(
+    () => [
+      { id: 'chat', label: t('Chat and files', { ns: 'buttons' }), icon: <MessageSquareIcon size={16} />, onSelect: () => { uiStore.getState().openTabularium(); } },
+      { id: 'editor', feature: 'editor', label: t('Shared document', { ns: 'buttons' }), icon: <PencilIcon size={16} />, pressed: editorOpen, onSelect: toggleEditor },
+      { id: 'recording', feature: 'recording', label: t('Recording', { ns: 'buttons' }), icon: <RecordIcon size={16} />, onSelect: open(PANEL_RECORDING) },
+      { id: 'network', label: t('Network', { ns: 'buttons' }), icon: <WifiIcon size={16} />, onSelect: open(PANEL_NETWORK) },
+      { id: 'settings', label: t('Settings', { ns: 'buttons' }), icon: <SettingsIcon size={16} />, onSelect: open(PANEL_SETTINGS) },
+      // P5 more: whiteboard, annotations, shared player, captions, geolocation
+    ],
+    [t, editorOpen, toggleEditor],
+  );
+
+  const shortcutExtra = useMemo(
+    () => ({
+      settings: () => {
+        open(PANEL_SETTINGS)();
+      },
+      record: () => getRecording().toggle(),
+      editor: toggleEditor,
+      leave: () => {
+        services.room.leave();
+        if (!savePending.current) navigate('/');
+      },
+    }),
+    [toggleEditor],
+  );
+
+  // the last holder of the shared document is asked to save it before leaving (`services.room.leave` asks the guard first)
+  const [askSave, setAskSave] = useState<(() => void) | null>(null);
+  const savePending = useRef(false);
+  useEffect(() => {
+    setLeaveGuard((proceed) => {
+      if (!needsSavePrompt()) return false;
+      savePending.current = true;
+      setAskSave(() => () => {
+        proceed();
+        navigate('/');
+      });
+      return true;
+    });
+    return () => {
+      setLeaveGuard(null);
+    };
+  }, []);
+  const stay = useCallback(() => {
+    savePending.current = false;
+    setAskSave(null);
+  }, []);
+
+  const onRename = useCallback((displayName: string) => services.room.rename?.(displayName) ?? Promise.resolve({ ok: false as const, code: 'client.disconnected' }), []);
+  const onLeft = useCallback(() => {
+    if (!savePending.current) navigate('/'); // the save prompt is open: the exit continues from its buttons
+  }, []);
+  // P5 tile: the overlay of the annotations on a shared screen goes here, e.g. `(tile) => <AnnotationLayer ownerId={tile.peerId} tileId={tile.id} />`
+  const screenOverlay = useCallback((): ReactNode => null, []);
+
+  // P4-T17: denial / kick / room-closed screens replace the room
   if (hasEndState) return <EndState />;
+  if (connection === 'lobby') return <LobbyWait />;
 
   return (
-    <div className="ae-room">
-      {/* P4-T13: Limen; the room-wide wiring is P4-T19 */}
+    <div className="ae-room" data-connection={connection}>
       <LimenHeader slug={request.roomId}>
-        <span className="ae-room__state">
-          {statusLabel(connection)}
-        </span>
-        {/* P4-T17 */}
         <ModerationControls />
       </LimenHeader>
-      <main id="main" tabIndex={-1} className="ae-room__spatium" aria-label={t('Participants')} />
-      {/* Instrumenta (P4-T15) */}
+      <main id="main" ref={main} tabIndex={-1} className="ae-room__spatium" aria-label={t('Participants')}>
+        <RecordingNotice />
+        <Spatium {...(mediaUnlock === null ? {} : { mediaUnlock })} tileMenuItems={tileMenuItems} screenOverlay={screenOverlay} />
+        {editorOpen && (
+          <section className="ae-room__editor" aria-label={t('Shared document', { ns: 'labels' })}>
+            <Button
+              variant="ghost"
+              size="sm"
+              startIcon={<XIcon />}
+              onClick={() => {
+                collabStore.getState().setEditor({ open: false });
+              }}
+            >
+              {t('Close', { ns: 'buttons' })}
+            </Button>
+            <EditorPanel />
+          </section>
+        )}
+        {/* P5 overlay: whiteboard, shared player, captions and consent dialogs mount here */}
+      </main>
       <div className="ae-room__instrumenta">
-        <Dock
-          onLeft={() => {
-            navigate('/');
-          }}
-        />
+        <PushToTalk extra={shortcutExtra}>
+          <DockVisibility>
+            <Dock slots={moreSlots} onLeft={onLeft} />
+          </DockVisibility>
+        </PushToTalk>
       </div>
-      <aside className="ae-room__tabularium" aria-label={t('Chat and files')} />
-      {/* P4-T17 */}
+      <div className="ae-room__tabularium">
+        <Tabularium filesPanel={<FilesTab />} participants={{ renderActions: renderParticipantActions, onRename }} />
+      </div>
       <Notices />
       <ModerationDialogs />
+      <RoomPanels />
+      <LeaveSavePrompt
+        open={askSave !== null}
+        onCancel={stay}
+        onContinue={() => {
+          const go = askSave;
+          savePending.current = false;
+          setAskSave(null);
+          go?.();
+        }}
+      />
     </div>
+  );
+}
+
+/** The lobby: the host has to let the participant in. Leaving is always possible. */
+function LobbyWait() {
+  const { t } = useI18n();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  return (
+    <main id="main" className="ae-room-wait">
+      <h1 ref={heading} tabIndex={-1} className="ae-room-wait__title">
+        {t('Waiting for the host', { ns: 'dialogs' })}
+      </h1>
+      <p className="ae-room-wait__body" role="status">
+        <Spinner /> {t('The host will let you in shortly. Keep this page open.', { ns: 'dialogs' })}
+      </p>
+      <div className="ae-room-wait__actions">
+        <Button
+          variant="secondary"
+          onClick={() => {
+            services.room.leave();
+            navigate('/');
+          }}
+        >
+          {t('Leave', { ns: 'buttons' })}
+        </Button>
+      </div>
+    </main>
   );
 }
