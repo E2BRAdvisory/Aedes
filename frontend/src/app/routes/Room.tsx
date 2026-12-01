@@ -9,6 +9,7 @@ import { RecordingNotice } from '../../features/recording';
 import { Spatium, composeTileMenuItems, useTileViewMenuItems } from '../../features/spatium';
 import { EditorPanel, LeaveSavePrompt, needsSavePrompt } from '../../features/editor';
 import { WhiteboardIcon, WhiteboardPanel, canControlWhiteboard, closeWhiteboardForAll, openWhiteboardForAll } from '../../features/whiteboard'; // P5-T06
+import { openShareVideoDialog, Player, ShareVideoDialog, usePlayerTileMenuItems } from '../../features/player'; // P5-T09
 import { Tabularium } from '../../features/tabularium/Drawer';
 import { FilesTab } from '../../features/tabularium/files/FilesTab';
 import { useI18n } from '../../i18n/react';
@@ -18,7 +19,7 @@ import { useRoomStore } from '../../store/roomStore';
 import { uiStore } from '../../store/uiStore';
 import { Button } from '../../ui/Button';
 import { announce } from '../../ui/announcer';
-import { MessageSquareIcon, PencilIcon, RecordIcon, SettingsIcon, WifiIcon, XIcon } from '../../ui/icons';
+import { LinkIcon, MessageSquareIcon, PencilIcon, RecordIcon, SettingsIcon, WifiIcon, XIcon } from '../../ui/icons';
 import { Spinner } from '../../ui/Spinner';
 import type { JoinParams } from '../joinParams';
 import { navigate } from '../navigation';
@@ -84,9 +85,10 @@ export function Room({ request }: RoomProps) {
   const moderationItems = useTileMenuItems();
   const viewItems = useTileViewMenuItems();
   const annotateItems = useAnnotateTileMenuItems(); // P5-T08 (P5 tiles): "Annotate this screen" on a shared-screen tile
+  const playerItems = usePlayerTileMenuItems(); // P5-T09 (P5 tiles): "Share a video with {{name}}…" on a camera tile
   const tileMenuItems = useMemo(
-    () => composeTileMenuItems(moderationItems, viewItems, annotateItems /* P5 tiles: compose the new providers here */),
-    [moderationItems, viewItems, annotateItems],
+    () => composeTileMenuItems(moderationItems, viewItems, annotateItems, playerItems /* P5 tiles: compose the new providers here */),
+    [moderationItems, viewItems, annotateItems, playerItems],
   );
 
   const editorOpen = useStore(collabStore, (s) => s.editor.open);
@@ -115,7 +117,8 @@ export function Room({ request }: RoomProps) {
       { id: 'settings', label: t('Settings', { ns: 'buttons' }), icon: <SettingsIcon size={16} />, onSelect: open(PANEL_SETTINGS) },
       // P5-T06
       { id: 'whiteboard', feature: 'whiteboard', label: t('Whiteboard', { ns: 'labels' }), icon: <WhiteboardIcon size={16} />, pressed: whiteboardOpen, visible: canControlBoard, onSelect: toggleWhiteboard },
-      // P5 more: annotations, shared player, captions, geolocation
+      { id: 'player', feature: 'player', label: t('Share a video', { ns: 'buttons' }), icon: <LinkIcon size={16} />, onSelect: () => { openShareVideoDialog(); } }, // P5-T09
+      // P5 more: annotations, captions, geolocation
     ],
     [t, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard],
   );
@@ -213,7 +216,9 @@ export function Room({ request }: RoomProps) {
             <WhiteboardPanel />
           </div>
         )}
-        {/* P5 overlay: whiteboard, shared player, captions and consent dialogs mount here */}
+        {/* P5-T09: the shared player renders nothing while no player is open */}
+        <Player />
+        {/* P5 overlay: captions and consent dialogs mount here */}
       </main>
       <div className="ae-room__instrumenta">
         <PushToTalk extra={shortcutExtra}>
@@ -228,6 +233,8 @@ export function Room({ request }: RoomProps) {
       <Notices />
       <ModerationDialogs />
       <RoomPanels />
+      {/* P5-T09 */}
+      <ShareVideoDialog />
       <LeaveSavePrompt
         open={askSave !== null}
         onCancel={stay}

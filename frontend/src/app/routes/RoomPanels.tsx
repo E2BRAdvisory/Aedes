@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 import { Connectivity } from '../../features/settings/Connectivity';
 import { Shortcuts } from '../../features/settings/Shortcuts';
 import { VideoEffects } from '../../features/settings/VideoEffects';
+import { VideoShare } from '../../features/settings/VideoShare'; // P5-T09
 import { NetworkPanel } from '../../features/network/NetworkPanel';
 import { RecordingControls } from '../../features/recording';
 import { useI18n } from '../../i18n/react';
@@ -32,6 +33,8 @@ export function RoomPanels() {
         <section aria-label={t('Video effects', { ns: 'labels' })}>
           <VideoEffects />
         </section>
+        {/* P5-T09: VideoShare is its own labelled section */}
+        <VideoShare />
         <section aria-label={t('Connectivity', { ns: 'labels' })}>
           <Connectivity />
         </section>

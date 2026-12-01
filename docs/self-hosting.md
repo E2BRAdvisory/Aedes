@@ -156,6 +156,16 @@ docker compose -f docker/docker-compose.yml -f docker/docker-compose.override.ym
 Room access (open, password, JWT, OpenID Connect, per room patterns), host users, the AI providers and the rate limits are
 all in the same file; the example explains each.
 
+The built-in Content-Security-Policy lets the shared video player embed YouTube (`youtube-nocookie.com`) and nothing else. To
+embed Vimeo too, add its player host to the frame sources; without it the browser blocks the frame and the player shows a link
+to the video instead:
+
+```yaml
+http:
+  csp:
+    extra_frame_src: [https://player.vimeo.com]
+```
+
 ## TLS and reverse proxy
 
 Browsers give camera and microphone access only on `https://` pages and on `http://localhost`. For anything but a trial on

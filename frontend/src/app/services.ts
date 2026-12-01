@@ -21,7 +21,7 @@ import { createBrowserImageCodec, VbgImageStore, type AddResult, type ImageSumma
 import { paintPreset, findPreset, PRESET_SIZE } from '../core/media/vbg/presets';
 import { VbgPipeline, type VbgMode } from '../core/media/vbg/VbgPipeline';
 import { settingsStore } from '../store/settingsStore';
-import { ClavisKey, parseClavisValue, readClavisFragment, storeClavis, type FragmentEnv } from '../core/crypto/clavis';
+import { CLAVIS_FRAGMENT_KEY, ClavisKey, parseClavisValue, readClavisFragment, storeClavis, type FragmentEnv } from '../core/crypto/clavis';
 import { createFingerprintAuth, type FingerprintAuth } from '../core/crypto/fingerprint';
 import { createSealingRelayCodec, type RelayCodec } from '../core/signaling/codec';
 import type { FieldSealer } from '../core/signaling/sealedFields';
@@ -73,6 +73,7 @@ import { clamp01, contentRect, denormalize, insideContent, normalize, normalizeC
 import { encodeImagePdf, type PdfImage } from '../core/collab/annotations/pdf'; // P5-T08
 import type { LaserTrail, LiveStroke, ScreenView, ShapeItem, StoredItem, TextDraft, TextItem } from '../core/collab/annotations/types'; // P5-T08
 import type { ShapeBody, TextBody } from '../core/signaling/protocol.gen'; // P5-T08
+import { SignalingRequestError } from '../core/signaling/ack'; // P5-T09
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -2306,6 +2307,8 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       setWhiteboard(wb.api);
       const annotations = buildAnnotations({ bus, client }); // P5-T08 (P5 life): after `bindStores`, which is bound once per visit above
       setAnnotations(annotations.api);
+      const player = buildPlayer({ bus, client }); // P5-T09 (P5 life)
+      setPlayer(player.api);
       const recording = buildRecording({ bus, client, ...(env.recording === undefined ? {} : { options: env.recording }) });
       setRecording(recording.api);
       for (const [role, track] of published) recording.api.onLocalTrack(role, track);
@@ -2326,6 +2329,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             unbindEditor();
             wb.dispose();
             annotations.dispose(); // P5-T08
+            player.dispose(); // P5-T09
             files.dispose();
             stats.dispose();
             if (networkPanelSink === panel) registerNetworkPanel(null);
@@ -2335,6 +2339,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             if (fileTransferCommands === files.commands) setFileTransfer(null);
             if (whiteboardApi === wb.api) setWhiteboard(null);
             if (annotationsApi === annotations.api) setAnnotations(null); // P5-T08
+            if (playerApi === player.api) setPlayer(null); // P5-T09
             if (connectivityAuth === auth) setConnectivityAuthorization(null);
             if (connectivityIce === ice) setConnectivityIceConfig(null);
             await saved;
@@ -2864,3 +2869,131 @@ export function isSafeWhiteboardImageUrl(url: string): boolean {
   return isSafeHttpsUrl(url);
 }
 // ---- end P5-T06 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T09: shared media player (the panel, the share dialog and the settings card live in features/player) ---------------
+
+/** Outcome of a player command: `ok` only once the server confirmed (ack); `code` is a stable error-registry code. */
+export type PlayerOutcome = { ok: true } | { ok: false; code: string };
+
+/**
+ * Link policy of the player: the rules of the server (`IsSafeMediaURL`: printable ASCII, no credentials, public host) plus
+ * `https` only, because the page is served over https and the CSP (`media-src`, `frame-src`) refuses anything else. 2048 chars at most.
+ * A link that carries the room key (`#clavis=...`, e.g. an invite link pasted by mistake) is refused: the link goes to the server and
+ * the key never does. The check is on the word (any case) and, because the reader of the fragment decodes it, on the decoded fragment.
+ */
+export function isSafePlayerUrl(url: string): boolean {
+  if (url.length === 0 || url.length > 2048 || !isSafeMediaUrl(url) || url.toLowerCase().includes(CLAVIS_FRAGMENT_KEY)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && !new URLSearchParams(parsed.hash.slice(1)).has(CLAVIS_FRAGMENT_KEY);
+  } catch {
+    return false;
+  }
+}
+
+/** Commands of the shared player (02 section 5.13). The default is inert: every command answers `client.disconnected`. */
+export interface PlayerApi {
+  /** False for the inert default. */
+  readonly active: boolean;
+  /** `player.open`: for the whole room (no target: the room player state, mirrored here on the ack) or for one peer (no state). */
+  open(url: string, targetPeerId?: string): Promise<PlayerOutcome>;
+  /** `player.close` for the whole room (clears the room player for everybody; mirrored here on the ack). */
+  close(): Promise<PlayerOutcome>;
+  /** Closes what was shared with this peer only (no request: it is not room state). Also clears a room player locally. */
+  dismiss(): void;
+}
+
+const INERT_PLAYER: PlayerApi = {
+  active: false,
+  open: () => Promise.resolve({ ok: false, code: 'client.disconnected' }),
+  close: () => Promise.resolve({ ok: false, code: 'client.disconnected' }),
+  dismiss: () => {
+    collabStore.getState().setPlayer(null);
+  },
+};
+
+let playerApi: PlayerApi = INERT_PLAYER;
+
+export function getPlayer(): PlayerApi {
+  return playerApi;
+}
+
+/** Injection point (room wiring and tests). Returns the previous API; `null` restores the inert one. */
+export function setPlayer(api: PlayerApi | null): PlayerApi {
+  const previous = playerApi;
+  playerApi = api ?? INERT_PLAYER;
+  return previous;
+}
+
+export interface PlayerWiring {
+  bus: EventBus;
+  /** The signaling client: `player.open` and `player.close` are requests. */
+  client: Pick<RecordingSignalingClient, 'request'>;
+}
+
+export interface PlayerHandle {
+  api: PlayerApi;
+  /** Idempotent; also runs on `room.exit`. Acks that arrive afterwards change nothing. */
+  dispose(): void;
+}
+
+/**
+ * Builds the player commands for one room visit. The server never echoes a room-wide `player.open` or `player.close` to its
+ * sender, so the local mirror (`collabStore.player`) is written here on the ack. An ack that arrives after the room was
+ * left or joined again (`room.exit`, `room.joined`) or after `dispose()` is dropped: it belongs to a state that is gone.
+ * The room wiring calls `setPlayer(handle.api)` next to the other engines and `handle.dispose()` when the room ends.
+ */
+export function buildPlayer(wiring: PlayerWiring): PlayerHandle {
+  const { bus, client } = wiring;
+  let epoch = 0;
+  let disposed = false;
+  const bump = (): void => {
+    epoch++;
+  };
+  // `disposed` changes while a request is awaited: read it through a function so that the check is not folded away
+  const isLive = (startedIn: number): boolean => !disposed && epoch === startedIn;
+  const offs = [bus.on('room.exit', bump), bus.on('room.joined', bump)];
+
+  const send = async (call: () => Promise<unknown>, onAck: () => void): Promise<PlayerOutcome> => {
+    if (disposed) return { ok: false, code: 'client.disconnected' };
+    const startedIn = epoch;
+    try {
+      await call();
+    } catch (err) {
+      return { ok: false, code: err instanceof SignalingRequestError ? err.code : 'client.disconnected' };
+    }
+    if (isLive(startedIn)) onAck();
+    return { ok: true };
+  };
+
+  const api: PlayerApi = {
+    active: true,
+    open: (url, targetPeerId) =>
+      send(
+        // the options carry `targetPeerId` only when there is one (`exactOptionalPropertyTypes`)
+        () => client.request('player.open', { url }, targetPeerId === undefined ? {} : { targetPeerId }),
+        () => {
+          if (targetPeerId === undefined) collabStore.getState().setPlayer(url, roomStore.getState().selfPeerId, 'room');
+        },
+      ),
+    close: () =>
+      send(
+        () => client.request('player.close', {}),
+        () => {
+          collabStore.getState().setPlayer(null);
+        },
+      ),
+    dismiss: () => {
+      collabStore.getState().setPlayer(null);
+    },
+  };
+  return {
+    api,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      for (const off of offs) off();
+    },
+  };
+}
+// ---- end P5-T09 ----------------------------------------------------------------------------------------------------

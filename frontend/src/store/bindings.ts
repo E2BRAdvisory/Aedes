@@ -401,9 +401,12 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
     collab.getState().removePoll(p.pollId);
   });
   on('player.open', (env) => {
-    collab.getState().setPlayer(env.payload.url, env.senderId ?? null);
+    // a copy with a `targetPeerId` was shared with this peer only: it is not room state (its close stays local)
+    collab.getState().setPlayer(env.payload.url, env.senderId ?? null, env.targetPeerId === undefined ? 'room' : 'private');
   });
-  on('player.close', () => {
+  on('player.close', (env) => {
+    // a close addressed to this peer ends what was shared with it alone; it never clears the room player
+    if (env.targetPeerId !== undefined && collab.getState().player.scope !== 'private') return;
     collab.getState().setPlayer(null);
   });
   on('caption.request_start', ({ payload: p }) => {

@@ -6,6 +6,8 @@ import type { AnnotateInbound } from '../core/collab/annotations/types'; // P5-T
 import { EPHEMERAL_TYPES } from './annotateTypes'; // P5-T08
 
 export type PlayerKind = 'youtube' | 'video' | 'audio';
+/** `room`: the room player (state of the room, `room.joined.player`); `private`: shared with this peer only (no room state). */
+export type PlayerScope = 'room' | 'private';
 export const CAPTION_MAX_LINES = 200;
 
 export interface CaptionLine {
@@ -54,7 +56,7 @@ export interface CollabState {
     pendingLost: number;
   };
   polls: PollView[];
-  player: { open: boolean; url: string | null; kind: PlayerKind | null; openedBy: string | null };
+  player: { open: boolean; url: string | null; kind: PlayerKind | null; openedBy: string | null; scope: PlayerScope };
   captions: { running: boolean; lang: string | null; lines: CaptionLine[] };
   files: { transfers: ReadonlyMap<string, TransferView> };
 
@@ -75,7 +77,7 @@ export interface CollabState {
   setPolls(polls: PollView[]): void;
   upsertPoll(poll: PollView): void;
   removePoll(pollId: string): void;
-  setPlayer(url: string | null, openedBy?: string | null): void;
+  setPlayer(url: string | null, openedBy?: string | null, scope?: PlayerScope): void;
   setCaptionsState(patch: Partial<CollabState['captions']>): void;
   addCaption(line: CaptionLine): void;
   updateTransfer(t: TransferView): void;
@@ -99,7 +101,7 @@ const initial = () => ({
   editor: { open: false, locked: false, openForAll: false },
   annotate: { active: false, disabledFor: [] as string[], ownerPeerId: null as string | null, pending: [] as readonly AnnotateInbound[], pendingLost: 0 },
   polls: [] as PollView[],
-  player: { open: false, url: null as string | null, kind: null as PlayerKind | null, openedBy: null as string | null },
+  player: { open: false, url: null as string | null, kind: null as PlayerKind | null, openedBy: null as string | null, scope: 'room' as PlayerScope },
   captions: { running: false, lang: null as string | null, lines: [] as CaptionLine[] },
   files: { transfers: new Map<string, TransferView>() as ReadonlyMap<string, TransferView> },
 });
@@ -227,11 +229,11 @@ export const collabStore = createStore<CollabState>()((set, get) => ({
   removePoll: (pollId) => {
     set((s) => ({ polls: s.polls.filter((p) => p.id !== pollId) }));
   },
-  setPlayer: (url, openedBy) => {
+  setPlayer: (url, openedBy, scope) => {
     set({
       player: url
-        ? { open: true, url, kind: playerKindOf(url), openedBy: openedBy ?? null }
-        : { open: false, url: null, kind: null, openedBy: null },
+        ? { open: true, url, kind: playerKindOf(url), openedBy: openedBy ?? null, scope: scope ?? 'room' }
+        : { open: false, url: null, kind: null, openedBy: null, scope: 'room' },
     });
   },
   setCaptionsState: (patch) => {
