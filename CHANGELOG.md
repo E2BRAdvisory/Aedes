@@ -5,6 +5,94 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
+## [1.15.0] - 2026-12-01
+
+This release closes Phases 2 and 4: the room page now has the rest of the in-room features (chat, polls, breakout rooms,
+lobby, settings, themes, voice commands, server-side captions), the embedding scripts and the leave flow, and there is a
+first end-to-end smoke test with two browsers through the real server.
+
+### Added
+- Web app, chat: messages travel on the DataChannels of the mesh; a peer whose channel is down gets one `chat.relay`
+  through the server, and a private message goes only to its recipient. Conversations (room, assistant, one per
+  participant) with unread counts and drafts, 4000-character composer, toasts while the drawer is closed. Markdown is
+  rendered with `react-markdown` and `rehype-sanitize`: no raw HTML, only absolute `http(s)` links without
+  credentials, images shown as their alt text, code fences highlighted (P5-T01).
+- Web app, polls: create, vote, retract, close and delete, live updates and late joiners from `room.joined`; the
+  limits come from the welcome of the session. The form applies the same cleaning as the hub, so a poll the hub would
+  refuse is not sent (P5-T10).
+- Web app, breakout rooms: a manager dialog (1 to 20 rooms, names, 0 to 240 minutes, manual assignment or shuffle,
+  move, join, broadcast, close with confirmation), a session strip with the countdown, return and help request, and the
+  migration of a participant between rooms on the same WebSocket. The ticket is kept in the tab (`sessionStorage`) so a
+  reload finds the way back; leaving from a sub-room ends the visit through the normal leave flow (P5-T11).
+- Web app, lobby: the waiting screen (place in line, elapsed time, local preview) and the admission panel for
+  presenters (let in, decline, all at once, sound and toast for a new waiter) (P5-T12).
+- Web app, voice commands: 64 commands in ten languages (en, it, es, fr, de, pt, ru, zh, ja, ar) on the speech
+  recogniser shared with the captions; they listen only while enabled and the microphone is on the air, "leave" asks
+  first, and starting a recording is not a voice command (P5-T14).
+- Web app, captions through Whisper: the microphone is recorded in short segments and sent as `transcribe.request` (or
+  as multipart REST when it does not fit a frame) to the transcription capability of the AI gateway. It is offered when
+  the server enables it (`ai.capabilities.transcribe.enabled` with a provider that declares `transcribe`) and the
+  browser can record; the start dialog and the consent dialog say that the voice goes to the server (P5-T15).
+- Web app, tabbed settings dialog (Room, Recording, Video, Audio, Shared video, Profile, Shortcuts, Connectivity,
+  Network, Layout, Languages, About) with the room-wide host controls, camera resolution applied to the live track,
+  RNNoise, push-to-talk, device and volume choice, rename and picture (P5-T22).
+- Web app, themes, room background and button flags: the presets of `GET /themes`, the operator brand layer and a user
+  accent limited to an allow-list of colour tokens and checked for contrast; room wallpaper stored in the browser
+  (IndexedDB); `GET /buttons` read through one control table shared by dock, menus, shortcuts, tile menus and voice
+  commands (77 flags) (P5-T24).
+- Embedding: `AedesIframeApi` (`/embed/iframe-api.js`), the support widget (`/embed/widget.js`, `/widget`) and the
+  redirect bridge that hands the post-leave redirect of a framed room to the embedding page. It posts only to the
+  parent origin (the entries of `embedOrigins` when there are some), never to `*`, and never carries `#clavis` (P5-T27).
+- Web app, leaving and pages: an ordered leave (waits for the recording to be saved and for `room.leave`, at most 20 s)
+  before the survey and redirect URL, the `/activeRooms` page, the `/customizeRoom` link maker and the share menu
+  (P5-T30).
+- Session timer and time-limit badge in the Limen header (P5-T30).
+- First end-to-end smoke test (Playwright, Chromium with fake media): two browser contexts through the real server see
+  each other, Limen shows the direct path, the microphone toggle reaches the remote tile, leaving removes it (P4-T20).
+- Tests only: the concurrency invariant suite and the benchmarks of the room hub (P2-T28).
+- Frontend dependencies, all loaded lazily with the first chat message or the first code fence: `react-markdown` 10.1.0,
+  `rehype-sanitize` 6.0.0, `remark-gfm` 4.0.1 and `lowlight` 3.3.0 (MIT; highlight.js, which `lowlight` brings, is
+  BSD-3-Clause).
+
+### Changed
+- Cross-origin requests from the widget: `GET /brand` and `POST /isWidgetRoomActive` (exact paths, preflight
+  included) answer CORS for the origins of `http.embed.origins` only, with `Content-Type` as the only allowed header, no
+  credentials and `Vary: Origin`. `http.cors.origins` does not apply to them and no other path outside `/api/v1/` is
+  touched.
+- `GET /themes` serves `themes.default` even when there are no presets or custom tokens (it was `false` unless one of
+  those was set); it is `false` only when nothing usable is configured.
+- `GET /brand` carries `embedOrigins`: `http.embed.origins` in canonical form (`scheme://host[:port]`, invalid entries
+  dropped, always an array).
+- Whisper captions are never offered or accepted in a room sealed with a `#clavis` key (the audio would reach the server
+  in clear); a running Whisper capture stops when the key turns on.
+- The room key (`#clavis`) is not put in email invitations or in Web Share unless the user chooses an explicit "with the
+  room key" item, shown only when a key is held; the plain invite is the default.
+- No signaling message type was added or changed (`ProtocolMinor` stays 0) and no REST path changed.
+
+### Fixed
+- The server warns at start-up (WARN) about every `buttons.<group>.<flag>` the web app does not know, so a typo or a
+  camelCase name from an old example no longer does nothing in silence. The value is kept as configured.
+- Leaving a breakout room sends one `room.leave`, forgets the ticket and makes no join back to the main room; a refused
+  move keeps the user in a working room and the running file transfers; the collaborative editor session is closed when
+  the room changes, so a document never syncs with the peers of another room.
+- A framed room hands its leave redirect to the embedding page instead of navigating itself.
+
+### Known limitations
+- No test of this release ran in real browsers with real cameras, except the end-to-end smoke test, which runs in
+  Docker on Linux with fake media. Run the two-device smoke of the release checklist before you rely on a deployment.
+- The phrases of the voice commands have not been reviewed by native speakers.
+- 38 of the 77 button flags are not yet connected to a control: setting them has no effect for now.
+- `getUserMedia` in the prejoin screen has no timeout: a device that never answers leaves the screen waiting.
+- The REST specification does not yet describe `embedOrigins` in `/brand` and the format of `/themes`.
+
+### Upgrade note
+Aedes keeps room state in memory. Upgrading restarts the server: running meetings end, browsers reconnect and rejoin,
+and anything held only by the server (polls in progress, the lobby queue, runtime room locks, bans, a running time
+limit, breakout sessions, annotations, whiteboard snapshots) is lost. Plan the upgrade for a quiet moment. See
+"Upgrades and restarts" in `docs/self-hosting.md`. No configuration key was removed or renamed. If you list sites in
+`http.embed.origins`, they now also get cross-origin answers from `/brand` and `/isWidgetRoomActive`; check the list
+before you upgrade.
+
 ## [1.14.0] - 2026-12-01
 
 This release closes Phase 3. The signaling endpoint `/ws` is mounted, so for the first time a browser can join a room

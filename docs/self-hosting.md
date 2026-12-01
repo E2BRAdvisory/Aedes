@@ -333,6 +333,10 @@ accept only the room token of a participant who is in a room (the `apiToken` of 
 `byok` and `other` are reserved (the metric labels of a per-request endpoint and of an unconfigured id): a configuration that uses
 one is refused at start-up. A capability that is switched off answers HTTP 503 `ai.capability_disabled`.
 
+Captions through Whisper (the voice is recorded in segments of `segment_seconds` and sent to the server) are offered in a room when
+`ai.capabilities.transcribe.enabled` is true and its provider declares `transcribe`; the browser's own speech recognition needs
+none of this. A room sealed with a `#clavis` key never uses Whisper, because the audio would reach the server in clear.
+
 Health and metrics: `/healthz` (liveness) and `/readyz` (readiness, also reports a failed configuration reload) are
 public. The AI gateway exports `aedes_ai_requests_total`, `aedes_ai_request_duration_seconds`, `aedes_ai_time_to_first_token_seconds`,
 `aedes_ai_tokens_total`, `aedes_ai_active_streams`, `aedes_ai_upstream_errors_total`, `aedes_ai_ssrf_blocked_total`,
@@ -564,8 +568,29 @@ GET `/brand` also returns `embedOrigins`, the `http.embed.origins` list in canon
 room sends the user to the redirect URL after leaving, it asks the embedding page first and posts that request only to a parent
 whose origin is on this list; with no list it uses the origin the browser reports for the parent.
 
-The `buttons:` section switches controls off by group and flag (`buttons.<group>.<flag>: false`). A flag name the UI does not
-know has no effect: the server logs a WARN at startup naming it, so a typo shows up in the log instead of silently doing nothing.
+## Themes and button flags
+
+`themes.default` is `dark`, `light` or the name of a preset; `themes.presets.<name>` maps design tokens of the web app
+(`"--accent-primary": "#1d6fa5"`) and `themes.custom` applies to every theme (a brand accent, say). `GET /themes` serves the default
+even when you define no preset. The browser checks the contrast of every preset and hides the ones that cannot be read; the
+semantic colours (danger, warn), the fonts and the sizes cannot be overridden, and a visitor's own accent wins over the operator's.
+
+The `buttons:` section switches controls off by group and flag (`buttons.<group>.<flag>: false`, snake_case, absent = on). The groups
+and flags the web app knows are:
+
+| Group | Flags |
+|---|---|
+| `main` | `mic`, `cam`, `screen`, `hand`, `swap_camera`, `more`, `leave`, `chat`, `whiteboard`, `editor`, `recording`, `network`, `settings`, `share_room`, `fullscreen`, `pip`, `player`, `captions`, `emoji`, `annotate` |
+| `chat` | `emoji`, `gif`, `markdown`, `translate`, `attach`, `export`, `clear`, `private`, `reactions`, `edit_delete`, `share_video` |
+| `caption` | `start`, `language`, `position`, `maximize`, `save`, `engine` |
+| `settings` | `room`, `recording`, `video`, `audio`, `video_share`, `profile`, `shortcuts`, `connectivity`, `network`, `layout`, `styling`, `room_background`, `languages`, `about`, `noise_suppression`, `virtual_background` |
+| `remote` | `audio_click_allowed`, `video_click_allowed`, `stop_screen`, `kick`, `ban`, `player_share`, `geo_request`, `volume` |
+| `local` | `mirror`, `privacy`, `hide_me`, `snapshot`, `zoom`, `focus` |
+| `whiteboard` | `draw`, `shapes`, `text`, `image`, `undo_redo`, `import`, `export` |
+| `ai` | `chat`, `summary`, `broadcast` |
+
+A flag outside this list has no effect: the server logs a WARN at start-up naming it. Some of the listed flags are not yet connected to a
+control (see the release notes), so switching them off changes nothing for now.
 
 ## Upgrades and restarts
 
