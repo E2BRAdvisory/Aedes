@@ -401,6 +401,9 @@ type PageHelpersOptions struct {
 	ConfigMiddleware []Middleware
 	// Logger is the redacting logger; nil means slog.Default.
 	Logger *slog.Logger
+	// NormalizeOrigins canonicalises web origins (scheme://host[:port]) for the embedOrigins of GET /brand;
+	// the wiring passes middleware.NormalizeOrigins. Nil: embedOrigins is empty.
+	NormalizeOrigins func([]string) ([]string, error)
 }
 
 type pageHelpers struct {
@@ -507,6 +510,10 @@ type brandView struct {
 	AppSwitcher         map[string]string `json:"appSwitcher"`
 	Widget              map[string]string `json:"widget"`
 	Pages               brandPagesView    `json:"pages"`
+	// EmbedOrigins is http.embed.origins in canonical form (scheme://host[:port]): the redirect bridge
+	// of the embedded app posts only to these targetOrigins ([01] 5.11). Public by nature (they are in
+	// the CSP frame-ancestors of every page); always an array.
+	EmbedOrigins []string `json:"embedOrigins"`
 }
 
 type brandAppView struct {
@@ -538,6 +545,24 @@ func copyStrings(m config.StringMap) map[string]string {
 	return out
 }
 
+// canonicalOrigins runs every entry through the injected normaliser (cmd/server passes
+// middleware.NormalizeOrigins: api does not import httpserver, D-09) and keeps the ones it accepts, without
+// duplicates; an entry in error is left out. Never nil; without a normaliser it is empty (fail-closed).
+func canonicalOrigins(norm func([]string) ([]string, error), in []string) []string {
+	out := make([]string, 0, len(in))
+	if norm == nil {
+		return out
+	}
+	for _, raw := range in {
+		got, err := norm([]string{raw})
+		if err != nil || len(got) != 1 || slices.Contains(out, got[0]) {
+			continue
+		}
+		out = append(out, got[0])
+	}
+	return out
+}
+
 func (p *pageHelpers) brand(w http.ResponseWriter, r *http.Request) {
 	c := p.Config()
 	if c == nil || isZeroBrand(c.Brand) {
@@ -550,7 +575,8 @@ func (p *pageHelpers) brand(w http.ResponseWriter, r *http.Request) {
 		App: brandAppView{Name: b.App.Name, Title: b.App.Title, Description: b.App.Description, JoinDescription: b.App.JoinDescription},
 		OG:  copyStrings(b.OG), Site: copyStrings(b.Site), HTML: brandHTMLView{Injection: b.HTML.Injection},
 		About: copyStrings(b.About), AppSwitcher: copyStrings(b.AppSwitcher), Widget: copyStrings(b.Widget),
-		Pages: brandPagesView{WhoAreYou: copyStrings(b.Pages.WhoAreYou)},
+		Pages:        brandPagesView{WhoAreYou: copyStrings(b.Pages.WhoAreYou)},
+		EmbedOrigins: canonicalOrigins(p.NormalizeOrigins, c.HTTP.Embed.Origins),
 	}
 	v.Pages.WaitingRoom.MusicURL = b.Pages.WaitingRoom.MusicURL
 	writeETagJSON(w, r, map[string]any{"message": v})
@@ -621,14 +647,22 @@ type themesView struct {
 
 func (p *pageHelpers) themes(w http.ResponseWriter, r *http.Request) {
 	var msg any = false
-	if c := p.Config(); c != nil && (len(c.Themes.Presets) > 0 || len(c.Themes.Custom) > 0) {
-		v := themesView{Default: c.Themes.Default, Presets: map[string]map[string]string{}, Custom: cleanTokens(c.Themes.Custom)}
-		for name, tokens := range c.Themes.Presets {
-			if themeNameRe.MatchString(name) {
-				v.Presets[name] = cleanTokens(tokens)
-			}
+	if c := p.Config(); c != nil {
+		def := c.Themes.Default
+		if !themeNameRe.MatchString(def) { // "dark", "light" or the name of a preset; anything else is not offered
+			def = ""
 		}
-		msg = v
+		// A bare themes.default (no presets, no custom tokens) is still a document: the default must
+		// reach the browser. "false" only when nothing usable is configured.
+		if len(c.Themes.Presets) > 0 || len(c.Themes.Custom) > 0 || def != "" {
+			v := themesView{Default: def, Presets: map[string]map[string]string{}, Custom: cleanTokens(c.Themes.Custom)}
+			for name, tokens := range c.Themes.Presets {
+				if themeNameRe.MatchString(name) {
+					v.Presets[name] = cleanTokens(tokens)
+				}
+			}
+			msg = v
+		}
 	}
 	writeETagJSON(w, r, map[string]any{"message": msg})
 }

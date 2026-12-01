@@ -96,6 +96,7 @@ func validate(c *Config) ([]error, []Warning) {
 	v.observability(c)
 	v.links(c)
 	v.brand(c)
+	v.buttons(c)
 	v.placeholders(c)
 	v.unsupported(c)
 	return v.errs, v.warns

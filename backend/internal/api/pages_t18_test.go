@@ -287,7 +287,7 @@ func TestPagesButtons(t *testing.T) {
 }
 
 func TestPagesThemes(t *testing.T) {
-	e := t18New(t, nil)
+	e := t18New(t, func(c *config.Config) { c.Themes.Default = "" })
 	if w := e.do("GET", "/themes", ""); !strings.Contains(w.Body.String(), `"message":false`) {
 		t.Fatalf("no themes: %s", w.Body.String())
 	}
