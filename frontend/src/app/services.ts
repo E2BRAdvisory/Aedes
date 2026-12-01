@@ -23,7 +23,7 @@ import { VbgPipeline, type VbgMode } from '../core/media/vbg/VbgPipeline';
 import { settingsStore } from '../store/settingsStore';
 import { CLAVIS_FRAGMENT_KEY, ClavisKey, parseClavisValue, readClavisFragment, storeClavis, type FragmentEnv } from '../core/crypto/clavis';
 import { createFingerprintAuth, type FingerprintAuth } from '../core/crypto/fingerprint';
-import { createSealingRelayCodec, type RelayCodec } from '../core/signaling/codec';
+import { createSealingRelayCodec, uuidV7, type RelayCodec } from '../core/signaling/codec';
 import type { FieldSealer } from '../core/signaling/sealedFields';
 import { roomStore } from '../store/roomStore';
 import type { TrackChangePort } from '../core/media/types';
@@ -74,6 +74,8 @@ import { encodeImagePdf, type PdfImage } from '../core/collab/annotations/pdf'; 
 import type { LaserTrail, LiveStroke, ScreenView, ShapeItem, StoredItem, TextDraft, TextItem } from '../core/collab/annotations/types'; // P5-T08
 import type { ShapeBody, TextBody } from '../core/signaling/protocol.gen'; // P5-T08
 import { SignalingRequestError } from '../core/signaling/ack'; // P5-T09
+import { GeoSession, type GeoAnswer, type GeoClock, type GeoIncoming, type GeoOutgoing, type GeoOutgoingStatus, type GeoPort, type GeoRequestResult, type GeoSnapshot } from '../core/collab/geo/session'; // P5-T25
+import { createLocate, type Locate } from '../core/collab/geo/locate'; // P5-T25
 import { CaptionsController, type CaptionsResult, type CaptionsView } from '../core/speech/captions'; // P5-T13
 import { captionLanguageOptions, matchCaptionLanguage, type CaptionLanguageOption } from '../core/speech/languages'; // P5-T13
 import { getSpeechEngine, resolveRecognizerCtor, type SpeechEngine } from '../core/speech/SpeechEngine'; // P5-T13
@@ -2314,6 +2316,8 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       setAnnotations(annotations.api);
       const player = buildPlayer({ bus, client }); // P5-T09 (P5 life)
       setPlayer(player.api);
+      const geo = buildGeo({ bus, client }); // P5-T25 (P5 life): after `bindStores`
+      setGeo(geo.api);
       const captions = buildCaptions({ bus, mux, client }); // P5-T13 (P5 life): after `bindStores` too (the speech lines reach the store as `dc.speech`)
       setCaptions(captions.api);
       const recording = buildRecording({ bus, client, ...(env.recording === undefined ? {} : { options: env.recording }) });
@@ -2337,6 +2341,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             wb.dispose();
             annotations.dispose(); // P5-T08
             player.dispose(); // P5-T09
+            geo.dispose(); // P5-T25
             captions.dispose(); // P5-T13: releases the tab's recogniser
             files.dispose();
             stats.dispose();
@@ -2348,6 +2353,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             if (whiteboardApi === wb.api) setWhiteboard(null);
             if (annotationsApi === annotations.api) setAnnotations(null); // P5-T08
             if (playerApi === player.api) setPlayer(null); // P5-T09
+            if (geoApi === geo.api) setGeo(null); // P5-T25
             if (captionsApi === captions.api) setCaptions(null); // P5-T13
             if (connectivityAuth === auth) setConnectivityAuthorization(null);
             if (connectivityIce === ice) setConnectivityIceConfig(null);
@@ -3167,3 +3173,123 @@ export function saveCaptionsFile(content: string, fileName: string): void {
   downloadBlob(new Blob([content], { type: 'text/plain;charset=utf-8' }), fileName);
 }
 // ---- end P5-T13 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T25: geolocation with consent (features/geo) ---------------------------------------------------------------------------
+
+export type { GeoAnswer, GeoIncoming, GeoOutgoing, GeoOutgoingStatus, GeoRequestResult, GeoSnapshot };
+
+/**
+ * What the geolocation feature needs. The default is inert (nothing waiting, every command refused with `client.disconnected`);
+ * `buildGeo` + `setGeo` make it real for one room visit. The state (prompts for the local user, cards of the local requests) lives in
+ * `core/collab/geo/session.ts` and is in memory only: it is gone with the session.
+ */
+export interface GeoApi {
+  /** False for the inert default. */
+  readonly active: boolean;
+  readonly snapshot: () => GeoSnapshot;
+  readonly subscribe: (listener: () => void) => () => void;
+  /** Presenter-level only (the hub refuses anyone else with `auth.forbidden`). */
+  readonly request: (peerId: string) => Promise<GeoRequestResult>;
+  /** The user agreed to share: reads ONE fix from the browser and answers the asker. */
+  readonly allow: (requestId: string) => Promise<GeoAnswer>;
+  readonly decline: (requestId: string) => Promise<GeoAnswer>;
+  /** Closes a card of a request of the local user and forgets the position it holds. */
+  readonly dismiss: (requestId: string) => void;
+}
+
+const GEO_EMPTY: GeoSnapshot = { incoming: [], outgoing: [] };
+const GEO_DISCONNECTED = { ok: false, code: 'client.disconnected' } as const;
+const INERT_GEO: GeoApi = {
+  active: false,
+  snapshot: () => GEO_EMPTY,
+  subscribe: () => () => undefined,
+  request: () => Promise.resolve(GEO_DISCONNECTED),
+  allow: () => Promise.resolve(GEO_DISCONNECTED),
+  decline: () => Promise.resolve(GEO_DISCONNECTED),
+  dismiss: () => undefined,
+};
+
+let geoApi: GeoApi = INERT_GEO;
+const geoListeners = new Set<() => void>();
+
+export function getGeo(): GeoApi {
+  return geoApi;
+}
+
+/** Injection point (and test seam). Returns the previous API; `null` restores the inert one. */
+export function setGeo(api: GeoApi | null): GeoApi {
+  const previous = geoApi;
+  geoApi = api ?? INERT_GEO;
+  if (geoApi !== previous) for (const l of [...geoListeners]) l();
+  return previous;
+}
+
+/** Calls `listener` when the engine is replaced (a visit starts or ends). For `useSyncExternalStore(subscribeGeoEngine, getGeo)`. */
+export function subscribeGeoEngine(listener: () => void): () => void {
+  geoListeners.add(listener);
+  return () => {
+    geoListeners.delete(listener);
+  };
+}
+
+export interface GeoWiring {
+  bus: EventBus;
+  /** The signaling client (the relay codec of `#clavis` seals the position on its way out and opens it on its way in). */
+  client: GeoPort;
+  /** Test seams. */
+  locate?: Locate;
+  clock?: GeoClock;
+  newRequestId?: () => string;
+}
+
+export interface GeoHandle {
+  api: GeoApi;
+  /** Idempotent; also runs on `room.exit`, kick and closed signaling. */
+  dispose(): void;
+}
+
+/** Builds the geolocation engine for one room visit; register it after `bindStores`, like the annotations. */
+export function buildGeo(wiring: GeoWiring): GeoHandle {
+  const roleOf = (id: string): string | null => {
+    const peers = peersStore.getState();
+    return peers.self?.peerId === id ? peers.self.role : (peers.peers.get(id)?.role ?? null);
+  };
+  const options: ConstructorParameters<typeof GeoSession>[0] = {
+    bus: wiring.bus,
+    client: wiring.client,
+    env: {
+      selfId: () => roomStore.getState().selfPeerId,
+      nameOf: (id) => {
+        const peers = peersStore.getState();
+        return peers.self?.peerId === id ? peers.self.name : (peers.peers.get(id)?.name ?? null);
+      },
+      isPresenterLevel: (id) => {
+        const role = roleOf(id);
+        return role === 'host' || role === 'presenter';
+      },
+    },
+    // the browser API is read when a fix is asked for (never at build time), and only after the user chose to share
+    locate: wiring.locate ?? ((signal) => createLocate(typeof navigator === 'undefined' ? null : navigator.geolocation)(signal)),
+    newRequestId: wiring.newRequestId ?? (() => uuidV7(Date.now(), globalThis.crypto.getRandomValues(new Uint8Array(10)))),
+  };
+  if (wiring.clock) options.clock = wiring.clock;
+  const s = new GeoSession(options);
+  const api: GeoApi = {
+    active: true,
+    snapshot: () => s.snapshot(),
+    subscribe: (l) => s.subscribe(l),
+    request: (id) => s.request(id),
+    allow: (id) => s.allow(id),
+    decline: (id) => s.decline(id),
+    dismiss: (id) => {
+      s.dismiss(id);
+    },
+  };
+  return {
+    api,
+    dispose: () => {
+      s.dispose();
+    },
+  };
+}
+// ---- end P5-T25 ----------------------------------------------------------------------------------------------------

@@ -40,6 +40,7 @@ import {
   DenyDetailMaxLen,
   DisplayNameMaxLen,
   ERROR_CODES,
+  GeoAccuracyMaxMeters,
   HexColorPattern,
   ICECandidateMaxLen,
   ICEServersMax,
@@ -463,6 +464,13 @@ const textBodyCheck = (minLen: number): Check =>
     rotation: oneOfNumbers(AnnotateRotations),
   });
 
+/** `GeoPosition` (02 section 5.14): ranges as the hub checks them; altitude, when present, only has to be finite. */
+const geoPosition = obj(
+  { lat: num({ min: -90, max: 90 }), lon: num({ min: -180, max: 180 }), accuracy: num({ min: 0, max: GeoAccuracyMaxMeters }), timestamp: num({ int: true, min: 0, max: Number.MAX_SAFE_INTEGER }) },
+  { altitude: num() },
+);
+const geoDenyReason = oneOf('denied', 'unavailable', 'timeout');
+
 const annTarget = { screenOwnerId: peerId };
 const withDrawer = { drawerId: peerId };
 /** `restore` names the drawer: without it the copy cannot be attributed (`ValidateRestore`). */
@@ -608,6 +616,10 @@ export const S2C_PAYLOAD_CHECKS: { readonly [K in S2CMessageType]?: Check } = {
   'caption.stop': emptyObject,
   'caption.consent': obj({ accepted: bool }),
   'caption.relay': obj({ body: sealedOrObject(CaptionRelayBodyMaxBytes) }),
+  // P5-T25: geolocation with consent; the position is plaintext (ranges) or a sealed wrapper (`#clavis`)
+  'geo.request': obj({ requestId: peerId }),
+  'geo.grant': obj({ requestId: peerId, position: sealable(geoPosition, DefaultMessageMaxBytes) }),
+  'geo.deny': obj({ requestId: peerId, reason: geoDenyReason }),
 
   'wb.snapshot': wbSnapshot,
   'wb.object.upsert': obj({ objectId: str({ pattern: objectId }), version: count, authorId: peerId, authorName: str({ max: WbAuthorNameMaxLen }), object: shape }),
@@ -640,9 +652,6 @@ export const SHAPE_ONLY_TYPES: readonly S2CMessageType[] = [
   'file.meta',
   'file.abort',
   'file.receive_abort',
-  'geo.request',
-  'geo.grant',
-  'geo.deny',
   'breakout.move',
   'breakout.help',
   'breakout.ticket',

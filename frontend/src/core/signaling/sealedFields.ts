@@ -53,6 +53,7 @@ import {
   WbObjectTokensMax,
   WbTextMaxLen,
   type ClientToServer,
+  type GeoPosition,
   type S2CMessageType,
   type ServerToClient,
   type Sealed,
@@ -381,6 +382,15 @@ const plainWbObject: Plain = (v) => {
 export function sanitizeWbPlain(value: unknown): Record<string, unknown> | null {
   const r = plainWbObject(value);
   return r.ok ? (r.value as Record<string, unknown>) : null;
+}
+
+/**
+ * The receiving-side rules of a `GeoPosition` (02 section 5.14, twin of `GeoPosition.Validate`): a copy with only the declared members,
+ * or `null`. Used on the position of a `geo.grant` whether it was sealed (the codec already applied it) or plaintext (a room without `#clavis`).
+ */
+export function sanitizeGeoPosition(value: unknown): GeoPosition | null {
+  const r = plainGeo(value);
+  return r.ok ? (r.value as GeoPosition) : null;
 }
 
 // ---- structure limits of the opened JSON ------------------------------------------------------------------------

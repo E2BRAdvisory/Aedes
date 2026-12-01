@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 
 import { AnnotateTileOverlay, useAnnotateTileMenuItems } from '../../features/annotate'; // P5-T08
 import { CaptionsConsentDialog, CaptionsPanel, CaptionsStartDialog, useCaptionsMoreSlot } from '../../features/captions'; // P5-T13
+import { GeoConsentDialog, GeoLocationCards, useGeoTileMenuItems } from '../../features/geo'; // P5-T25
 import { DockVisibility, Dock, PushToTalk, type MoreMenuSlot } from '../../features/instrumenta';
 import { LimenHeader } from '../../features/limen';
 import { EndState, ModerationControls, ModerationDialogs, Notices, renderParticipantActions, useHasEndState, useTileMenuItems } from '../../features/moderation';
@@ -87,9 +88,10 @@ export function Room({ request }: RoomProps) {
   const viewItems = useTileViewMenuItems();
   const annotateItems = useAnnotateTileMenuItems(); // P5-T08 (P5 tiles): "Annotate this screen" on a shared-screen tile
   const playerItems = usePlayerTileMenuItems(); // P5-T09 (P5 tiles): "Share a video with {{name}}…" on a camera tile
+  const geoItems = useGeoTileMenuItems(); // P5-T25 (P5 tiles): "Request location" on the camera tile of another participant, presenter-level only
   const tileMenuItems = useMemo(
-    () => composeTileMenuItems(moderationItems, viewItems, annotateItems, playerItems /* P5 tiles: compose the new providers here */),
-    [moderationItems, viewItems, annotateItems, playerItems],
+    () => composeTileMenuItems(moderationItems, viewItems, annotateItems, playerItems, geoItems /* P5 tiles: compose the new providers here */),
+    [moderationItems, viewItems, annotateItems, playerItems, geoItems],
   );
 
   const editorOpen = useStore(collabStore, (s) => s.editor.open);
@@ -223,7 +225,10 @@ export function Room({ request }: RoomProps) {
         <Player />
         {/* P5-T13: the caption box (floating, pinned under the grid, or maximised) */}
         <CaptionsPanel />
-        {/* P5 overlay: consent dialogs and the other overlays mount here */}
+        {/* P5-T25: the cards with the answers to the location requests of this user; the consent prompt is a modal of its own */}
+        <GeoLocationCards />
+        <GeoConsentDialog />
+        {/* P5 overlay: the other overlays mount here */}
       </main>
       <div className="ae-room__instrumenta">
         <PushToTalk extra={shortcutExtra}>
