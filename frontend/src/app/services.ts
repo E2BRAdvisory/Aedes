@@ -81,6 +81,8 @@ import { captionLanguageOptions, matchCaptionLanguage, type CaptionLanguageOptio
 import { getSpeechEngine, resolveRecognizerCtor, type SpeechEngine } from '../core/speech/SpeechEngine'; // P5-T13
 import type { CaptionEngine } from '../core/signaling/protocol.gen'; // P5-T13
 import type { SessionClock } from '../core/webrtc/PeerSession'; // P5-T13
+import { ChatController, type ChatSendInput, type ChatSendResult } from '../core/webrtc/ChatController'; // P5-T01
+import type { SignalingClient as ChatSignalingClient } from '../core/signaling/SignalingClient'; // P5-T01
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -2320,6 +2322,8 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       setGeo(geo.api);
       const captions = buildCaptions({ bus, mux, client }); // P5-T13 (P5 life): after `bindStores` too (the speech lines reach the store as `dc.speech`)
       setCaptions(captions.api);
+      const chat = buildChat({ bus, mux, client }); // P5-T01 (P5 life): after `bindStores` (the DataChannel frames reach the store as `dc.chat.*`)
+      setChat(chat.api);
       const recording = buildRecording({ bus, client, ...(env.recording === undefined ? {} : { options: env.recording }) });
       setRecording(recording.api);
       for (const [role, track] of published) recording.api.onLocalTrack(role, track);
@@ -2343,6 +2347,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             player.dispose(); // P5-T09
             geo.dispose(); // P5-T25
             captions.dispose(); // P5-T13: releases the tab's recogniser
+            chat.dispose(); // P5-T01
             files.dispose();
             stats.dispose();
             if (networkPanelSink === panel) registerNetworkPanel(null);
@@ -2355,6 +2360,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             if (playerApi === player.api) setPlayer(null); // P5-T09
             if (geoApi === geo.api) setGeo(null); // P5-T25
             if (captionsApi === captions.api) setCaptions(null); // P5-T13
+            if (chatApi === chat.api) setChat(null); // P5-T01
             if (connectivityAuth === auth) setConnectivityAuthorization(null);
             if (connectivityIce === ice) setConnectivityIceConfig(null);
             await saved;
@@ -3293,3 +3299,82 @@ export function buildGeo(wiring: GeoWiring): GeoHandle {
   };
 }
 // ---- end P5-T25 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T01: chat core (DataChannel chat, private messages, relay fallback; the panel is features/tabularium/chat) ----------------
+
+export type { ChatSendFailure, ChatSendInput, ChatSendResult } from '../core/webrtc/ChatController';
+
+/**
+ * What the chat panel needs. The default is inert (every send is refused with `not_in_room`); `buildChat` + `setChat` make it real
+ * for one room visit. Messages live in `chatStore`, filled by `store/bindings.ts` from the `dc.chat.*` / `chat.relay` / `chat.sent`
+ * events: the panel reads the store and calls `send`.
+ */
+export interface ChatApi {
+  /** False for the inert default. */
+  readonly active: boolean;
+  /** Sends a message to the room, or to one participant when `to` is set. Never rejects. */
+  readonly send: (input: ChatSendInput) => Promise<ChatSendResult>;
+}
+
+const INERT_CHAT: ChatApi = { active: false, send: () => Promise.resolve({ ok: false, code: 'not_in_room' }) };
+let chatApi: ChatApi = INERT_CHAT;
+const chatListeners = new Set<() => void>();
+
+export function getChat(): ChatApi {
+  return chatApi;
+}
+
+/** Injection point (and test seam). Returns the previous API; `null` restores the inert one. */
+export function setChat(api: ChatApi | null): ChatApi {
+  const previous = chatApi;
+  chatApi = api ?? INERT_CHAT;
+  if (chatApi !== previous) for (const l of [...chatListeners]) l();
+  return previous;
+}
+
+/** Calls `listener` when the engine is replaced (a visit starts or ends). For `useSyncExternalStore(subscribeChatEngine, getChat)`. */
+export function subscribeChatEngine(listener: () => void): () => void {
+  chatListeners.add(listener);
+  return () => {
+    chatListeners.delete(listener);
+  };
+}
+
+export interface ChatWiring {
+  bus: EventBus;
+  mux: Pick<DataChannelMux, 'on' | 'send' | 'fallbackActive' | 'isOpen'>;
+  /** The signaling client: `chat.relay` goes through its relay codec, which seals the body when the room has a `#clavis`. */
+  client: Pick<ChatSignalingClient, 'request'>;
+  /** Test seams. */
+  now?: () => number;
+  newMsgId?: (now: number) => string;
+}
+
+export interface ChatHandle {
+  api: ChatApi;
+  /** Idempotent; also runs on `room.exit`, kick and closed signaling (the engine goes with the visit). */
+  dispose(): void;
+}
+
+/** Builds the chat engine for one room visit; register it after `bindStores`. */
+export function buildChat(wiring: ChatWiring): ChatHandle {
+  const options: ConstructorParameters<typeof ChatController>[0] = {
+    bus: wiring.bus,
+    mux: wiring.mux,
+    client: wiring.client,
+    env: {
+      selfId: () => roomStore.getState().selfPeerId,
+      peers: () => [...peersStore.getState().peers.keys()],
+    },
+  };
+  if (wiring.now) options.now = wiring.now;
+  if (wiring.newMsgId) options.newMsgId = wiring.newMsgId;
+  const controller = new ChatController(options);
+  return {
+    api: { active: true, send: (input) => controller.send(input) },
+    dispose: () => {
+      controller.dispose();
+    },
+  };
+}
+// ---- end P5-T01 ----------------------------------------------------------------------------------------------------

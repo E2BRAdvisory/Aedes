@@ -1,0 +1,386 @@
+@import '../../../ui/base.css';
+
+/* The Chat tab: conversations on top, the message log in the middle (the only part that scrolls), the message box at the bottom. */
+.ae-tabularium__panel:has(> .ae-chat) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ae-chat {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+  block-size: 100%;
+}
+
+/* ---- conversations ---- */
+.ae-chat__conversations {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.ae-chat__conversation-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ae-chat__conversation {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-inline-size: 100%;
+  min-block-size: var(--ae-control-sm, 2rem);
+  padding-inline: 0.625rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.ae-chat__conversation:hover {
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.ae-chat__conversation.is-active {
+  border-color: var(--border-active);
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.ae-chat__conversation:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: 2px;
+}
+
+.ae-chat__conversation-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ae-chat__conversation-left {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.ae-chat__unread {
+  min-inline-size: 1.25rem;
+  padding-inline: 0.25rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-primary-bg);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  text-align: center;
+}
+
+.ae-chat__new-private {
+  align-self: flex-start;
+  max-inline-size: 100%;
+}
+
+/* ---- message log ---- */
+.ae-chat__log-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.ae-chat__log {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: 0.5rem 0.75rem;
+  overscroll-behavior: contain;
+}
+
+.ae-chat__log:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: -2px;
+}
+
+.ae-chat__empty {
+  margin: 0;
+  padding: 1rem;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.ae-chat__messages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ae-chat__message {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-inline-size: 0;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface-hover);
+  overflow-wrap: anywhere;
+}
+
+.ae-chat__message.is-own {
+  background-color: var(--bg-surface);
+  border-color: var(--border-strong);
+}
+
+.ae-chat__message[data-private] {
+  border-style: dashed;
+  border-color: var(--border-active);
+}
+
+.ae-chat__meta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.ae-chat__author {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.ae-chat__time {
+  font-variant-numeric: tabular-nums;
+}
+
+.ae-chat__tombstone {
+  margin: 0;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.ae-chat__failed {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0;
+  color: var(--accent-danger);
+  font-size: 0.75rem;
+}
+
+.ae-chat__jump {
+  position: absolute;
+  inset-block-end: 0.5rem;
+  inset-inline-end: 0.75rem;
+}
+
+[dir='rtl'] .ae-chat__jump-icon {
+  transform: scaleX(-1);
+}
+
+/* ---- Markdown of a message ---- */
+.ae-chat__markdown {
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.ae-chat__markdown--plain {
+  white-space: pre-wrap;
+}
+
+.ae-chat__markdown > :first-child {
+  margin-block-start: 0;
+}
+
+.ae-chat__markdown > :last-child {
+  margin-block-end: 0;
+}
+
+.ae-chat__markdown p,
+.ae-chat__markdown ul,
+.ae-chat__markdown ol,
+.ae-chat__markdown blockquote,
+.ae-chat__markdown pre {
+  margin-block: 0.375rem;
+}
+
+.ae-chat__markdown ul,
+.ae-chat__markdown ol {
+  padding-inline-start: 1.25rem;
+}
+
+.ae-chat__markdown blockquote {
+  margin-inline: 0;
+  padding-inline-start: 0.625rem;
+  border-inline-start: 2px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.ae-chat__markdown code {
+  padding: 0.0625rem 0.25rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
+.ae-chat__markdown pre {
+  overflow-x: auto;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+}
+
+.ae-chat__markdown pre code {
+  padding: 0;
+  background: none;
+}
+
+/* links are neutral and underlined: the brand colours carry fixed meanings (green = direct/active, ochre = relay, terracotta = error) */
+.ae-chat__link {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.ae-chat__link:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: 2px;
+}
+
+.ae-chat__share {
+  margin-inline-start: 0.375rem;
+}
+
+.ae-chat__table {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.ae-chat__table table {
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.ae-chat__table th,
+.ae-chat__table td {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--border-subtle);
+  text-align: start;
+}
+
+/* highlighted code: no hue (the brand colours mean connection state and errors), so the tokens differ by weight, style and tone */
+.ae-chat__markdown .hljs-comment,
+.ae-chat__markdown .hljs-quote {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.ae-chat__markdown .hljs-keyword,
+.ae-chat__markdown .hljs-selector-tag,
+.ae-chat__markdown .hljs-built_in,
+.ae-chat__markdown .hljs-type,
+.ae-chat__markdown .hljs-title,
+.ae-chat__markdown .hljs-name,
+.ae-chat__markdown .hljs-section {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.ae-chat__markdown .hljs-string,
+.ae-chat__markdown .hljs-number,
+.ae-chat__markdown .hljs-literal,
+.ae-chat__markdown .hljs-attr {
+  color: var(--text-secondary);
+}
+
+.ae-chat__image {
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+/* ---- composer ---- */
+.ae-chat__composer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.5rem 0.75rem 0.75rem;
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.ae-chat__input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--ae-control-md);
+  max-block-size: 8rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
+  font: inherit;
+  resize: none;
+}
+
+.ae-chat__input::placeholder {
+  color: var(--text-muted);
+}
+
+.ae-chat__input:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: 1px;
+}
+
+.ae-chat__input[aria-invalid='true'] {
+  border-color: var(--accent-danger);
+}
+
+.ae-chat__input:disabled {
+  opacity: 0.6;
+}
+
+.ae-chat__composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ae-chat__note {
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.ae-chat__note[data-kind='error'] {
+  color: var(--accent-danger);
+}
+
+.ae-chat__counter {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.ae-chat__counter[data-over] {
+  color: var(--accent-danger);
+}

@@ -107,8 +107,9 @@ describe('chatStore', () => {
     chatStore.getState().reset();
   });
 
-  it('is idempotent by id and counts unread outside the active conversation only', () => {
+  it('is idempotent by id and counts unread outside the active conversation only (while the panel is on screen)', () => {
     const c = chatStore.getState();
+    c.setViewing(true);
     expect(c.addMessage(msg('1'))).toBe(true);
     expect(c.addMessage(msg('1'))).toBe(false);
     c.addMessage(msg('2', { conversation: 'p9' }));
@@ -116,6 +117,38 @@ describe('chatStore', () => {
     expect(chatStore.getState().unread).toEqual({ p9: 1 });
     c.setActiveConversation('p9');
     expect(chatStore.getState().unread).toEqual({});
+  });
+
+  it('counts every incoming message as unread while the chat panel is not on screen, even in the active conversation', () => {
+    const c = chatStore.getState();
+    expect(chatStore.getState().viewing).toBe(false);
+    c.addMessage(msg('1'));
+    c.addMessage(msg('2', { conversation: 'p9' }));
+    c.addMessage(msg('3'), { own: true });
+    expect(chatStore.getState().unread).toEqual({ all: 1, p9: 1 });
+    c.setViewing(true); // the panel opens on the active conversation: it is read, the others stay
+    expect(chatStore.getState().unread).toEqual({ p9: 1 });
+    c.addMessage(msg('4'));
+    expect(chatStore.getState().unread).toEqual({ p9: 1 });
+    c.setViewing(false);
+    c.addMessage(msg('5'));
+    expect(chatStore.getState().unread).toEqual({ all: 1, p9: 1 });
+    chatStore.getState().reset();
+    expect(chatStore.getState().viewing).toBe(false);
+  });
+
+  it('marks an own message that no path accepted as failed, once, and never a deleted one', () => {
+    const c = chatStore.getState();
+    c.addMessage(msg('1', { from: 'me' }), { own: true });
+    c.addMessage(msg('2', { from: 'me' }), { own: true });
+    c.markFailed('1');
+    c.markFailed('1');
+    c.markFailed('nope');
+    c.deleteMessage('2', 'me');
+    c.markFailed('2');
+    const byId = new Map(chatStore.getState().messages.map((m) => [m.id, m]));
+    expect(byId.get('1')?.failed).toBe(true);
+    expect(byId.get('2')?.failed).toBeUndefined();
   });
 
   it('lets only the author edit or delete, and delete is final', () => {

@@ -104,12 +104,18 @@ export interface ChatMessage {
   reactions: Record<string, string[]>;
   translated?: string;
   enc?: boolean;
+  /** Name of the author as the peers list had it when the message arrived (peers who left keep a name); the live name wins while the peer is in the room. */
+  fromName?: string;
+  /** Own message that no path accepted (P5-T01): shown as not delivered. */
+  failed?: boolean;
 }
 
 export interface ChatState {
   messages: ChatMessage[];
   unread: Record<ConversationId, number>;
   activeConversation: ConversationId;
+  /** True while the chat panel is on screen: a message of the active conversation counts as read only then. */
+  viewing: boolean;
   pinned: string | null;
 
   /** Idempotent by `id` (the same message arriving over the DataChannel and the relay is stored once). */
@@ -121,6 +127,10 @@ export interface ChatState {
   setTranslation(id: string, translated: string): void;
   markRead(conversation: ConversationId): void;
   setActiveConversation(conversation: ConversationId): void;
+  /** The chat panel mounts (true: the active conversation is read at once) or goes away (false: new messages count as unread). */
+  setViewing(viewing: boolean): void;
+  /** An own message that could not be delivered by any path. */
+  markFailed(id: string): void;
   setPinned(id: string | null): void;
   clear(): void;
   exportJson(): string;
@@ -135,6 +145,7 @@ const initial = () => ({
   messages: [] as ChatMessage[],
   unread: {} as Record<ConversationId, number>,
   activeConversation: CONVERSATION_ALL,
+  viewing: false,
   pinned: null as string | null,
 });
 
@@ -157,7 +168,7 @@ export const chatStore = createStore<ChatState>()((set, get) => {
       if (get().messages.some((m) => m.id === message.id)) return false;
       set((s) => {
         const messages = [...s.messages, message].slice(-CHAT_MAX_MESSAGES);
-        const mine = message.conversation === s.activeConversation;
+        const mine = s.viewing && message.conversation === s.activeConversation;
         const unread = mine || opts?.own ? s.unread : { ...s.unread, [message.conversation]: (s.unread[message.conversation] ?? 0) + 1 };
         return { messages, unread };
       });
@@ -204,6 +215,15 @@ export const chatStore = createStore<ChatState>()((set, get) => {
       set((s) => {
         return { activeConversation: conversation, unread: withoutKey(s.unread, conversation) };
       });
+    },
+    setViewing: (viewing) => {
+      set((s) => {
+        if (s.viewing === viewing) return s;
+        return viewing ? { viewing, unread: withoutKey(s.unread, s.activeConversation) } : { viewing };
+      });
+    },
+    markFailed: (id) => {
+      patchMessage(id, (m) => (m.failed === true || m.deleted ? null : { ...m, failed: true }));
     },
     setPinned: (pinned) => {
       set({ pinned });

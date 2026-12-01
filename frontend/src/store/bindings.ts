@@ -65,7 +65,7 @@ function conversationOf(isPrivate: boolean, otherPeer: string): string {
   return isPrivate && otherPeer !== CONVERSATION_ALL && otherPeer !== CONVERSATION_AI ? otherPeer : CONVERSATION_ALL;
 }
 
-function messageFrom(from: string, m: DCChatMsg | ChatBody, conversation: string, ts: number, to?: string, enc?: boolean): ChatMessage {
+function messageFrom(from: string, m: DCChatMsg | ChatBody, conversation: string, ts: number, to?: string, enc?: boolean, fromName?: string): ChatMessage {
   const msg: ChatMessage = {
     id: m.msgId,
     conversation,
@@ -81,6 +81,7 @@ function messageFrom(from: string, m: DCChatMsg | ChatBody, conversation: string
   if (m.gifUrl !== undefined) msg.gifUrl = m.gifUrl;
   if (m.replyTo !== undefined) msg.replyTo = m.replyTo;
   if (enc) msg.enc = true;
+  if (fromName !== undefined) msg.fromName = fromName; // the name comes from the peers list, never from the message
   return msg;
 }
 
@@ -294,10 +295,14 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
   });
 
   // ---- chat ---------------------------------------------------------------------------------------------------
+  const authorName = (id: string): string | undefined => {
+    const ps = peers.getState();
+    return ps.self?.peerId === id ? ps.self.name : ps.peers.get(id)?.name;
+  };
   on('dc.chat.msg', (p) => {
     // the author is the channel's peer, never a field of the message
     chat.getState().addMessage(
-      messageFrom(p.peerId, p.msg, conversationOf(p.msg.private, p.peerId), now(), undefined, p.encrypted),
+      messageFrom(p.peerId, p.msg, conversationOf(p.msg.private, p.peerId), now(), undefined, p.encrypted, authorName(p.peerId)),
     );
   });
   on('chat.relay', (env) => {
@@ -305,13 +310,16 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
     if (!senderId || !isPlainBody(payload.body)) return; // sealed bodies are opened by core, which re-emits dc.chat.msg
     const body = payload.body;
     const priv = env.targetPeerId !== undefined;
-    chat.getState().addMessage(messageFrom(senderId, body, conversationOf(priv, senderId), now()));
+    chat.getState().addMessage(messageFrom(senderId, body, conversationOf(priv, senderId), now(), undefined, undefined, authorName(senderId)));
   });
   on('chat.sent', (p) => {
     const self = room.getState().selfPeerId;
     if (!self) return;
     const conversation = conversationOf(p.to !== undefined, p.to ?? '');
-    chat.getState().addMessage(messageFrom(self, p.msg, conversation, p.msg.sentAt, p.to), { own: true });
+    chat.getState().addMessage(messageFrom(self, p.msg, conversation, p.msg.sentAt, p.to, undefined, authorName(self)), { own: true });
+  });
+  on('chat.failed', (p) => {
+    chat.getState().markFailed(p.msgId);
   });
   on('dc.chat.edit', (p) => {
     chat.getState().editMessage(p.edit.msgId, p.peerId, p.edit.text, now());

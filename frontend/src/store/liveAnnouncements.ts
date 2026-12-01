@@ -10,6 +10,7 @@
  */
 import type { EventBus } from '../core/events/EventBus';
 import { t } from '../i18n';
+import { chatStore } from './chatStore';
 import { peersStore } from './peersStore';
 import { roomStore } from './roomStore';
 import { settingsStore } from './settingsStore';
@@ -69,6 +70,9 @@ export function bindAnnouncements(bus: EventBus, options: AnnouncementOptions = 
   };
   const isSelf = (peerId: string | undefined): boolean => peerId !== undefined && peerId === roomStore.getState().selfPeerId;
   const on = (): boolean => settingsStore.getState().announcements;
+  // P5-T01: while the chat panel is not on screen, `ChatToasts` shows (and its polite region announces) the incoming message: saying it
+  // here as well would be read twice. With the panel on screen there is no toast, and the log is not a live region: this is the announcement.
+  const toasted = (): boolean => !chatStore.getState().viewing;
 
   const joins: string[] = [];
   const leaves: string[] = [];
@@ -143,14 +147,14 @@ export function bindAnnouncements(bus: EventBus, options: AnnouncementOptions = 
       note(hands, flushHands);
     }),
     bus.on('dc.chat.msg', (p) => {
-      if (!on() || isSelf(p.peerId)) return;
+      if (!on() || isSelf(p.peerId) || toasted()) return;
       chats.push({ name: nameOf(p.peerId), text: plainLine(p.msg.text, TEXT_MAX), priv: p.msg.private });
       note(chats, flushChats);
     }),
     bus.on('chat.relay', (env) => {
       const body = env.payload.body;
       if (env.senderId === undefined || isSelf(env.senderId) || typeof (body as { text?: unknown }).text !== 'string') return; // sealed bodies are re-emitted opened as dc.chat.msg
-      if (!on()) return;
+      if (!on() || toasted()) return;
       chats.push({ name: nameOf(env.senderId), text: plainLine((body as { text: string }).text, TEXT_MAX), priv: env.targetPeerId !== undefined });
       note(chats, flushChats);
     }),

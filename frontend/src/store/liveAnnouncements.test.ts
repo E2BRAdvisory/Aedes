@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createEventBus, type EventBus } from '../core/events/EventBus';
 import { bindStores } from './bindings';
+import { chatStore } from './chatStore';
 import { bindAnnouncements, plainLine } from './liveAnnouncements';
 import { peersStore } from './peersStore';
 import { roomStore } from './roomStore';
@@ -32,6 +33,8 @@ beforeEach(() => {
   roomStore.setState({ selfPeerId: 'me' });
   peersStore.getState().reset();
   settingsStore.getState().resetAll();
+  chatStore.getState().reset();
+  chatStore.getState().setViewing(true); // the chat panel is on screen: no toast, so the announcement is the only one
   off = bindAnnouncements(bus, { announce: (m) => void said.push(m) });
 });
 afterEach(() => {
@@ -97,6 +100,21 @@ describe('announcements', () => {
     chatEv('a', '3');
     vi.advanceTimersByTime(1500);
     expect(said[2]).toBe('3 new chat messages');
+  });
+
+  it('chat: with the panel closed or another tab open the toast says it, so nothing is announced here (no double reading)', () => {
+    joinEv('a', 'Ada');
+    vi.advanceTimersByTime(1500);
+    said.length = 0;
+    chatStore.getState().setViewing(false);
+    chatEv('a', 'hello');
+    bus.emit('chat.relay', { id: 'x', type: 'chat.relay', roomId: 'r', senderId: 'a', payload: { body: { msgId: 'q', text: 'relayed', kind: 'text', private: false } }, timestamp: 1 } as never);
+    vi.advanceTimersByTime(5000);
+    expect(said).toEqual([]);
+    chatStore.getState().setViewing(true);
+    chatEv('a', 'again');
+    vi.advanceTimersByTime(1500);
+    expect(said).toEqual(['New message from Ada: again']);
   });
 
   it('never announces the own events', () => {

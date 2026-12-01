@@ -13,6 +13,7 @@ import { EditorPanel, LeaveSavePrompt, needsSavePrompt } from '../../features/ed
 import { WhiteboardIcon, WhiteboardPanel, canControlWhiteboard, closeWhiteboardForAll, openWhiteboardForAll } from '../../features/whiteboard'; // P5-T06
 import { openShareVideoDialog, Player, ShareVideoDialog, usePlayerTileMenuItems } from '../../features/player'; // P5-T09
 import { Tabularium } from '../../features/tabularium/Drawer';
+import { ChatTab, ChatToasts } from '../../features/tabularium/chat'; // P5-T01
 import { FilesTab } from '../../features/tabularium/files/FilesTab';
 import { useI18n } from '../../i18n/react';
 import { collabStore } from '../../store/collabStore';
@@ -238,9 +239,11 @@ export function Room({ request }: RoomProps) {
         </PushToTalk>
       </div>
       <div className="ae-room__tabularium">
-        <Tabularium filesPanel={<FilesTab />} participants={{ renderActions: renderParticipantActions, onRename }} />
+        <Tabularium chatPanel={<ChatTab />} filesPanel={<FilesTab />} participants={{ renderActions: renderParticipantActions, onRename }} />
       </div>
       <Notices />
+      {/* P5-T01: toasts for the messages that arrive while the chat is not on screen */}
+      <ChatToasts />
       <ModerationDialogs />
       {/* P5-T13: the start dialog (More menu) and the consent dialog (a presenter asked the room to caption) */}
       <CaptionsStartDialog />

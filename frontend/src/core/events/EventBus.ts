@@ -109,6 +109,8 @@ export interface LocalEvents {
   'dc.speech': { peerId: string; speech: SpeechBody };
   /** A message sent by the local user (already on the wire or queued); `to` is set for a private message. */
   'chat.sent': { msg: DCChatMsg; to?: string };
+  /** P5-T01: a message of the local user that no path (DataChannel or relay) accepted. */
+  'chat.failed': { msgId: string };
 
   'transfer.progress': {
     transferId: string;

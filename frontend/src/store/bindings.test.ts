@@ -266,6 +266,34 @@ describe('chat', () => {
     expect(chatStore.getState().messages.find((x) => x.id === 'theirs')).toMatchObject({ text: 'fixed', reactions: { '\u{1F44D}': ['p2'] } });
   });
 
+  it('keeps the name the peers list had when the message arrived, from the list and never from the payload', () => {
+    bus.emit('dc.chat.msg', { peerId: 'p1', msg: m('a', { fromName: 'Mallory', name: 'Mallory' }), encrypted: false });
+    bus.emit('chat.relay', srv('chat.relay', { body: { msgId: 'b', text: 'b', kind: 'text', private: false } }, { senderId: 'p1' }));
+    bus.emit('chat.sent', { msg: m('mine') });
+    bus.emit('room.peer.left', srv('room.peer.left', { peerId: 'p1', reason: 'left' }));
+    bus.emit('dc.chat.msg', { peerId: 'ghost', msg: m('c'), encrypted: false });
+    expect(chatStore.getState().messages.map((x) => [x.id, x.fromName])).toEqual([
+      ['a', 'name-p1'],
+      ['b', 'name-p1'],
+      ['mine', 'name-me'],
+      ['c', undefined],
+    ]);
+  });
+
+  it('a private relay copy (targetPeerId set) goes to the conversation of its sender, and a public one to the room', () => {
+    bus.emit('chat.relay', srv('chat.relay', { body: { msgId: 'p', text: 'p', kind: 'text', private: true } }, { senderId: 'p1', targetPeerId: 'me' }));
+    bus.emit('chat.relay', srv('chat.relay', { body: { msgId: 'q', text: 'q', kind: 'text', private: false } }, { senderId: 'p1' }));
+    expect(chatStore.getState().messages.map((x) => [x.id, x.conversation])).toEqual([['p', 'p1'], ['q', 'all']]);
+  });
+
+  it('chat.failed flags the own message and nothing else', () => {
+    bus.emit('chat.sent', { msg: m('mine') });
+    bus.emit('dc.chat.msg', { peerId: 'p1', msg: m('theirs'), encrypted: false });
+    bus.emit('chat.failed', { msgId: 'mine' });
+    bus.emit('chat.failed', { msgId: 'unknown' });
+    expect(chatStore.getState().messages.map((x) => [x.id, x.failed])).toEqual([['mine', true], ['theirs', undefined]]);
+  });
+
   it('timestamps received messages with the local clock, not the sender clock', () => {
     clock = 777;
     bus.emit('dc.chat.msg', { peerId: 'p1', msg: m('a', { sentAt: 1 }), encrypted: false });

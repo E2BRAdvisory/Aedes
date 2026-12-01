@@ -32,6 +32,7 @@
   "Muted {{name}}": "Muted {{name}}",
   "New message from {{name}}: {{text}}": "New message from {{name}}: {{text}}",
   "New private message from {{name}}: {{text}}": "New private message from {{name}}: {{text}}",
+  "Open chat": "Open chat",
   "Password-protected PDFs are not supported.": "Password-protected PDFs are not supported.",
   "Picture-in-picture is not available.": "Picture-in-picture is not available.",
   "Possible interception: the media of {{count}} participant(s) could not be verified against the room key, and those connections were closed.": "Possible interception: the media of {{count}} participant(s) could not be verified against the room key, and those connections were closed.",
@@ -247,6 +248,7 @@
   "{{first}} and {{second}} raised their hands": "{{first}} and {{second}} raised their hands",
   "{{first}}, {{second}} and {{count}} more joined the room": "{{first}}, {{second}} and {{count}} more joined the room",
   "{{first}}, {{second}} and {{count}} more left the room": "{{first}}, {{second}} and {{count}} more left the room",
+  "{{name}} (private): {{text}}": "{{name}} (private): {{text}}",
   "{{name}} joined the room": "{{name}} joined the room",
   "{{name}} left the room": "{{name}} left the room",
   "{{name}} muted you": "{{name}} muted you",
@@ -258,5 +260,6 @@
   "{{name}} turned off noise suppression for you": "{{name}} turned off noise suppression for you",
   "{{name}} turned off your camera": "{{name}} turned off your camera",
   "{{name}} turned on noise suppression for you": "{{name}} turned on noise suppression for you",
-  "{{name}} was removed but cannot be banned": "{{name}} was removed but cannot be banned"
+  "{{name}} was removed but cannot be banned": "{{name}} was removed but cannot be banned",
+  "{{name}}: {{text}}": "{{name}}: {{text}}"
 }
