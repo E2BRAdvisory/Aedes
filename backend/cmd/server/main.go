@@ -754,7 +754,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	if err := api.RegisterPageHelpers(rt, api.PageHelpersOptions{
 		Config: live.Config, Shell: webHandler, HasAsset: webHandler.HasAsset,
 		ActiveMiddleware: []api.Middleware{activeMW}, Logger: logger,
-		Directory: dir,
+		Directory: dir, NormalizeOrigins: middleware.NormalizeOrigins,
 	}); err != nil {
 		return nil, fmt.Errorf("api: page helpers: %w", err)
 	}
@@ -792,7 +792,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	if err != nil {
 		return nil, fmt.Errorf("http: embed headers: %w", err)
 	}
-	cors, err := middleware.CORS(cfg.HTTP.CORS.Origins)
+	cors, err := middleware.CORSWithWidget(cfg.HTTP.CORS.Origins, cfg.HTTP.Embed.Origins) // widget pages: http.embed.origins only
 	if err != nil {
 		return nil, fmt.Errorf("http: cors: %w", err)
 	}
