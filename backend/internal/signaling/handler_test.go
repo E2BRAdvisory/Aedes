@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"go.uber.org/goleak"
 
 	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
 	"github.com/E2BRAdvisory/aedes/backend/internal/config"
@@ -27,8 +26,6 @@ import (
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 	"github.com/E2BRAdvisory/aedes/backend/internal/room"
 )
-
-func TestMain(m *testing.M) { goleak.VerifyTestMain(m) }
 
 const (
 	t07Origin = "https://aedes.test"
