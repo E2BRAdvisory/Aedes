@@ -70,7 +70,16 @@ export type RecognizerCtor = new () => RecognizerLike;
 
 export type SpeechConsumer = 'captions' | 'commands';
 export type SpeechStatus = 'idle' | 'starting' | 'listening' | 'waiting' | 'stopped';
-export type SpeechFailureCode = 'not-allowed' | 'service-not-allowed' | 'language-not-supported' | 'network' | 'audio-capture' | 'unavailable';
+export type SpeechFailureCode =
+  | 'not-allowed'
+  | 'service-not-allowed'
+  | 'language-not-supported'
+  | 'network'
+  | 'audio-capture'
+  | 'unavailable'
+  // Whisper (`whisper.ts`), non-fatal: the transcription service failed or refused one segment / is asked too often
+  | 'service-error'
+  | 'rate-limited';
 
 export interface SpeechResult {
   /** Trimmed, never empty. */
@@ -94,14 +103,26 @@ export interface SpeechSubscriptionOptions {
   lang: string;
   onResult: (result: SpeechResult) => void;
   onError?: (error: SpeechEngineError) => void;
+  /**
+   * The subscription is the user's explicit (re)start (a click: "start captions", "allow"), as opposed to the capture resuming by
+   * itself (the microphone coming back on air). Only an explicit start clears a definitive stop of the Whisper source; the browser's
+   * recogniser, which has always retried on any subscribe, ignores it.
+   */
+  restart?: boolean;
 }
 
 export interface SpeechSubscription {
   /** False for an inert handle (unsupported browser) and after `release()`. */
   readonly active: boolean;
   setLanguage(lang: string): void;
-  /** Idempotent. The last release aborts the recogniser. */
-  release(): void;
+  /**
+   * Idempotent. The last release aborts the recogniser. `flush` (Whisper only; the recogniser ignores it): the microphone went out of air
+   * (mute, push-to-talk released): the segment recorded so far is closed and sent, and its text is still delivered to this subscription,
+   * instead of being thrown away. Stop, leaving the room and a room change never flush. Calling `release({ flush: false })` AGAIN on a
+   * subscription that was released with `flush` cancels that drain: the segment still being closed is not sent and an answer still on
+   * its way is not delivered (stop, a room change and the room key turning on do it).
+   */
+  release(options?: { flush?: boolean }): void;
 }
 
 export interface SpeechEngineState {
@@ -468,6 +489,12 @@ export class SpeechEngine {
     }
   }
 }
+
+/**
+ * What the captions need from a source of speech text: the browser's recogniser (this engine) or the server transcription
+ * (`whisper.ts`). Both hand back a subscription; the caption controller picks the source by the engine of the request.
+ */
+export type SpeechSource = Pick<SpeechEngine, 'supported' | 'subscribe'>;
 
 // ---- the tab's engine --------------------------------------------------------------------------------------------------------
 

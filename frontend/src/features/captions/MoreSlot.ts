@@ -11,8 +11,8 @@ import { openCaptionsStart } from './StartDialog';
 
 /**
  * The "Live captions" entry of the More menu: a toggle that is pressed while the local capture runs (selecting it then stops the
- * user's own captions) and opens the start dialog otherwise. Hidden when the server turns Web Speech off, and when this browser
- * cannot caption and the user cannot ask the room either (a presenter can: the others' browsers do the recognition).
+ * user's own captions) and opens the start dialog otherwise. Hidden when the server turns both engines off (Web Speech and Whisper), and
+ * when this browser cannot caption with either and the user cannot ask the room (a presenter can: the others' browsers do the recognition).
  */
 export function useCaptionsMoreSlot(): MoreMenuSlot {
   const { t } = useI18n();
@@ -21,9 +21,11 @@ export function useCaptionsMoreSlot(): MoreMenuSlot {
   // the welcome of an older or partial server may not carry the block: absent means "not switched off"
   const offered = useRoomStore((s) => {
     const feature: Features['captions'] | undefined = s.serverInfo?.features.captions;
-    return feature?.webSpeech;
+    // Whisper does not count in a room sealed with `#clavis` (the selector re-runs when the key arrives)
+    return feature === undefined ? undefined : feature.webSpeech || (feature.whisper.enabled && !getCaptions().e2ee());
   });
-  const usable = getCaptions().engines().webspeech || role === 'host' || role === 'presenter';
+  const engines = getCaptions().engines();
+  const usable = engines.webspeech || engines.whisper || role === 'host' || role === 'presenter';
   return useMemo(
     () => ({
       id: 'captions',

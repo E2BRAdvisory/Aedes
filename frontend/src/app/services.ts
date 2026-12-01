@@ -78,9 +78,10 @@ import { GeoSession, type GeoAnswer, type GeoClock, type GeoIncoming, type GeoOu
 import { createLocate, type Locate } from '../core/collab/geo/locate'; // P5-T25
 import { CaptionsController, type CaptionsResult, type CaptionsView } from '../core/speech/captions'; // P5-T13
 import { captionLanguageOptions, matchCaptionLanguage, type CaptionLanguageOption } from '../core/speech/languages'; // P5-T13
-import { getSpeechEngine, resolveRecognizerCtor, type SpeechEngine } from '../core/speech/SpeechEngine'; // P5-T13
+import { getSpeechEngine, resolveRecognizerCtor, type SpeechEngine, type SpeechSource } from '../core/speech/SpeechEngine'; // P5-T13
 import { VOICE_GROUPS, VOICE_LANGUAGES, VoiceCommandController, voiceLangOfTag, voicePhrases, type VoiceCommandId, type VoiceGroup, type VoiceLangId } from '../core/speech/voiceCommands'; // P5-T14
-import type { CaptionEngine } from '../core/signaling/protocol.gen'; // P5-T13
+import { WhisperEngine, createWhisperTranscriber, type WhisperEngineOptions } from '../core/speech/whisper'; // P5-T15
+import type { CaptionEngine, Features } from '../core/signaling/protocol.gen'; // P5-T13
 import type { SessionClock } from '../core/webrtc/PeerSession'; // P5-T13
 import { ChatController, type ChatSendInput, type ChatSendResult } from '../core/webrtc/ChatController'; // P5-T01
 import type { SignalingClient as ChatSignalingClient } from '../core/signaling/SignalingClient'; // P5-T01
@@ -1997,6 +1998,8 @@ export interface RoomRuntimeEnv {
   localMedia?: Partial<LocalMediaOptions>;
   recording?: Partial<RecorderOptions>;
   files?: Partial<FileTransferOptions>;
+  /** Test seams of the Whisper captions source (P5-T15): the recorder, the audio context, the stream factory and the clock. */
+  whisper?: Partial<Pick<WhisperEngineOptions, 'recorder' | 'audioContext' | 'createStream' | 'clock'>>;
   /** Install id of the browser (`room.join.clientUuid`). Default: kept in `localStorage`. */
   clientUuid?: string;
   /** Reload for a stale bundle (close 4003). */
@@ -2160,6 +2163,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
     interface Engine {
       mesh: MeshEngine;
       recording: RecordingHandle;
+      whisper: WhisperEngine; // P5-T15: follows the mic track that is on the air
       dispose(): Promise<void>;
     }
     // what the engines publish to the mesh: the track that is ON THE AIR (after the virtual background / noise suppression)
@@ -2171,6 +2175,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       published.set(role, track);
       engine?.mesh.trackPort(role, track);
       engine?.recording.api.onLocalTrack(role, track);
+      if (role === 'mic') engine?.whisper.setMicTrack(track); // P5-T15
     };
 
     // ---- local media: the prejoin owns it until the room takes over (the tracks stay on across the join)
@@ -2326,7 +2331,16 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       setGeo(geo.api);
       const polls = buildPolls({ client }); // P5-T10 (P5 life)
       setPolls(polls.api);
-      const captions = buildCaptions({ bus, mux, client }); // P5-T13 (P5 life): after `bindStores` too (the speech lines reach the store as `dc.speech`)
+      // P5-T15: the server transcription source of the captions (it records the mic track that is on the air; the segments go by the
+      // signaling socket, or by REST with the api token of the session)
+      const whisper = new WhisperEngine({
+        transcribe: createWhisperTranscriber({ client, authorization: () => (apiToken === null ? undefined : `Bearer ${apiToken.token}`) }),
+        segmentSeconds: () => serverCaptionsFeature()?.whisper.segmentSeconds,
+        createStream: (tracks) => new MediaStream(tracks),
+        ...env.whisper,
+      });
+      whisper.setMicTrack(published.get('mic') ?? null);
+      const captions = buildCaptions({ bus, mux, client, whisper }); // P5-T13 (P5 life): after `bindStores` too (the speech lines reach the store as `dc.speech`)
       setCaptions(captions.api);
       const chat = buildChat({ bus, mux, client }); // P5-T01 (P5 life): after `bindStores` (the DataChannel frames reach the store as `dc.chat.*`)
       setChat(chat.api);
@@ -2343,6 +2357,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       return {
         mesh,
         recording,
+        whisper,
         dispose: () => {
           done ??= (async () => {
             // the recording is stopped and saved in the background while everything else goes at once: a rejoin during the save
@@ -2358,6 +2373,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             captions.dispose(); // P5-T13: releases the tab's recogniser
             chat.dispose(); // P5-T01
             voice.dispose(); // P5-T14: releases the commands' subscription of the recogniser
+            whisper.dispose(); // P5-T15: stops the recorders and the meter, aborts the request in flight (the mic track is the call's: not stopped here)
             files.dispose();
             stats.dispose();
             if (networkPanelSink === panel) registerNetworkPanel(null);
@@ -3044,10 +3060,15 @@ export type { CaptionLanguageOption } from '../core/speech/languages';
 export interface CaptionsApi {
   /** False for the inert default. */
   readonly active: boolean;
-  /** The browser has a `SpeechRecognition`. Without it the Web Speech engine is not offered (Whisper is P5-T15: shown disabled). */
+  /** The browser has a `SpeechRecognition`. Without it the Web Speech engine is not offered. */
   supported(): boolean;
-  /** The engines the start dialog may offer. `whisper` is always false until P5-T15. */
+  /**
+   * The engines the start dialog may offer: `webspeech` = this browser has a recogniser; `whisper` = the server offers Whisper
+   * (`features.captions.whisper.enabled`) and this browser can record the microphone in a type the server reads.
+   */
   engines(): { webspeech: boolean; whisper: boolean };
+  /** The room is sealed with `#clavis`: Whisper is off there (its audio would reach the server in clear). Read it to explain why. */
+  e2ee(): boolean;
   /** The 36 languages with names in `uiLanguage`. */
   languages(uiLanguage: string): CaptionLanguageOption[];
   /** The catalogue language closest to the browser's, else `en-US`. */
@@ -3056,8 +3077,8 @@ export interface CaptionsApi {
   requestStart(lang: string, options?: { engine?: CaptionEngine; micOffConfirmed?: boolean }): Promise<CaptionsResult>;
   /** Presenter-level: ends the captions for everybody. */
   stopForEveryone(): Promise<CaptionsResult>;
-  /** The user's own captions, shared with the peers. */
-  startLocal(lang: string, options?: { micOffConfirmed?: boolean }): CaptionsResult;
+  /** The user's own captions, shared with the peers (`engine`: the browser's recogniser by default, or the server's Whisper). */
+  startLocal(lang: string, options?: { engine?: CaptionEngine; micOffConfirmed?: boolean }): CaptionsResult;
   stopLocal(): void;
   setLanguage(lang: string): CaptionsResult;
   /** The pending room request: call from the click handler. */
@@ -3070,6 +3091,7 @@ const INERT_CAPTIONS: CaptionsApi = {
   active: false,
   supported: () => resolveRecognizerCtor() !== null,
   engines: () => ({ webspeech: resolveRecognizerCtor() !== null, whisper: false }),
+  e2ee: () => roomSealed(),
   languages: captionLanguageOptions,
   defaultLanguage: () => matchCaptionLanguage(typeof navigator === 'undefined' ? undefined : navigator.language) ?? 'en-US',
   requestStart: () => Promise.resolve(NO_CAPTIONS),
@@ -3100,6 +3122,8 @@ export interface CaptionsWiring {
   mux: Pick<DataChannelMux, 'on' | 'send' | 'fallbackActive'>;
   /** The signaling client (the relay codec of `#clavis` seals `caption.relay` on its way). */
   client: Pick<FileSignalingClient, 'request' | 'send'>;
+  /** The server-transcription source (P5-T15). Absent: Whisper is not offered. */
+  whisper?: SpeechSource;
   /** Test seams: the recogniser engine (default: the tab's) and the clock. */
   engine?: SpeechEngine;
   clock?: SessionClock;
@@ -3115,6 +3139,20 @@ export interface CaptionsHandle {
 const presenterLevelRole = (role: string | undefined): boolean => role === 'host' || role === 'presenter';
 
 /**
+ * The room is sealed with `#clavis`: the key is on, being derived (`pending`) or failed (`error`). A room that expects a key stays closed
+ * to everything that would leave the browser in clear; the whiteboard (P5-T05) uses the same test. Whisper captions are not offered there.
+ */
+function roomSealed(): boolean {
+  const status = clavisService.getSnapshot().status;
+  return roomStore.getState().clavis.enabled || status === 'on' || status === 'pending' || status === 'error';
+}
+
+/** The caption engines the server advertises; `undefined` when the welcome of an older or partial server carries no such block. */
+function serverCaptionsFeature(): Features['captions'] | undefined {
+  return roomStore.getState().serverInfo?.features.captions;
+}
+
+/**
  * Builds the captions controller for one room visit and mirrors it into `collabStore.captions`. The room wiring (P4-T19) calls
  * `setCaptions(handle.api)` next to the mesh engine and `handle.dispose()` when the visit ends; `bindStores` must already be
  * registered (the speech lines reach the store as `dc.speech`).
@@ -3125,6 +3163,7 @@ export function buildCaptions(wiring: CaptionsWiring): CaptionsHandle {
     mux: wiring.mux,
     client: wiring.client,
     ...(wiring.engine ? { engine: wiring.engine } : {}),
+    ...(wiring.whisper ? { whisper: wiring.whisper } : {}),
     ...(wiring.clock ? { clock: wiring.clock } : {}),
     env: {
       selfId: () => roomStore.getState().selfPeerId,
@@ -3132,6 +3171,9 @@ export function buildCaptions(wiring: CaptionsWiring): CaptionsHandle {
       isPresenter: () => presenterLevelRole(roomStore.getState().role ?? undefined),
       micWanted: () => mediaStore.getState().micWanted,
       micOnAir: () => mediaStore.getState().local.mic.enabled,
+      // a welcome without the block (an older or partial server) is "not offered": the audio goes to the server only when it says so
+      whisperEnabled: () => serverCaptionsFeature()?.whisper.enabled === true,
+      sealed: roomSealed,
     },
     sink: (view: CaptionsView) => {
       collabStore.getState().setCaptionsState({
@@ -3150,7 +3192,8 @@ export function buildCaptions(wiring: CaptionsWiring): CaptionsHandle {
   const api: CaptionsApi = {
     active: true,
     supported: () => !unsupported,
-    engines: () => ({ webspeech: !unsupported, whisper: false }),
+    engines: () => controller.engines,
+    e2ee: () => roomSealed(),
     languages: captionLanguageOptions,
     defaultLanguage: () => INERT_CAPTIONS.defaultLanguage(),
     requestStart: (lang, options) => controller.requestStart(lang, options),
@@ -3165,6 +3208,10 @@ export function buildCaptions(wiring: CaptionsWiring): CaptionsHandle {
       controller.decline();
     },
   };
+  // the key may arrive after the capture started (`pending` -> `on`): a Whisper capture stops then
+  const offSeal = clavisService.subscribe(() => {
+    controller.sealedChanged();
+  });
   let disposed = false;
   return {
     api,
@@ -3172,6 +3219,7 @@ export function buildCaptions(wiring: CaptionsWiring): CaptionsHandle {
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      offSeal();
       controller.dispose();
       collabStore.getState().resetCaptions();
     },

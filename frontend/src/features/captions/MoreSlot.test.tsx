@@ -78,4 +78,49 @@ describe('useCaptionsMoreSlot', () => {
     const { result } = renderHook(() => useCaptionsMoreSlot());
     expect(result.current.visible).toBe(false);
   });
+
+  it('stays visible when the server turns Web Speech off but offers Whisper and this browser can record', () => {
+    api.supportedNow = false;
+    api.whisperNow = true;
+    act(() => {
+      roomStore.setState({ serverInfo: { features: { captions: { webSpeech: false, whisper: { enabled: true, segmentSeconds: 3 } } } } as never });
+    });
+    const { result } = renderHook(() => useCaptionsMoreSlot());
+    expect(result.current.visible).toBe(true);
+  });
+
+  it('is visible in a browser without a recogniser when Whisper can serve it', () => {
+    api.supportedNow = false;
+    api.whisperNow = true;
+    const { result } = renderHook(() => useCaptionsMoreSlot());
+    expect(result.current.visible).toBe(true);
+  });
+
+  it('is hidden when the server turns both engines off, even for a presenter', () => {
+    act(() => {
+      roomStore.setState({ role: 'presenter', serverInfo: { features: { captions: { webSpeech: false, whisper: { enabled: false, segmentSeconds: 0 } } } } as never });
+    });
+    const { result } = renderHook(() => useCaptionsMoreSlot());
+    expect(result.current.visible).toBe(false);
+  });
+
+  it('Whisper alone does not keep the entry in a sealed room (Web Speech turned off by the server)', () => {
+    api.supportedNow = true;
+    api.whisperNow = false;
+    api.e2eeNow = true;
+    act(() => {
+      roomStore.setState({ serverInfo: { features: { captions: { webSpeech: false, whisper: { enabled: true, segmentSeconds: 3 } } } } as never });
+    });
+    const { result } = renderHook(() => useCaptionsMoreSlot());
+    expect(result.current.visible).toBe(false);
+  });
+
+  it('with Web Speech on the entry stays in a sealed room', () => {
+    api.e2eeNow = true;
+    act(() => {
+      roomStore.setState({ serverInfo: { features: { captions: { webSpeech: true, whisper: { enabled: true, segmentSeconds: 3 } } } } as never });
+    });
+    const { result } = renderHook(() => useCaptionsMoreSlot());
+    expect(result.current.visible).toBe(true);
+  });
 });

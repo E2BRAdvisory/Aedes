@@ -22,7 +22,11 @@
  *     transcribed: the browser would otherwise keep listening to the system microphone); a permission refusal stops the
  *     capture for good with a state, never a retry loop.
  *
- * Whisper (server transcription, P5-T15) is not implemented: a `whisper` request can only be declined.
+ * Two sources of speech text (`SpeechSource`): the browser's recogniser (`engine: 'webspeech'`, the tab's `SpeechEngine`) and the
+ * server transcription (`engine: 'whisper'`, `whisper.ts`, P5-T15). The engine of the request (or of the user's own captions) picks
+ * the source of the capture; both give results through the same subscription and everything after that (sharing, dedupe, the
+ * consent and privacy gates) is the same. A Whisper capture sends the user's voice to the Aedes server, so it starts only after the
+ * same explicit `accept()` / start gesture, and only while the microphone is on the air.
  */
 import type { CoreEvents, EventBus } from '../events/EventBus';
 import type { SignalingClient } from '../signaling/SignalingClient';
@@ -34,7 +38,7 @@ import type { DataChannelMux } from '../webrtc/DataChannelMux';
 import type { SessionClock } from '../webrtc/PeerSession';
 import { REAL_CLOCK } from '../webrtc/PeerSession';
 import { isBcp47Tag } from './languages';
-import { getSpeechEngine, type SpeechEngine, type SpeechEngineError, type SpeechResult, type SpeechSubscription } from './SpeechEngine';
+import { getSpeechEngine, type SpeechEngine, type SpeechEngineError, type SpeechResult, type SpeechSource, type SpeechSubscription } from './SpeechEngine';
 
 // ---- limits (choices: the spec bounds the DataChannel rate at 10/s and the relay at 5/s with a burst of 10) -------------------
 
@@ -54,6 +58,7 @@ export type CaptionConsent = 'none' | 'pending' | 'accepted' | 'declined';
 export type CaptionsRefusal =
   | 'unsupported'
   | 'engine_unavailable'
+  | 'engine_e2ee'
   | 'mic_off'
   | 'forbidden'
   | 'no_request'
@@ -93,6 +98,13 @@ export interface CaptionsEnv {
   micWanted(): boolean;
   /** What is on the air (`mediaStore.local.mic.enabled`). */
   micOnAir(): boolean;
+  /** The server offers Whisper transcription (`features.captions.whisper.enabled`). Absent: offered whenever a Whisper source exists. */
+  whisperEnabled?(): boolean;
+  /**
+   * The room is sealed with `#clavis` (the key is on, being derived or failed). Whisper is then neither offered nor accepted: its audio would
+   * reach the server (and its speech-to-text provider) unencrypted, which is exactly what the key is there to prevent. Absent: not sealed.
+   */
+  sealed?(): boolean;
 }
 
 export interface CaptionsOptions {
@@ -103,6 +115,8 @@ export interface CaptionsOptions {
   /** Receives the whole view after every change. */
   sink: (view: CaptionsView) => void;
   engine?: SpeechEngine;
+  /** The server-transcription source (`WhisperEngine`). Absent: Whisper is not offered. */
+  whisper?: SpeechSource;
   clock?: SessionClock;
 }
 
@@ -153,6 +167,7 @@ const signatureOf = (r: CaptionRequest): string => `${r.from}|${r.lang}|${r.engi
 export class CaptionsController {
   private readonly o: CaptionsOptions;
   private readonly engine: SpeechEngine;
+  private readonly whisper: SpeechSource | null;
   private readonly clock: SessionClock;
   private readonly offs: (() => void)[] = [];
   private sub: SpeechSubscription | null = null;
@@ -164,6 +179,13 @@ export class CaptionsController {
   /** What started the capture: a room request (ended by `caption.stop`) or the user alone. */
   private origin: 'request' | 'local' | null = null;
   private captureLang: string | null = null;
+  /** The engine of the running (or paused) capture. */
+  private captureEngine: CaptionEngine | null = null;
+  /** Counts the subscriptions of the capture; a result is accepted from the live one, or from the one drained by a mute (see `onMic`). */
+  private listenGen = 0;
+  private drainGen = -1;
+  /** The subscription released by the last mute, still waiting for its flushed segment (cancelled by a stop, a room change, the key). */
+  private drained: SpeechSubscription | null = null;
   private consents: Record<string, boolean> = {};
   private roomId: string | null = null;
 
@@ -177,6 +199,7 @@ export class CaptionsController {
   constructor(options: CaptionsOptions) {
     this.o = options;
     this.engine = options.engine ?? getSpeechEngine();
+    this.whisper = options.whisper ?? null;
     this.clock = options.clock ?? REAL_CLOCK;
     const { bus, mux } = options;
     this.offs.push(
@@ -217,6 +240,36 @@ export class CaptionsController {
     return this.engine.supported;
   }
 
+  /** The engines this browser can capture with right now (the server's switch for Whisper is `offered`). */
+  get engines(): { webspeech: boolean; whisper: boolean } {
+    return { webspeech: this.engine.supported, whisper: this.offered('whisper') && this.canCapture('whisper') };
+  }
+
+  /** The engine may be asked for at all: Web Speech always (a browser without it just cannot capture), Whisper when the server offers it. */
+  private offered(engine: CaptionEngine): boolean {
+    return engine === 'webspeech' || (this.whisper !== null && this.o.env.whisperEnabled?.() !== false && !this.sealed());
+  }
+
+  /** The room key is on, pending or failed: nothing may go to the server in clear. */
+  private sealed(): boolean {
+    return this.o.env.sealed?.() === true;
+  }
+
+  /** Why the engine cannot be used right now (`null`: it can be asked for): a sealed room is its own reason. */
+  private refusal(engine: CaptionEngine): CaptionsRefusal | null {
+    if (engine === 'whisper' && this.sealed()) return 'engine_e2ee';
+    return this.offered(engine) ? null : 'engine_unavailable';
+  }
+
+  private sourceFor(engine: CaptionEngine): SpeechSource | null {
+    return engine === 'whisper' ? this.whisper : this.engine;
+  }
+
+  /** This browser can run the capture of the engine. */
+  private canCapture(engine: CaptionEngine): boolean {
+    return this.sourceFor(engine)?.supported === true;
+  }
+
   /** Read after an `await`: the controller may have been disposed meanwhile, which the flow analysis of the caller cannot see. */
   private isDisposed(): boolean {
     return this.disposed;
@@ -233,9 +286,10 @@ export class CaptionsController {
     if (this.disposed) return { ok: false, code: 'disposed' };
     const engine = options.engine ?? 'webspeech';
     if (!this.o.env.isPresenter()) return { ok: false, code: 'forbidden' };
-    if (engine !== 'webspeech') return { ok: false, code: 'engine_unavailable' };
+    const refused = this.refusal(engine);
+    if (refused !== null) return { ok: false, code: refused };
     if (!isBcp47Tag(lang)) return { ok: false, code: 'invalid_language' };
-    const captureHere = this.engine.supported;
+    const captureHere = this.canCapture(engine);
     if (captureHere && !this.o.env.micWanted() && options.micOffConfirmed !== true) return { ok: false, code: 'mic_off' };
     const epoch = this.epoch;
     try {
@@ -248,7 +302,7 @@ export class CaptionsController {
     this.request = { from: self, lang, engine };
     this.consent = 'accepted';
     this.consents = {};
-    if (captureHere) this.beginCapture(lang, 'request');
+    if (captureHere) this.beginCapture(lang, 'request', engine);
     else this.publish();
     return { ok: true };
   }
@@ -271,12 +325,15 @@ export class CaptionsController {
   }
 
   /** Captions of the user alone: the speech is shared with the peers, nothing is asked of anybody. */
-  startLocal(lang: string, options: { micOffConfirmed?: boolean } = {}): CaptionsResult {
+  startLocal(lang: string, options: { engine?: CaptionEngine; micOffConfirmed?: boolean } = {}): CaptionsResult {
     if (this.disposed) return { ok: false, code: 'disposed' };
-    if (!this.engine.supported) return { ok: false, code: 'unsupported' };
+    const engine = options.engine ?? 'webspeech';
+    const refused = this.refusal(engine);
+    if (refused !== null) return { ok: false, code: refused };
+    if (!this.canCapture(engine)) return { ok: false, code: engine === 'webspeech' ? 'unsupported' : 'engine_unavailable' };
     if (!isBcp47Tag(lang)) return { ok: false, code: 'invalid_language' };
     if (!this.o.env.micWanted() && options.micOffConfirmed !== true) return { ok: false, code: 'mic_off' };
-    this.beginCapture(lang, 'local');
+    this.beginCapture(lang, 'local', engine);
     return { ok: true };
   }
 
@@ -312,12 +369,13 @@ export class CaptionsController {
     if (this.disposed) return { ok: false, code: 'disposed' };
     const req = this.request;
     if (req === null || this.consent !== 'pending') return { ok: false, code: 'no_request' };
-    if (req.engine !== 'webspeech') return { ok: false, code: 'engine_unavailable' };
-    if (!this.engine.supported) return { ok: false, code: 'unsupported' };
+    const refused = this.refusal(req.engine);
+    if (refused !== null) return { ok: false, code: refused };
+    if (!this.canCapture(req.engine)) return { ok: false, code: req.engine === 'webspeech' ? 'unsupported' : 'engine_unavailable' };
     if (!this.o.env.micWanted() && options.micOffConfirmed !== true) return { ok: false, code: 'mic_off' };
     this.answer(req, true);
     this.consent = 'accepted';
-    this.beginCapture(req.lang, 'request');
+    this.beginCapture(req.lang, 'request', req.engine);
     return { ok: true };
   }
 
@@ -337,6 +395,7 @@ export class CaptionsController {
     if (this.disposed) return;
     this.disposed = true;
     this.epoch++;
+    this.drainGen = -1;
     this.endCapture(false);
     this.cancelInterim();
     for (const off of this.offs.splice(0)) off();
@@ -421,9 +480,17 @@ export class CaptionsController {
 
   // ---- capture ------------------------------------------------------------------------------------------------------------------
 
-  private beginCapture(lang: string, origin: 'request' | 'local'): void {
+  private beginCapture(lang: string, origin: 'request' | 'local', engine: CaptionEngine): void {
+    if (this.sub !== null && this.captureEngine !== engine) {
+      // the engine changed under a running capture (a new request asks for the other one): the old source goes first
+      this.finishUtterance();
+      this.sub.release();
+      this.sub = null;
+      this.flushPending(false);
+    }
     this.origin = origin;
     this.captureLang = lang;
+    this.captureEngine = engine;
     if (this.sub !== null) {
       // already capturing (an earlier request, or the user's own): only the language may change
       this.sub.setLanguage(lang);
@@ -435,18 +502,24 @@ export class CaptionsController {
       this.publish();
       return;
     }
-    this.listen();
+    this.listen(true);
   }
 
-  private listen(): void {
+  /** `explicit`: the user's own start (a click); a capture that resumes because the microphone came back is not one. */
+  private listen(explicit: boolean): void {
     const lang = this.captureLang;
     if (lang === null || this.sub !== null) return;
     this.capture = 'listening';
-    const sub = this.engine.subscribe({
+    const gen = ++this.listenGen;
+    // a new subscription takes over: the answer of what a mute flushed goes to it, once (the engine hands it to this one only)
+    this.drainGen = -1;
+    this.drained = null;
+    const sub = (this.sourceFor(this.captureEngine ?? 'webspeech') ?? this.engine).subscribe({
       consumer: 'captions',
       lang,
+      ...(explicit ? { restart: true } : {}),
       onResult: (r) => {
-        this.onSpeech(r);
+        this.onSpeech(r, gen);
       },
       onError: (e) => {
         this.onEngineError(e);
@@ -463,22 +536,47 @@ export class CaptionsController {
   private endCapture(publish = true): void {
     this.sub?.release();
     this.sub = null;
+    // a stop is a stop: what a muted capture was still transcribing is not shown, and not sent either
+    this.drainGen = -1;
+    this.drained?.release({ flush: false });
+    this.drained = null;
     this.flushPending(false);
     this.lastInterim = null;
     this.origin = null;
     this.captureLang = null;
+    this.captureEngine = null;
     this.capture = 'off';
     if (publish) this.publish();
+  }
+
+  /**
+   * The room key changed (`pending` -> `on`, or a rejoin into a sealed room): a Whisper capture that is running stops, because from now on
+   * its audio would reach the server in clear. A capture that a room request started tells the requester it is no longer on (the same
+   * "refusal after the fact" as `stopLocal`), and the user is told why. Web Speech is not affected.
+   */
+  sealedChanged(): void {
+    if (this.disposed || this.captureEngine !== 'whisper' || !this.sealed()) return;
+    this.stopLocal();
+    this.o.bus.emit('media.notice', {
+      level: 'warn',
+      code: 'captions.sealed',
+      source: 'audio',
+      message: 'Server transcription stopped: the room is end-to-end encrypted and the audio would reach the server unencrypted.',
+    });
   }
 
   private onMic(onAir: boolean): void {
     if (this.disposed || this.origin === null || this.capture === 'denied' || this.capture === 'unavailable') return;
     if (onAir) {
-      if (this.capture === 'paused') this.listen();
+      if (this.capture === 'paused') this.listen(false);
     } else if (this.capture === 'listening') {
       // the recogniser is aborted with the release: what it had heard so far is the last sentence, so it goes out as final first
       this.finishUtterance();
-      this.sub?.release();
+      // Whisper has no interim text: the segment it recorded so far is closed and sent (`flush`), and its answer is still shown
+      // although the capture is paused by then (`drainGen`); a recogniser ignores the option
+      this.drainGen = this.listenGen;
+      this.sub?.release({ flush: true });
+      this.drained = this.sub;
       this.sub = null;
       this.flushPending(false);
       this.capture = 'paused';
@@ -492,7 +590,9 @@ export class CaptionsController {
       this.o.bus.emit('media.notice', { level, code, source: 'audio', message });
     };
     if (!e.fatal) {
-      notice('warn', e.code === 'network' ? 'captions.network' : 'captions.audio', 'Live captions are interrupted: the recognition service is not reachable.');
+      if (e.code === 'rate-limited') notice('warn', 'captions.rate', 'Live captions are paused for a moment: the transcription service is busy.');
+      else if (e.code === 'service-error') notice('warn', 'captions.service', 'Live captions are interrupted: the transcription service did not answer.');
+      else notice('warn', e.code === 'network' ? 'captions.network' : 'captions.audio', 'Live captions are interrupted: the recognition service is not reachable.');
       return;
     }
     this.sub?.release();
@@ -510,8 +610,15 @@ export class CaptionsController {
 
   // ---- outgoing speech ----------------------------------------------------------------------------------------------------------
 
-  private onSpeech(r: SpeechResult): void {
-    if (this.disposed || this.capture !== 'listening') return;
+  private onSpeech(r: SpeechResult, gen: number): void {
+    if (this.disposed) return;
+    // a result of a subscription that is neither the live one nor the one the last mute flushed is stale
+    if (gen !== this.listenGen && gen !== this.drainGen) return;
+    if (this.capture !== 'listening') {
+      // only the answer of the segment flushed by the last mute (one at most), while the capture is paused
+      if (this.capture !== 'paused' || gen !== this.drainGen) return;
+    }
+    if (gen === this.drainGen) this.drainGen = -1;
     const self = this.o.env.selfId();
     if (self === null) return;
     const lang = isBcp47Tag(r.lang) ? { lang: r.lang } : {};

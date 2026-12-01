@@ -11,23 +11,32 @@ const INERT = getCaptions();
 
 export interface FakeCaptions extends CaptionsApi {
   calls: { name: string; args: unknown[] }[];
+  /** Whether the Whisper engine is on offer (default false). */
+  whisperNow: boolean;
+  /** Whether the room is sealed with `#clavis` (default false). */
+  e2eeNow: boolean;
   /** What the next command answers (default `{ ok: true }`). */
   answer: CaptionsResult;
   supportedNow: boolean;
 }
 
-export function fakeCaptions(over: { supported?: boolean } = {}): FakeCaptions {
+export function fakeCaptions(over: { supported?: boolean; whisper?: boolean } = {}): FakeCaptions {
   const calls: FakeCaptions['calls'] = [];
   const api: FakeCaptions = {
     calls,
     answer: { ok: true },
     supportedNow: over.supported ?? true,
+    whisperNow: over.whisper ?? false,
+    e2eeNow: false,
     active: true,
     supported() {
       return api.supportedNow;
     },
     engines() {
-      return { webspeech: api.supportedNow, whisper: false };
+      return { webspeech: api.supportedNow, whisper: api.whisperNow };
+    },
+    e2ee() {
+      return api.e2eeNow;
     },
     languages: (lang) => INERT.languages(lang),
     defaultLanguage: () => 'it-IT',
@@ -67,7 +76,7 @@ export function resetCaptionsState(role: 'host' | 'guest' | 'presenter' = 'guest
   collabStore.getState().reset();
   peersStore.getState().reset();
   roomStore.getState().resetRoom();
-  roomStore.setState({ selfPeerId: ME, roomId: 'room-1', role });
+  roomStore.setState({ selfPeerId: ME, roomId: 'room-1', role, serverInfo: null, clavis: { enabled: false, fingerprint: null } }); // (resetRoom keeps the session's server info)
 }
 
 export const ME = 'me';

@@ -14,7 +14,7 @@ import {
   type CaptionsEnv,
   type CaptionsView,
 } from './captions';
-import { SpeechEngine } from './SpeechEngine';
+import { SpeechEngine, type SpeechEngineError, type SpeechResult, type SpeechSource, type SpeechSubscriptionOptions } from './SpeechEngine';
 import { FakeRecognizer, FakeRecognizerCtor } from './testing';
 
 const SELF = '0190a5c2-7e00-7000-8000-00000000f001';
@@ -48,13 +48,51 @@ class FakeMux {
   }
 }
 
+/** The server-transcription source: records who subscribed, and lets a test play what the engine would deliver. */
+class FakeWhisper implements SpeechSource {
+  supported = true;
+  subs: { options: SpeechSubscriptionOptions; active: boolean; langs: string[]; flushed: boolean }[] = [];
+  subscribe(options: SpeechSubscriptionOptions): ReturnType<SpeechSource['subscribe']> {
+    const entry = { options, active: true, langs: [options.lang], flushed: false };
+    this.subs.push(entry);
+    return {
+      get active() {
+        return entry.active;
+      },
+      setLanguage: (lang) => {
+        entry.langs.push(lang);
+      },
+      release: (releaseOptions) => {
+        entry.active = false;
+        entry.flushed = releaseOptions?.flush === true;
+      },
+    };
+  }
+  /** The answer of a segment that a flush closed, delivered to a released subscription like the real engine does. */
+  sayDrained(text: string, lang = 'it-IT'): void {
+    const result: SpeechResult = { text, final: true, confidence: null, lang };
+    for (const s of this.subs) if (!s.active && s.flushed) s.options.onResult(result);
+  }
+  get live(): typeof this.subs {
+    return this.subs.filter((s) => s.active);
+  }
+  say(text: string, lang = 'it-IT'): void {
+    const result: SpeechResult = { text, final: true, confidence: null, lang };
+    for (const s of this.live) s.options.onResult(result);
+  }
+  fail(error: SpeechEngineError): void {
+    for (const s of this.live) s.options.onError?.(error);
+  }
+}
+
 interface Rig {
   bus: EventBus;
+  whisper: FakeWhisper;
   clock: FakeClock;
   mux: FakeMux;
   engine: SpeechEngine;
   controller: CaptionsController;
-  env: { self: string | null; peers: string[]; presenter: boolean; micWanted: boolean; micOnAir: boolean };
+  env: { self: string | null; peers: string[]; presenter: boolean; micWanted: boolean; micOnAir: boolean; whisperEnabled: boolean; sealed: boolean };
   views: CaptionsView[];
   view(): CaptionsView;
   request: ReturnType<typeof vi.fn<(type: string, payload: unknown) => Promise<unknown>>>;
@@ -67,12 +105,14 @@ interface Rig {
 }
 
 let seq = 0;
-function rig(options: { supported?: boolean } = {}): Rig {
+function rig(options: { supported?: boolean; whisper?: boolean; whisperSupported?: boolean; whisperEnabled?: boolean; sealed?: boolean } = {}): Rig {
   const bus = createEventBus({ onListenerError: (_t, e) => { throw e; } });
   const clock = new FakeClock();
   const mux = new FakeMux();
   const engine = new SpeechEngine({ recognizer: options.supported === false ? null : FakeRecognizerCtor, clock });
-  const env = { self: SELF as string | null, peers: [BOB, CARA], presenter: false, micWanted: true, micOnAir: true };
+  const whisper = new FakeWhisper();
+  whisper.supported = options.whisperSupported ?? true;
+  const env = { self: SELF as string | null, peers: [BOB, CARA], presenter: false, micWanted: true, micOnAir: true, whisperEnabled: options.whisperEnabled ?? true, sealed: options.sealed ?? false };
   const views: CaptionsView[] = [];
   const request = vi.fn<(type: string, payload: unknown) => Promise<unknown>>(() => Promise.resolve({ kind: 'ack', result: undefined }));
   const send = vi.fn<(type: string, payload: unknown, options?: unknown) => boolean>(() => true);
@@ -86,6 +126,8 @@ function rig(options: { supported?: boolean } = {}): Rig {
     isPresenter: () => env.presenter,
     micWanted: () => env.micWanted,
     micOnAir: () => env.micOnAir,
+    whisperEnabled: () => env.whisperEnabled,
+    sealed: () => env.sealed,
   };
   const controller = new CaptionsController({
     bus,
@@ -94,6 +136,7 @@ function rig(options: { supported?: boolean } = {}): Rig {
     env: cenv,
     sink: (v) => views.push(v),
     engine,
+    ...(options.whisper === true ? { whisper } : {}),
     clock,
   });
   const view = (): CaptionsView => {
@@ -103,6 +146,7 @@ function rig(options: { supported?: boolean } = {}): Rig {
   };
   return {
     bus,
+    whisper,
     clock,
     mux,
     engine,
@@ -557,7 +601,7 @@ describe('captions for everybody', () => {
     expect(t.view()).toMatchObject({ consent: 'accepted', capture: 'paused' });
   });
 
-  it('a Whisper request can only be declined here (the engine is P5-T15)', () => {
+  it('a Whisper request cannot be accepted by a controller without a Whisper source, only declined', () => {
     const t = rig();
     t.emit('caption.request_start', asked('en-US', 'whisper'), BOB);
     expect(t.view()).toMatchObject({ engine: 'whisper', consent: 'pending' });
@@ -793,5 +837,308 @@ describe('cleanup', () => {
     t.clock.advance(200_000);
     expect(t.rec().startCalls).toBe(1);
     expect(t.clock.pending).toBe(0);
+  });
+});
+
+// ---- Whisper (P5-T15): the second source of the capture --------------------------------------------------------------------------------
+
+describe('Whisper source', () => {
+  it('offers the engine only with a source that this browser can run and a server that switches it on', () => {
+    expect(rig().controller.engines).toEqual({ webspeech: true, whisper: false });
+    expect(rig({ whisper: true }).controller.engines).toEqual({ webspeech: true, whisper: true });
+    expect(rig({ whisper: true, whisperSupported: false }).controller.engines).toEqual({ webspeech: true, whisper: false });
+    expect(rig({ whisper: true, whisperEnabled: false }).controller.engines).toEqual({ webspeech: true, whisper: false });
+    expect(rig({ whisper: true, supported: false }).controller.engines).toEqual({ webspeech: false, whisper: true });
+  });
+
+  it('own captions with Whisper subscribe to the Whisper source, not to the recogniser, and share what it returns', () => {
+    const t = rig({ whisper: true });
+    t.mux.open.add(BOB);
+    t.env.peers = [BOB];
+    expect(t.controller.startLocal('it-IT', { engine: 'whisper' })).toEqual({ ok: true });
+    expect(t.view()).toMatchObject({ capture: 'listening', captureLang: 'it-IT' });
+    expect(t.whisper.live).toHaveLength(1);
+    expect(t.whisper.live[0]?.options).toMatchObject({ consumer: 'captions', lang: 'it-IT' });
+    expect(FakeRecognizer.instances).toHaveLength(0);
+    t.whisper.say('buongiorno');
+    expect(t.mux.sent.map((s) => s.msg)).toEqual([{ t: 'speech', text: 'buongiorno', final: true, lang: 'it-IT', at: 1_000_000 }]);
+    expect(t.lines).toEqual([{ peerId: SELF, speech: { text: 'buongiorno', final: true, lang: 'it-IT', at: 1_000_000 } }]);
+  });
+
+  it('a Whisper source that is absent, switched off or unable to run refuses with engine_unavailable (no recogniser fallback)', () => {
+    expect(rig().controller.startLocal('it-IT', { engine: 'whisper' })).toEqual({ ok: false, code: 'engine_unavailable' });
+    expect(rig({ whisper: true, whisperEnabled: false }).controller.startLocal('it-IT', { engine: 'whisper' })).toEqual({ ok: false, code: 'engine_unavailable' });
+    const unsupported = rig({ whisper: true, whisperSupported: false });
+    expect(unsupported.controller.startLocal('it-IT', { engine: 'whisper' })).toEqual({ ok: false, code: 'engine_unavailable' });
+    expect(FakeRecognizer.instances).toHaveLength(0);
+    expect(unsupported.whisper.subs).toHaveLength(0);
+  });
+
+  it('Whisper works in a browser without a recogniser', () => {
+    const t = rig({ whisper: true, supported: false });
+    expect(t.controller.startLocal('it-IT')).toEqual({ ok: false, code: 'unsupported' });
+    expect(t.controller.startLocal('it-IT', { engine: 'whisper' })).toEqual({ ok: true });
+    expect(t.view().capture).toBe('listening');
+  });
+
+  it('a Whisper capture follows the microphone: released on mute, subscribed again, in the same language, on unmute', () => {
+    const t = rig({ whisper: true });
+    t.controller.startLocal('it-IT', { engine: 'whisper' });
+    t.bus.emit('media.local', { role: 'mic', stream: null, enabled: false });
+    expect(t.whisper.live).toHaveLength(0);
+    expect(t.view().capture).toBe('paused');
+    t.env.micOnAir = true;
+    t.bus.emit('media.local', { role: 'mic', stream: null, enabled: true });
+    expect(t.whisper.live).toHaveLength(1);
+    expect(t.whisper.live[0]?.options.lang).toBe('it-IT');
+    expect(t.view().capture).toBe('listening');
+    expect(FakeRecognizer.instances).toHaveLength(0);
+  });
+
+  it('with the microphone off nothing subscribes until it is on the air', () => {
+    const t = rig({ whisper: true });
+    t.env.micOnAir = false;
+    t.env.micWanted = false;
+    expect(t.controller.startLocal('it-IT', { engine: 'whisper' })).toEqual({ ok: false, code: 'mic_off' });
+    expect(t.controller.startLocal('it-IT', { engine: 'whisper', micOffConfirmed: true })).toEqual({ ok: true });
+    expect(t.view().capture).toBe('paused');
+    expect(t.whisper.subs).toHaveLength(0);
+  });
+
+  it('a presenter asks the room with Whisper: the request carries the engine and the capture runs on the source', async () => {
+    const t = rig({ whisper: true });
+    t.env.presenter = true;
+    await expect(t.controller.requestStart('en-US', { engine: 'whisper' })).resolves.toEqual({ ok: true });
+    expect(t.request).toHaveBeenCalledWith('caption.request_start', { language: 'en-US', engine: 'whisper' });
+    expect(t.view()).toMatchObject({ running: true, engine: 'whisper', capture: 'listening' });
+    expect(t.whisper.live).toHaveLength(1);
+  });
+
+  it('a presenter whose own browser cannot record can still ask the room with Whisper (no capture here)', async () => {
+    const t = rig({ whisper: true, whisperSupported: false });
+    t.env.presenter = true;
+    await expect(t.controller.requestStart('en-US', { engine: 'whisper' })).resolves.toEqual({ ok: true });
+    expect(t.view()).toMatchObject({ running: true, engine: 'whisper', capture: 'off' });
+  });
+
+  it('a Whisper request is refused by a presenter when the server does not offer it', async () => {
+    const t = rig({ whisper: true, whisperEnabled: false });
+    t.env.presenter = true;
+    await expect(t.controller.requestStart('en-US', { engine: 'whisper' })).resolves.toEqual({ ok: false, code: 'engine_unavailable' });
+    expect(t.request).not.toHaveBeenCalled();
+  });
+
+  it('accepting a Whisper request answers the requester and captures with the source; nothing is captured before', () => {
+    const t = rig({ whisper: true });
+    t.emit('caption.request_start', asked('de-DE', 'whisper'), BOB);
+    expect(t.whisper.subs).toHaveLength(0);
+    expect(t.controller.accept()).toEqual({ ok: true });
+    expect(t.sentOf('caption.consent')).toEqual([{ accepted: true }]);
+    expect(t.whisper.live).toHaveLength(1);
+    expect(t.whisper.live[0]?.options.lang).toBe('de-DE');
+    expect(FakeRecognizer.instances).toHaveLength(0);
+    // the hub ends the captions: the source is released
+    t.emit('caption.stop', {}, BOB);
+    expect(t.whisper.live).toHaveLength(0);
+    expect(t.view().capture).toBe('off');
+  });
+
+  it('accept refuses a Whisper request this browser cannot serve, with the Whisper reason; Web Speech keeps its own', () => {
+    const a = rig({ whisper: true, whisperSupported: false });
+    a.emit('caption.request_start', asked('en-US', 'whisper'), BOB);
+    expect(a.controller.accept()).toEqual({ ok: false, code: 'engine_unavailable' });
+    const b = rig({ whisper: true, supported: false });
+    b.emit('caption.request_start', asked('en-US', 'webspeech'), BOB);
+    expect(b.controller.accept()).toEqual({ ok: false, code: 'unsupported' });
+  });
+
+  it('changing the engine under a running capture releases the old source first', () => {
+    const t = rig({ whisper: true });
+    t.controller.startLocal('it-IT');
+    expect(t.rec().running).toBe(true);
+    t.controller.startLocal('it-IT', { engine: 'whisper' });
+    expect(t.rec().running).toBe(false);
+    expect(t.whisper.live).toHaveLength(1);
+    t.controller.startLocal('it-IT');
+    expect(t.whisper.live).toHaveLength(0);
+    expect(t.rec().running).toBe(true);
+  });
+
+  it('setLanguage reaches the Whisper subscription', () => {
+    const t = rig({ whisper: true });
+    t.controller.startLocal('it-IT', { engine: 'whisper' });
+    expect(t.controller.setLanguage('fr-FR')).toEqual({ ok: true });
+    expect(t.whisper.subs[0]?.langs).toEqual(['it-IT', 'fr-FR']);
+    expect(t.view().captureLang).toBe('fr-FR');
+  });
+
+  it('stopping, leaving and a room change release the Whisper subscription', () => {
+    const t = rig({ whisper: true });
+    t.emit('room.joined', joined('room-1'));
+    t.controller.startLocal('it-IT', { engine: 'whisper' });
+    t.controller.stopLocal();
+    expect(t.whisper.live).toHaveLength(0);
+    t.controller.startLocal('it-IT', { engine: 'whisper' });
+    t.emit('room.joined', joined('room-2'));
+    expect(t.whisper.live).toHaveLength(0);
+    t.controller.startLocal('it-IT', { engine: 'whisper' });
+    t.bus.emit('room.exit', {} as never);
+    expect(t.whisper.live).toHaveLength(0);
+    expect(t.view().capture).toBe('off');
+  });
+
+  it('what the source reports: a fatal stop ends the capture with a notice, a pause and a failure are notices only', () => {
+    const t = rig({ whisper: true });
+    t.controller.startLocal('it-IT', { engine: 'whisper' });
+    t.whisper.fail({ code: 'rate-limited', fatal: false });
+    t.whisper.fail({ code: 'service-error', fatal: false });
+    t.whisper.fail({ code: 'network', fatal: false });
+    expect(t.notices.map((n) => [n.level, n.code])).toEqual([
+      ['warn', 'captions.rate'],
+      ['warn', 'captions.service'],
+      ['warn', 'captions.network'],
+    ]);
+    expect(t.view().capture).toBe('listening');
+    t.whisper.fail({ code: 'unavailable', fatal: true });
+    expect(t.view().capture).toBe('unavailable');
+    expect(t.whisper.live).toHaveLength(0);
+    expect(t.notices.at(-1)).toMatchObject({ level: 'error', code: 'captions.unavailable' });
+  });
+
+  it('an inert subscription (a browser that cannot record) is reported as unavailable, not as listening', () => {
+    const t = rig({ whisper: true });
+    t.whisper.subscribe = () => ({ active: false, setLanguage: () => undefined, release: () => undefined });
+    t.controller.startLocal('it-IT', { engine: 'whisper' });
+    expect(t.view().capture).toBe('unavailable');
+    expect(t.notices.at(-1)?.code).toBe('captions.unsupported');
+  });
+});
+
+// ---- Whisper and the room key (#clavis): the audio would reach the server in clear ---------------------------------------------------------
+
+describe('Whisper in a sealed room', () => {
+  it('is not on offer: engines say so and every way in is refused with its own code; Web Speech is not affected', async () => {
+    const t = rig({ whisper: true, sealed: true });
+    expect(t.controller.engines).toEqual({ webspeech: true, whisper: false });
+    expect(t.controller.startLocal('it-IT', { engine: 'whisper' })).toEqual({ ok: false, code: 'engine_e2ee' });
+    t.env.presenter = true;
+    await expect(t.controller.requestStart('it-IT', { engine: 'whisper' })).resolves.toEqual({ ok: false, code: 'engine_e2ee' });
+    expect(t.request).not.toHaveBeenCalled();
+    expect(t.whisper.subs).toHaveLength(0);
+    expect(t.controller.startLocal('it-IT')).toEqual({ ok: true });
+    expect(t.rec().running).toBe(true);
+  });
+
+  it('a Whisper request that arrives is shown but cannot be accepted: nothing is captured and the requester is not told yes', () => {
+    const t = rig({ whisper: true, sealed: true });
+    t.emit('caption.request_start', asked('en-US', 'whisper'), BOB);
+    expect(t.view().consent).toBe('pending');
+    expect(t.controller.accept()).toEqual({ ok: false, code: 'engine_e2ee' });
+    expect(t.sentOf('caption.consent')).toEqual([]);
+    expect(t.whisper.subs).toHaveLength(0);
+    t.controller.decline();
+    expect(t.sentOf('caption.consent')).toEqual([{ accepted: false }]);
+  });
+
+  it('a key that arrives while Whisper captures (pending -> on) stops the capture, tells the user, and a request-started one tells the requester', () => {
+    const t = rig({ whisper: true });
+    t.emit('caption.request_start', asked('de-DE', 'whisper'), BOB);
+    t.controller.accept();
+    expect(t.whisper.live).toHaveLength(1);
+    t.env.sealed = true;
+    t.controller.sealedChanged();
+    expect(t.whisper.live).toHaveLength(0);
+    expect(t.view().capture).toBe('off');
+    expect(t.sentOf('caption.consent')).toEqual([{ accepted: true }, { accepted: false }]);
+    expect(t.notices.at(-1)).toMatchObject({ level: 'warn', code: 'captions.sealed' });
+    // and it cannot be started again
+    expect(t.controller.startLocal('de-DE', { engine: 'whisper' })).toEqual({ ok: false, code: 'engine_e2ee' });
+  });
+
+  it('a paused Whisper capture (microphone off) stops too', () => {
+    const t = rig({ whisper: true });
+    t.env.micOnAir = false;
+    t.controller.startLocal('it-IT', { engine: 'whisper', micOffConfirmed: true });
+    expect(t.view().capture).toBe('paused');
+    t.env.sealed = true;
+    t.controller.sealedChanged();
+    expect(t.view().capture).toBe('off');
+    expect(t.notices.at(-1)?.code).toBe('captions.sealed');
+  });
+
+  it('a change of the key does not touch a Web Speech capture, nor a room that is not sealed', () => {
+    const a = rig({ whisper: true });
+    a.controller.startLocal('it-IT');
+    a.env.sealed = true;
+    a.controller.sealedChanged();
+    expect(a.view().capture).toBe('listening');
+    expect(a.notices).toEqual([]);
+    const b = rig({ whisper: true });
+    b.controller.startLocal('it-IT', { engine: 'whisper' });
+    b.controller.sealedChanged();
+    expect(b.view().capture).toBe('listening');
+  });
+});
+
+// ---- the microphone going out of air (flush) and the explicit restart ----------------------------------------------------------------------------
+
+describe('Whisper and the microphone', () => {
+  const micEvent = (t: Rig, enabled: boolean): void => {
+    t.env.micOnAir = enabled;
+    t.bus.emit('media.local', { role: 'mic', stream: null, enabled });
+  };
+
+  it('a mute releases the subscription with flush, and the answer that comes after is still shared although the capture is paused', () => {
+    const t = rig({ whisper: true });
+    t.mux.open.add(BOB);
+    t.env.peers = [BOB];
+    t.controller.startLocal('it-IT', { engine: 'whisper' });
+    micEvent(t, false);
+    expect(t.whisper.subs[0]).toMatchObject({ active: false, flushed: true });
+    expect(t.view().capture).toBe('paused');
+    t.whisper.sayDrained('ultima frase');
+    expect(t.lines.map((l) => l.speech.text)).toEqual(['ultima frase']);
+    expect(t.mux.sent.map((s) => s.msg['text'])).toEqual(['ultima frase']);
+    // only that one answer
+    t.whisper.sayDrained('altro');
+    expect(t.lines).toHaveLength(1);
+  });
+
+  it('what a mute was still transcribing is not shown after the captions were stopped, left, or the room changed', () => {
+    for (const end of ['stop', 'exit', 'room'] as const) {
+      const t = rig({ whisper: true });
+      t.emit('room.joined', joined('room-1'));
+      t.controller.startLocal('it-IT', { engine: 'whisper' });
+      micEvent(t, false);
+      if (end === 'stop') t.controller.stopLocal();
+      else if (end === 'exit') t.bus.emit('room.exit', {} as never);
+      else t.emit('room.joined', joined('room-2'));
+      t.whisper.sayDrained('troppo tardi');
+      expect(t.lines).toEqual([]);
+    }
+  });
+
+  it('Web Speech is released with the same call and ignores the flush: the last interim is promoted as before', () => {
+    const t = rig({ whisper: true });
+    t.controller.startLocal('it-IT');
+    t.rec().result([['quasi finito', false]]);
+    micEvent(t, false);
+    expect(t.lines.at(-1)?.speech).toMatchObject({ text: 'quasi finito', final: true });
+    expect(t.rec().running).toBe(false);
+  });
+
+  it('only the user\'s start is a restart: the first subscription is, the one that resumes after an unmute is not', () => {
+    const t = rig({ whisper: true });
+    t.controller.startLocal('it-IT', { engine: 'whisper' });
+    micEvent(t, false);
+    micEvent(t, true);
+    expect(t.whisper.subs).toHaveLength(2);
+    expect(t.whisper.subs[0]?.options.restart).toBe(true);
+    expect('restart' in (t.whisper.subs[1]?.options ?? {})).toBe(false);
+    // accepting a request is an explicit start too
+    const u = rig({ whisper: true });
+    u.emit('caption.request_start', asked('en-US', 'whisper'), BOB);
+    u.controller.accept();
+    expect(u.whisper.subs[0]?.options.restart).toBe(true);
   });
 });

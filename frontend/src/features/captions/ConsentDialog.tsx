@@ -4,6 +4,7 @@ import { getCaptions } from '../../app/services';
 import { useI18n } from '../../i18n/react';
 import { useCollabStore } from '../../store/collabStore';
 import { usePeersStore } from '../../store/peersStore';
+import { useRoomStore } from '../../store/roomStore';
 import { Button } from '../../ui/Button';
 import { Dialog } from '../../ui/Dialog';
 import { announce } from '../../ui/announcer';
@@ -32,7 +33,10 @@ function ConsentContent() {
   const [error, setError] = useState<string | null>(null);
   const langTag = c.lang ?? '';
   const langName = api.languages(language).find((l) => l.tag.toLowerCase() === langTag.toLowerCase())?.label ?? langTag;
-  const canAccept = c.engine === 'webspeech' && api.supported();
+  useRoomStore((s) => s.clavis.enabled); // the key can arrive while the request is pending
+  const whisper = c.engine === 'whisper';
+  const sealed = whisper && api.e2ee();
+  const canAccept = whisper ? api.engines().whisper : c.engine === 'webspeech' && api.supported();
 
   const decline = (): void => {
     getCaptions().decline();
@@ -54,10 +58,17 @@ function ConsentContent() {
       role="alertdialog"
       size="sm"
       title={t('Turn on live captions?', { ns: 'dialogs' })}
-      description={t('{{name}} asked for live captions in {{language}}. Your speech is recognised by your browser, which may send your voice to its own speech service; only the resulting text is shared with the room.', {
-        ns: 'dialogs',
-        vars: { name: who, language: langName },
-      })}
+      description={
+        whisper
+          ? t('{{name}} asked for live captions in {{language}}. Your voice is recorded in short pieces and sent to this server, which passes it to a speech-to-text service; only the resulting text is shared with the room.', {
+              ns: 'dialogs',
+              vars: { name: who, language: langName },
+            })
+          : t('{{name}} asked for live captions in {{language}}. Your speech is recognised by your browser, which may send your voice to its own speech service; only the resulting text is shared with the room.', {
+              ns: 'dialogs',
+              vars: { name: who, language: langName },
+            })
+      }
       closeLabel={t('Close', { ns: 'buttons' })}
       initialFocusRef={declineRef}
       onClose={decline}
@@ -79,7 +90,8 @@ function ConsentContent() {
         </div>
       }
     >
-      {!canAccept && <p className="ae-captions-dialog__text">{t('This browser cannot caption your voice with this engine.', { ns: 'dialogs' })}</p>}
+      {sealed && <p className="ae-captions-dialog__text">{t('Server transcription is off in end-to-end encrypted rooms: its audio would reach the server unencrypted.', { ns: 'dialogs' })}</p>}
+      {!canAccept && !sealed && <p className="ae-captions-dialog__text">{t('This browser cannot caption your voice with this engine.', { ns: 'dialogs' })}</p>}
       {micOff && <p className="ae-captions-dialog__text">{t('Your microphone is off: nothing is captioned until you turn it on.', { ns: 'dialogs' })}</p>}
       {error !== null && (
         <p className="ae-captions-dialog__error" role="alert">

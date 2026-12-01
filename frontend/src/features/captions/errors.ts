@@ -9,6 +9,8 @@ export function refusalText(i18n: Pick<UseI18n, 't' | 'translateError'>, code: C
       return t('This browser cannot recognise speech, so it cannot caption your voice.', { ns: 'dialogs' });
     case 'engine_unavailable':
       return t('This recognition engine is not available in this browser.', { ns: 'dialogs' });
+    case 'engine_e2ee':
+      return t('Server transcription is off in end-to-end encrypted rooms: its audio would reach the server unencrypted.', { ns: 'dialogs' });
     case 'invalid_language':
       return t('Choose a language from the list.', { ns: 'dialogs' });
     case 'forbidden':

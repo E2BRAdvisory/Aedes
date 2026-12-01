@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createEventBus, type EventBus } from '../core/events/EventBus';
 import { FakeRecognizer, FakeRecognizerCtor } from '../core/speech/testing';
-import { SpeechEngine, getSpeechEngine, setSpeechEngine } from '../core/speech/SpeechEngine';
+import { SpeechEngine, getSpeechEngine, setSpeechEngine, type SpeechSource } from '../core/speech/SpeechEngine';
 import { FakeClock } from '../core/webrtc/testing/FakePeerConnection';
 import { bindStores } from '../store/bindings';
 import { collabStore } from '../store/collabStore';
@@ -11,7 +11,7 @@ import { mediaStore } from '../store/mediaStore';
 import { peersStore } from '../store/peersStore';
 import { roomStore } from '../store/roomStore';
 import { joined, peerInfo, srv } from '../store/testing';
-import { buildCaptions, getCaptions, getSharedSpeechEngine, saveCaptionsFile, setCaptions, type CaptionsHandle } from './services';
+import { buildCaptions, clavisService, getCaptions, getSharedSpeechEngine, saveCaptionsFile, setCaptions, type CaptionsHandle } from './services';
 
 const ME = '0190a5c2-7e00-7000-8000-00000000f001';
 const BOB = '0190a5c2-7e00-7000-8000-00000000f002';
@@ -284,5 +284,90 @@ describe('saveCaptionsFile', () => {
     expect(names).toEqual(['captions-r.txt']);
     expect((blob as unknown as Blob).type).toBe('text/plain;charset=utf-8');
     expect(await (blob as unknown as Blob).text()).toBe('Ada: hi\n');
+  });
+});
+
+describe('Whisper and the room key, with the real key state (P5-T15)', () => {
+  const KEY = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
+  const ROOM = 'ae-room-1';
+  const features = { webSpeech: true, whisper: { enabled: true, segmentSeconds: 3 } };
+  interface Live {
+    active: boolean;
+    flushed: boolean;
+  }
+  const subs: Live[] = [];
+  const whisper: SpeechSource = {
+    supported: true,
+    subscribe: () => {
+      const entry: Live = { active: true, flushed: false };
+      subs.push(entry);
+      return {
+        get active() {
+          return entry.active;
+        },
+        setLanguage: () => undefined,
+        release: (o) => {
+          entry.active = false;
+          entry.flushed = o?.flush === true;
+        },
+      };
+    },
+  };
+  const buildWithWhisper = (): CaptionsHandle => {
+    const engine = new SpeechEngine({ recognizer: FakeRecognizerCtor, clock });
+    handle = buildCaptions({ bus, mux, client: client as never, engine, whisper, clock });
+    setCaptions(handle.api);
+    return handle;
+  };
+  beforeEach(() => {
+    subs.length = 0;
+    roomStore.setState({ serverInfo: { features: { captions: features } } as never });
+    window.history.replaceState(null, '', '/join/' + ROOM);
+  });
+  afterEach(() => {
+    clavisService.reset({ forget: true });
+    roomStore.setState({ serverInfo: null });
+  });
+
+  it('is on offer without a key', () => {
+    const h = buildWithWhisper();
+    expect(h.api.e2ee()).toBe(false);
+    expect(h.api.engines().whisper).toBe(true);
+    expect(h.api.startLocal('it-IT', { engine: 'whisper' })).toEqual({ ok: true });
+  });
+
+  it.each(['pending', 'error'] as const)('is not offered nor accepted while the key is %s (the room expects one)', async (status) => {
+    if (status === 'error') vi.spyOn(crypto.subtle, 'importKey').mockRejectedValue(new Error('no webcrypto'));
+    window.history.replaceState(null, '', '/join/' + ROOM + '#clavis=' + KEY);
+    await clavisService.capture(ROOM);
+    expect(clavisService.getSnapshot().status).toBe(status);
+    const h = buildWithWhisper();
+    expect(h.api.e2ee()).toBe(true);
+    expect(h.api.engines().whisper).toBe(false);
+    expect(h.api.startLocal('it-IT', { engine: 'whisper' })).toEqual({ ok: false, code: 'engine_e2ee' });
+    expect(subs).toHaveLength(0);
+    expect(h.api.startLocal('it-IT')).toEqual({ ok: true }); // Web Speech: its text is sealed by the relay codec
+  });
+
+  it('a key that turns on while Whisper captures stops the capture', async () => {
+    const h = buildWithWhisper();
+    expect(h.api.startLocal('it-IT', { engine: 'whisper' })).toEqual({ ok: true });
+    expect(captions().capture).toBe('listening');
+    window.history.replaceState(null, '', '/join/' + ROOM + '#clavis=' + KEY);
+    await clavisService.capture(ROOM); // the room now expects a key
+    clavisService.installRelayCodec({ setRelayCodec: () => undefined }); // ... and it turns on
+    expect(captions().capture).toBe('off');
+    expect(subs[0]).toMatchObject({ active: false, flushed: false });
+  });
+
+  it('the subscription to the key is gone with the engine', async () => {
+    const h = buildWithWhisper();
+    h.api.startLocal('it-IT', { engine: 'whisper' });
+    h.dispose();
+    handle = null;
+    window.history.replaceState(null, '', '/join/' + ROOM + '#clavis=' + KEY);
+    await clavisService.capture(ROOM);
+    clavisService.installRelayCodec({ setRelayCodec: () => undefined });
+    expect(sent).toEqual([]); // (no consent answer, nothing: the controller was already gone)
   });
 });

@@ -6,6 +6,7 @@ import { setCaptions } from '../../app/services';
 import { resetI18n } from '../../i18n';
 import { collabStore } from '../../store/collabStore';
 import { peersStore } from '../../store/peersStore';
+import { roomStore } from '../../store/roomStore';
 import { peerInfo } from '../../store/testing';
 import { CaptionsConsentDialog } from './ConsentDialog';
 import { ME, fakeCaptions, resetCaptionsState, type FakeCaptions } from './testing';
@@ -118,5 +119,79 @@ describe('CaptionsConsentDialog', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Decline' }));
     expect(api.calls).toEqual([]);
     expect(next.calls).toEqual([{ name: 'decline', args: [] }]);
+  });
+});
+
+describe('CaptionsConsentDialog: a Whisper request', () => {
+  it('says that the voice goes to this server, and Allow is offered when this browser can record', async () => {
+    api.whisperNow = true;
+    ask({ engine: 'whisper' });
+    render(<CaptionsConsentDialog />);
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog.textContent).toContain('sent to this server');
+    expect(dialog.textContent).not.toContain('its own speech service');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Allow' }));
+    expect(api.calls).toEqual([{ name: 'accept', args: [{}] }]);
+  });
+
+  it('a browser that cannot serve Whisper can only decline', () => {
+    api.whisperNow = false;
+    ask({ engine: 'whisper' });
+    render(<CaptionsConsentDialog />);
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+    expect(screen.getByText('This browser cannot caption your voice with this engine.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Decline' })).toBeTruthy();
+  });
+
+  it('Whisper does not need a recogniser in the browser', () => {
+    api.supportedNow = false;
+    api.whisperNow = true;
+    ask({ engine: 'whisper' });
+    render(<CaptionsConsentDialog />);
+    expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy();
+  });
+
+  it('a Web Speech request in a browser with Whisper but no recogniser still cannot be accepted', () => {
+    api.supportedNow = false;
+    api.whisperNow = true;
+    ask({ engine: 'webspeech' });
+    render(<CaptionsConsentDialog />);
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+  });
+});
+
+describe('CaptionsConsentDialog: a Whisper request in a sealed room', () => {
+  it('cannot be allowed: the reason is given, Decline is the only button, and declining answers the requester', async () => {
+    api.whisperNow = false;
+    api.e2eeNow = true;
+    ask({ engine: 'whisper' });
+    render(<CaptionsConsentDialog />);
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+    expect(screen.getByText('Server transcription is off in end-to-end encrypted rooms: its audio would reach the server unencrypted.')).toBeTruthy();
+    expect(screen.queryByText('This browser cannot caption your voice with this engine.')).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Decline' }));
+    expect(api.calls).toEqual([{ name: 'decline', args: [] }]);
+  });
+
+  it('a Web Speech request is not affected by the key', () => {
+    api.e2eeNow = true;
+    ask({ engine: 'webspeech' });
+    render(<CaptionsConsentDialog />);
+    expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy();
+    expect(screen.queryByText('Server transcription is off in end-to-end encrypted rooms: its audio would reach the server unencrypted.')).toBeNull();
+  });
+
+  it('the key arriving while the request is pending takes Allow away', () => {
+    api.whisperNow = true;
+    ask({ engine: 'whisper' });
+    render(<CaptionsConsentDialog />);
+    expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy();
+    api.whisperNow = false;
+    api.e2eeNow = true;
+    act(() => {
+      roomStore.getState().setClavis({ enabled: true, fingerprint: 'aaaa bbbb cccc dddd' });
+    });
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+    expect(screen.getByText('Server transcription is off in end-to-end encrypted rooms: its audio would reach the server unencrypted.')).toBeTruthy();
   });
 });
