@@ -16,7 +16,7 @@ import "time"
 //	room.breakout.enabled      on: parity-matrix features that contact no third party and expose nothing beyond the room
 //	room.ban_enabled           on: bans are a P0 moderation feature ([01] 7.1), bans_max 500 is spec'd
 //	room.max_active_rooms      0 = unlimited: a cap needs an operator decision
-//	room.whiteboard.max_objects 2000: bounded by the spec'd 16 MiB per-room byte budget
+//	room.whiteboard.max_objects 5000: the protocol quota of [02] 1.5 (WbObjectsMax); the spec'd 16 MiB per-room byte budget is enforced by the hub separately
 //	api.enabled                on: P1-T17 verifies the API with the dev key
 //	webhook.events             join, disconnect: the payloads kept compatible ([04])
 //	geoip.timeout, cache_ttl   3 s / 24 h: lookups never block a join ([01] 3.x)
@@ -66,7 +66,7 @@ func Default() *Config {
 			Breakout:             BreakoutConfig{Enabled: true, MaxRooms: 20, MaxMinutes: 240}, // [01] 6.3; [02] session.welcome example: features.breakout true, limits.breakoutMaxRooms 20
 			Annotations:          AnnotationsConfig{MaxShapes: 500, MaxTexts: 200},
 			Whiteboard: WhiteboardConfig{
-				MaxObjects:     2000,
+				MaxObjects:     5000,
 				MaxObjectBytes: 512 << 10,
 				MaxBytes:       16 << 20,
 			},

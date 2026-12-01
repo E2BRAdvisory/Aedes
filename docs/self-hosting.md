@@ -32,7 +32,10 @@ carries nothing. Aedes keeps all room state in memory: there is no database to b
 configuration file and the two secrets.
 
 A full mesh sends N-1 copies of every stream from each browser. Plan for rooms of 4 to 8 people; `room.max_participants`
-defaults to 8.
+defaults to 8 and cannot be set above 64 (the room snapshot every joiner receives must fit one 1 MiB frame; a value
+above 64 is refused at start-up). `room.ban_by_ip` and `room.noise_suppression_default` are accepted but not applied yet (the server warns at start-up when
+they are set). `room.polls.*` and `room.whiteboard.*` lower the quotas of the protocol (20 polls of up to 10 options, 5000
+whiteboard objects of up to 512 KiB, 16 MiB per board); the defaults are the protocol quotas (`room.whiteboard.max_objects: 5000`), and `0` or a larger value is the protocol quota too.
 
 ## Quick start with Docker Compose
 
@@ -89,9 +92,12 @@ docker compose -f docker/docker-compose.yml ps    # both services "healthy"
 
 Open `http://localhost:3000`, create a room, and join it from a second browser window.
 
-> **Current development releases:** the WebSocket signaling endpoint (`/ws`) is not wired into the server yet (see
-> "Not yet available" in [CHANGELOG.md](../CHANGELOG.md)). The stack starts and serves the web app, the REST API and
-> TURN, but joining a room does not work until that lands.
+> **Shutdown:** on SIGTERM the server stops accepting WebSocket upgrades and connect tokens (503 with `Retry-After: 2`,
+> `/readyz` 503), tells every participant to reconnect (`session.shutdown`, a random delay of 1 to 5 seconds per
+> connection), closes the sockets one second later (4010), then drains HTTP and flushes the webhook queue. The whole
+> sequence is bound by `server.shutdown_timeout` (10 s by default; the rooms get 6/10 of it, the HTTP drain what is left
+> of 9/10). Below `server.shutdown_timeout: 2.5s` the server warns at start-up: the rooms' share is then too short for
+> the full one-second wait before the close, which is shortened to fit.
 
 Useful afterwards:
 
@@ -310,8 +316,7 @@ The AI gateway talks to any OpenAI-compatible endpoint. Provider keys stay on th
 returns them); with `ai.byok.enabled` a user may send their own key, which is used for that single request and never
 stored or logged. Outgoing requests to user-supplied addresses are checked against private and internal ranges. The REST
 endpoints of the gateway (`/api/v1/ai/*`) and the GIF search proxy (`/api/v1/gif/*`, with `gif.enabled` and a KLIPY key)
-accept only the room token of a participant who is in a room, so no client can call them until room joining works:
-see "Not yet available" in the changelog.
+accept only the room token of a participant who is in a room (the `apiToken` of `room.joined`).
 
 Health and metrics: `/healthz` (liveness) and `/readyz` (readiness, also reports a failed configuration reload) are
 public. Prometheus metrics at `/metrics` are off until `observability.metrics.enabled: true`; put them on their own

@@ -118,6 +118,8 @@ func TestValidateRules(t *testing.T) {
 		{"geoip enabled needs a template", func(c *Config) { c.GeoIP.Enabled = true }, "geoip.url_template"},
 		{"force relay without turn", func(c *Config) { c.TURN.ForceRelay = true }, "turn.force_relay"},
 		{"max participants zero", func(c *Config) { c.Room.MaxParticipants = 0 }, "room.max_participants"},
+		{"max participants at the ceiling", func(c *Config) { c.Room.MaxParticipants = MaxParticipantsCeiling }, ""},
+		{"max participants above the ceiling", func(c *Config) { c.Room.MaxParticipants = MaxParticipantsCeiling + 1 }, "room.max_participants"},
 		{"idle ttl zero", func(c *Config) { c.Room.IdleTTL = 0 }, "room.idle_ttl"},
 		{"hub queue tiny", func(c *Config) { c.Room.HubQueue = 1 }, "room.hub_queue"},
 		{"whiteboard object above budget", func(c *Config) { c.Room.Whiteboard.MaxObjectBytes = c.Room.Whiteboard.MaxBytes + 1 }, "room.whiteboard.max_object_bytes"},
@@ -387,6 +389,52 @@ func TestValidateButtonsShapeMatchesButtonsResponse(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("buttons group %q missing", g)
+		}
+	}
+}
+
+// The ceiling of room.max_participants is the number that backend/internal/room/joined_budget_test.go measures
+// (the worst-case room.joined of that many members must still fit the outbound frame): raising the one without
+// the other is a mistake, so the constant is pinned here and named in the test of the room package.
+func TestRoomMaxParticipantsCeilingMatchesTheJoinedBudget(t *testing.T) {
+	if MaxParticipantsCeiling != 64 {
+		t.Fatalf("MaxParticipantsCeiling = %d: the room.joined budget test measures 64 members; re-measure it (TestRoomJoinedWorstCaseStaysUnderTheOutboundLimit) before changing this", MaxParticipantsCeiling)
+	}
+	for _, n := range []int{MaxParticipantsCeiling, MaxParticipantsCeiling + 1} {
+		c := validConfig(t)
+		c.Room.MaxParticipants = n
+		err := Validate(c)
+		if (n > MaxParticipantsCeiling) != (err != nil) {
+			t.Fatalf("room.max_participants %d: err = %v", n, err)
+		}
+	}
+}
+
+// Values that 1.13.0 accepted still start the server: the polls and whiteboard keys keep their wide ranges and the hub
+// brings a larger value back to the quota of the protocol.
+func TestValidateKeepsTheRangesOfTheQuotaKeys(t *testing.T) {
+	c := validConfig(t)
+	c.Room.Polls.Max = 1000
+	c.Room.Whiteboard = WhiteboardConfig{MaxObjects: 10000, MaxObjectBytes: 1 << 20, MaxBytes: 64 << 20}
+	if err := Validate(c); err != nil {
+		t.Fatalf("a configuration valid in 1.13.0 must still load: %v", err)
+	}
+}
+
+// A shutdown timeout under the point where the hubs cannot wait the flush warns, and still loads.
+func TestValidateWarnsOnAShortShutdownTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		d    time.Duration
+		warn bool
+	}{{ShutdownTimeoutFullFlush - time.Millisecond, true}, {ShutdownTimeoutFullFlush, false}, {10 * time.Second, false}} {
+		c := validConfig(t)
+		c.Server.ShutdownTimeout = Duration(tc.d)
+		errs, warns := validate(c)
+		if len(errs) != 0 {
+			t.Fatalf("%v: errors %v", tc.d, errs)
+		}
+		if got := hasWarning(warns, LevelWarn, "server.shutdown_timeout", "shortened"); got != tc.warn {
+			t.Errorf("shutdown_timeout %v: warning = %v, want %v", tc.d, got, tc.warn)
 		}
 	}
 }

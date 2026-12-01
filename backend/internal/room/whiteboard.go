@@ -698,12 +698,12 @@ func (c WbUpsertCmd) exec(h *hub) {
 	case c.ObjectID == "" || n == 0 || !wbIsObject(c.Object):
 		h.refuse(&c.MemberCmd, errWbBadObject)
 		return
-	case n > protocol.WbObjectMaxBytes:
+	case n > quota(h.cfg.WbObjectBytesMax, protocol.WbObjectMaxBytes): // room.whiteboard.max_object_bytes
 		h.refuse(&c.MemberCmd, errWbTooLarge)
 		return
 	}
 	prev := b.objs[c.ObjectID]
-	if prev == nil && len(b.objs) >= protocol.WbObjectsMax {
+	if prev == nil && len(b.objs) >= quota(h.cfg.WbObjectsMax, protocol.WbObjectsMax) { // room.whiteboard.max_objects
 		h.refuse(&c.MemberCmd, errWbObjectLimit)
 		return
 	}
@@ -711,7 +711,7 @@ func (c WbUpsertCmd) exec(h *hub) {
 	if prev != nil {
 		total -= prev.size
 	}
-	if total > protocol.WbRoomMaxBytes {
+	if total > quota(h.cfg.WbRoomBytesMax, protocol.WbRoomMaxBytes) { // room.whiteboard.max_bytes
 		h.refuse(&c.MemberCmd, errWbFull)
 		return
 	}

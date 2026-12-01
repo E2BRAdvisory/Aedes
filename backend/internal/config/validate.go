@@ -117,7 +117,22 @@ func (v *validator) unsupported(c *Config) {
 	if c.AI.HotReloadPollSeconds != d.AI.HotReloadPollSeconds {
 		v.warnf("ai.hot_reload_poll_seconds", "%s", msg)
 	}
+	// Read by nobody: a ban is keyed by the install id and the verified identity (room.ban_by_ip is for a later
+	// release), and the noise-suppression default is a client setting the server does not announce yet.
+	if c.Room.BanByIP != d.Room.BanByIP {
+		v.warnf("room.ban_by_ip", "%s", msg)
+	}
+	if c.Room.NoiseSuppressionDefault != d.Room.NoiseSuppressionDefault {
+		v.warnf("room.noise_suppression_default", "%s", msg)
+	}
 }
+
+// ShutdownTimeoutFullFlush is the smallest server.shutdown_timeout at which the hubs (6/10 of it, cmd/server shutdown.go)
+// can wait the 1 s flush of [02] 4.8 and keep a margin of half a second. Below it the flush is shortened and Load warns.
+const ShutdownTimeoutFullFlush = 2500 * time.Millisecond
+
+// MaxParticipantsCeiling is the highest room.max_participants Load accepts (see validator.room).
+const MaxParticipantsCeiling = 64
 
 // Validate runs the validation rules on a configuration built in code (tests, tools).
 // Load already calls it.
@@ -149,6 +164,8 @@ func (v *validator) server(c *Config) {
 	v.addrList("server.trusted_proxies", s.TrustedProxies)
 	if s.ShutdownTimeout <= 0 {
 		v.errorf("server.shutdown_timeout", "must be positive")
+	} else if s.ShutdownTimeout.Std() < ShutdownTimeoutFullFlush {
+		v.warnf("server.shutdown_timeout", "below %s the rooms (6/10 of it) cannot wait the full 1 s between session.shutdown and the close: the wait is shortened, and reconnecting clients get less time to be told", ShutdownTimeoutFullFlush)
 	}
 }
 
@@ -373,7 +390,11 @@ func (v *validator) turn(c *Config) {
 
 func (v *validator) room(c *Config) {
 	r := &c.Room
-	v.intRange("room.max_participants", r.MaxParticipants, 1, 64)
+	// 64 is a hard ceiling, not a taste: the worst-case room.joined of a room of 64 members (every feature at its
+	// limit, backend/internal/room/joined_budget_test.go TestRoomJoinedWorstCaseStaysUnderTheOutboundLimit) still fits
+	// the 1 MiB outbound frame with the margin that test asserts, and the snapshot grows with the member count.
+	// TestRoomMaxParticipantsCeilingMatchesTheJoinedBudget pins the number.
+	v.intRange("room.max_participants", r.MaxParticipants, 1, MaxParticipantsCeiling)
 	if r.MaxParticipants > 8 {
 		v.warnf("room.max_participants", "%d exceeds the practical full-mesh limit of 8; uplink grows with N-1 streams per client", r.MaxParticipants)
 	}
@@ -384,12 +405,13 @@ func (v *validator) room(c *Config) {
 	v.nonNegative("room.max_duration", r.MaxDuration)
 	v.intRange("room.bans_max", r.BansMax, 0, 100_000)
 	v.intRange("room.hub_queue", r.HubQueue, 16, 1<<20)
-	v.intRange("room.polls.max", r.Polls.Max, 0, 1000)
+	v.intRange("room.polls.max", r.Polls.Max, 0, 1000)              // 0 is the quota of the protocol (20); a larger value is brought back to it by the hub
 	v.intRange("room.polls.options_max", r.Polls.OptionsMax, 2, 10) // [02] 5.15: 2..10 options
 	v.intRange("room.breakout.max_rooms", r.Breakout.MaxRooms, 1, 200)
 	v.intRange("room.breakout.max_minutes", r.Breakout.MaxMinutes, 1, 24*60)
 	v.intRange("room.annotations.max_shapes", r.Annotations.MaxShapes, 1, 100_000)
 	v.intRange("room.annotations.max_texts", r.Annotations.MaxTexts, 1, 100_000)
+	// Larger values than the protocol quotas (5000 objects, 512 KiB, 16 MiB) are accepted and brought back to them by the hub.
 	v.intRange("room.whiteboard.max_objects", r.Whiteboard.MaxObjects, 1, 1_000_000)
 	v.intRange("room.whiteboard.max_object_bytes", r.Whiteboard.MaxObjectBytes, 1024, 1<<30)
 	v.intRange("room.whiteboard.max_bytes", r.Whiteboard.MaxBytes, 1024, 1<<31-1)

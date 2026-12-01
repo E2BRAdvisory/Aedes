@@ -136,7 +136,7 @@ func (r AIRunRequest) GoString() string { return r.String() }
 
 // LogValue implements slog.LogValuer.
 func (r AIRunRequest) LogValue() slog.Value {
-	return slog.GroupValue(slog.String("request", r.RequestID), slog.String("room", string(r.RoomID)),
+	return slog.GroupValue(slog.String("request", r.RequestID), slog.String("room_id", string(r.RoomID)),
 		slog.String("provider", r.ProviderID), slog.String("model", r.Model),
 		slog.Int("excerpt", len(r.Excerpt)), slog.Int("context", len(r.Context)))
 }

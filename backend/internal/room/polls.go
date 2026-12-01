@@ -493,6 +493,8 @@ var (
 	errPollLimit    = &protocol.ErrorBody{Code: protocol.CodePollLimitReached, Message: "too many polls in this room"}
 	errPollOption   = &protocol.ErrorBody{Code: protocol.CodePollInvalidOption, Message: "option out of range", Field: "/payload/option"}
 	errPollVoters   = &protocol.ErrorBody{Code: protocol.CodePollLimitReached, Message: "too many voters in this poll", Field: "/payload/pollId"}
+	// errPollOptions is room.polls.options_max of the operator (the protocol maximum is the router's check).
+	errPollOptions = &protocol.ErrorBody{Code: protocol.CodeProtocolInvalidPayload, Message: "too many options for this server", Field: "/payload/options"}
 
 	errPollFrameTooLarge = errors.New("poll frame over the outbound cap")
 )
@@ -527,8 +529,12 @@ func (c PollCreateCmd) exec(h *hub) {
 		h.refuse(&c.MemberCmd, &body)
 		return
 	}
+	if len(req.Options) > quota(h.cfg.PollOptionsMax, protocol.PollOptionsMax) { // room.polls.options_max
+		h.refuse(&c.MemberCmd, errPollOptions)
+		return
+	}
 	ps := h.pollsState()
-	if len(ps.list) >= protocol.PollsPerRoomMax {
+	if len(ps.list) >= quota(h.cfg.PollsMax, protocol.PollsPerRoomMax) { // room.polls.max
 		h.refuse(&c.MemberCmd, errPollLimit)
 		return
 	}

@@ -208,7 +208,7 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 		aiPol:      m.deps.AIPolicy,
 		ai:         m.deps.AI,
 		metrics:    m.deps.Metrics,
-		log:        m.deps.Logger.With("room", string(id)),
+		log:        m.deps.Logger.With("room_id", string(id)), // logging.KeyRoomID: the key that log.hash_room_ids hashes (room cannot import logging)
 		newID:      m.deps.NewID,
 		onDone:     m.hubDone,
 		canRebuild: func() bool { return !m.closing.Load() && m.ctx.Err() == nil },
@@ -463,7 +463,7 @@ func (h *hub) addPeer(p peer) {
 	}
 	h.st.peers[p.id] = &p
 	h.publishMembers()
-	h.emit(PeerJoined{eventBase: h.base(), Peer: p.id, Session: p.session})
+	h.emit(PeerJoined{eventBase: h.base(), Peer: p.id, Session: p.session, Member: p.memberInfo()})
 }
 
 // removePeer ends a membership: exactly one PeerLeft per peer.

@@ -76,6 +76,12 @@ type PeerJoined struct {
 	eventBase
 	Peer    PeerID
 	Session SessionID
+	// Member is the profile of the peer as the join committed it (an immutable copy, private data
+	// included: address, install id). The consumers of the event (webhook `join`, first-join email,
+	// geo lookup) read it from here and not from RoomManager.Member, because the event reaches them
+	// asynchronously and a peer that has already left is gone from the member snapshot. It must never
+	// be put on the wire.
+	Member MemberInfo
 }
 
 // EventName implements Event.

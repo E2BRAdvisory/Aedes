@@ -115,7 +115,7 @@ room:
   polls: {max: 20, options_max: 10}
   breakout: {enabled: true, max_rooms: 20, max_minutes: 240}
   annotations: {max_shapes: 500, max_texts: 200}
-  whiteboard: {max_objects: 2000, max_object_bytes: 524288, max_bytes: 16777216}
+  whiteboard: {max_objects: 5000, max_object_bytes: 524288, max_bytes: 16777216}
 
 signaling:
   ping_interval: 15s

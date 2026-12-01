@@ -5,7 +5,7 @@ import "testing"
 // Keys the schema carries but nothing reads yet warn when they differ from the default, and
 // stay silent at the default.
 func TestUnsupportedKeysWarnOnlyWhenSet(t *testing.T) {
-	keys := []string{"auth.oidc.allowed_redirect_hosts", "turn.realm", "ai.hot_reload_poll_seconds"}
+	keys := []string{"auth.oidc.allowed_redirect_hosts", "turn.realm", "ai.hot_reload_poll_seconds", "room.ban_by_ip", "room.noise_suppression_default"}
 	for _, tc := range []struct {
 		name string
 		yaml string
@@ -15,6 +15,8 @@ func TestUnsupportedKeysWarnOnlyWhenSet(t *testing.T) {
 		{"redirect hosts", "auth:\n  oidc:\n    allowed_redirect_hosts: [meet.example.com]\n", "auth.oidc.allowed_redirect_hosts"},
 		{"realm", "turn:\n  realm: example.com\n", "turn.realm"},
 		{"poll seconds", "ai:\n  hot_reload_poll_seconds: 30\n", "ai.hot_reload_poll_seconds"},
+		{"ban by ip", "room:\n  ban_by_ip: true\n", "room.ban_by_ip"},
+		{"noise suppression default", "room:\n  noise_suppression_default: true\n", "room.noise_suppression_default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeFile(t, "config.yaml", tc.yaml)

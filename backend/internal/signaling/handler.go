@@ -118,6 +118,11 @@ type Options struct {
 	// WSLimits is ratelimit.ws: the per-connection byte bucket and the abuse threshold.
 	// A zero field takes the default of 02 (512 KiB/s, burst 8 MiB, 100 violations in 60 s).
 	WSLimits config.WSRateLimits
+	// OnTicketAccepted, when set, is called once per upgrade whose connect ticket was valid, with the client
+	// address, before the handshake starts (cmd/server warms the geo-IP cache with it). It runs on the
+	// goroutine of the connection and MUST NOT block. It is not called for a refused ticket, so an
+	// unauthenticated caller cannot make the server do work through it.
+	OnTicketAccepted func(ip netip.Addr)
 
 	// Clock drives every timer (handshake, idle, grace, heartbeat); nil = room.RealClock.
 	Clock room.Clock
@@ -346,6 +351,9 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request) {
 		h.log.InfoContext(connCtx, "signaling: connect ticket refused", logging.ErrCode(protocol.CodeOf(terr)))
 		c.closeDirect(protocol.CloseAuthFailed, "auth_failed")
 		return
+	}
+	if h.opts.OnTicketAccepted != nil {
+		h.opts.OnTicketAccepted(ip)
 	}
 	h.run(connCtx, c, ident)
 }
@@ -850,12 +858,17 @@ func (h *Handler) Shutdown(ctx context.Context) error {
 	}
 	h.mu.Unlock()
 
+	// The members of a room were told by their hub (the manager shuts down first, P2-T26) and are closing: for them
+	// the send fails and there is nothing to wait for. The flush wait is for the connections that could be told.
+	told := 0
 	for _, c := range conns {
-		h.send(c, "session.shutdown", "", protocol.SessionShutdown{
+		if h.send(c, "session.shutdown", "", protocol.SessionShutdown{
 			Reason: "restart", Message: "server restarting", ReconnectAfterMs: reconnectJitterMs(),
-		})
+		}) {
+			told++
+		}
 	}
-	if len(conns) > 0 {
+	if told > 0 {
 		flushed := make(chan struct{})
 		t := h.clock.AfterFunc(ShutdownFlush, func() { close(flushed) })
 		select {

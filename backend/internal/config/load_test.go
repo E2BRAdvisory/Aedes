@@ -96,11 +96,11 @@ func TestLoadFullFixture(t *testing.T) {
 			t.Errorf("section %s not loaded as written in full.yaml", c.name)
 		}
 	}
-	// full.yaml sets every key, including the two the code does not read yet: those, and
+	// full.yaml sets every key, including the ones the code does not read yet: those, and
 	// only those, warn (see TestUnsupportedKeysWarnOnlyWhenSet).
 	for _, w := range warns {
 		unsupported := strings.Contains(w.Msg, "not yet supported") &&
-			(w.Key == "auth.oidc.allowed_redirect_hosts" || w.Key == "turn.realm")
+			(w.Key == "auth.oidc.allowed_redirect_hosts" || w.Key == "turn.realm" || w.Key == "room.ban_by_ip")
 		if w.Level == LevelWarn && !unsupported {
 			t.Errorf("unexpected warning for a clean config: %s", w)
 		}
@@ -527,6 +527,7 @@ func TestLoadDefaultsFollowSpec(t *testing.T) {
 		{"room.annotations.max_texts", cfg.Room.Annotations.MaxTexts, 200, "[01] 6.3"},
 		{"room.whiteboard.max_bytes", cfg.Room.Whiteboard.MaxBytes, 16 << 20, "[01] RK-4"},
 		{"room.whiteboard.max_object_bytes", cfg.Room.Whiteboard.MaxObjectBytes, 524288, "[02] 1.5 (maxWbObjectBytes)"},
+		{"room.whiteboard.max_objects", cfg.Room.Whiteboard.MaxObjects, 5000, "[02] 1.5 (WbObjectsMax)"},
 		{"signaling.ping_interval", cfg.Signaling.PingInterval, Duration(15 * time.Second), "[01] 3.5"},
 		{"signaling.pong_timeout", cfg.Signaling.PongTimeout, Duration(10 * time.Second), "[01] 3.5"},
 		{"signaling.write_timeout", cfg.Signaling.WriteTimeout, Duration(10 * time.Second), "[01] 3.5"},

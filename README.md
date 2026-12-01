@@ -37,8 +37,6 @@ sed -i.bak "s|^AEDES_AUTH_SECRET=.*|AEDES_AUTH_SECRET=$(openssl rand -hex 32)|; 
 docker compose -f docker/docker-compose.yml up -d --build
 # macOS or Windows (Docker Desktop): coturn cannot use host networking there
 docker compose -f docker/docker-compose.yml -f docker/docker-compose.desktop.yml up -d --build
-# until the signaling endpoint is wired (see "Not yet available" in CHANGELOG.md) the stack starts and serves the app,
-# the REST API and TURN, but joining a room does not work yet
 
 curl -sf http://127.0.0.1:3000/readyz
 ```

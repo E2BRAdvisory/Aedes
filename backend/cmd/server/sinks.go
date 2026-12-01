@@ -37,6 +37,9 @@ type namedSink struct {
 type fanoutSink struct {
 	sinks   []namedSink
 	onFault func(name string, recovered any)
+	// held, when set, keeps the profile of a PeerJoined event for as long as the consumers handle it
+	// (facts.go): the consumers are synchronous and only queue, so that is the whole delivery.
+	held *joinFacts
 }
 
 var _ room.EventSink = (*fanoutSink)(nil)
@@ -54,6 +57,12 @@ func newFanoutSink(onFault func(name string, recovered any), sinks ...namedSink)
 
 // Publish implements room.EventSink.
 func (f *fanoutSink) Publish(e room.Event) {
+	if f.held != nil {
+		if pj, ok := e.(room.PeerJoined); ok {
+			f.held.hold(pj)
+			defer f.held.release(pj)
+		}
+	}
 	for _, s := range f.sinks {
 		f.publishOne(s, e)
 	}

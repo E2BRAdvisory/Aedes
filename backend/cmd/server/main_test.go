@@ -339,9 +339,10 @@ func mainLifecycle(t *testing.T, bundle fstest.MapFS, marker string) {
 		if resp.StatusCode != http.StatusNotFound || jsonField(t, body, "code") != "api.not_found" {
 			t.Fatalf("unknown API path: %d %q", resp.StatusCode, body)
 		}
-		// /ws is the signaling endpoint of P2-T26: not registered yet, so a real 404.
-		if resp, _ = ts.get("/ws"); resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("/ws: %d", resp.StatusCode)
+		// /ws is the signaling endpoint (P2-T26): mounted, so a request without the headers of an upgrade (here: without
+		// an Origin) is refused by the handler with the error registry, not answered with the 404 of an unknown path.
+		if resp, body = ts.get("/ws"); resp.StatusCode != http.StatusForbidden || jsonField(t, body, "code") != "auth.forbidden" {
+			t.Fatalf("/ws: %d %q", resp.StatusCode, body)
 		}
 	})
 

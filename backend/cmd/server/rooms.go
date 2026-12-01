@@ -6,30 +6,40 @@ import (
 	"time"
 
 	"github.com/E2BRAdvisory/aedes/backend/internal/api"
+	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
+	"github.com/E2BRAdvisory/aedes/backend/internal/config"
+	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 	"github.com/E2BRAdvisory/aedes/backend/internal/room"
+	"github.com/E2BRAdvisory/aedes/backend/internal/turn"
 )
 
-// rooms.go wires the room package into the process (P2-T27): the RoomManager, built once in
-// newApp, and the adapter that exposes it to the REST handlers as an api.RoomDirectory.
-// The WebSocket side (/ws, the dispatcher, the shutdown order) belongs to P2-T26.
+// rooms.go wires the room package into the process: the RoomManager, built once in newApp (P2-T27), the mapping of
+// the configuration onto it (newRoomConfig) and of its collaborators (newRoomDeps, P2-T26), and the adapter that
+// exposes it to the REST handlers as an api.RoomDirectory. The WebSocket side is ws.go, the shutdown order
+// shutdown.go.
 
-// roomsCloseBudget bounds the closer that stops the manager when nothing stopped it before
-// (a start-up failure, a test). The graceful shutdown of the hubs, with its own budget and
-// before the HTTP drain, is P2-T26's; the manager's Shutdown is idempotent, so that this
-// closer is then a no-op.
+// roomsCloseBudget bounds the closer that stops the manager when nothing stopped it before (a start-up failure,
+// a test). The graceful shutdown, with its own budget and before the HTTP drain, is stopRealtime (shutdown.go);
+// the manager's Shutdown is idempotent, so that this closer is then a no-op.
 const roomsCloseBudget = 3 * time.Second
 
+// roomPasswordCost is the bcrypt cost of the room lock ([02] 5.3.4: cost 10, in a worker pool of its own so that a
+// burst of host logins cannot starve the joins and the other way round).
+const roomPasswordCost = 10
+
 // newRoomDeps is the one place where room.Deps is assembled. Every task that gives the hubs a
-// new collaborator adds its field here:
+// new collaborator adds its field here. A collaborator that is not built stays a nil interface (never a typed nil):
+// the room then refuses what needs it (fail closed), which is what the tests of this file pin.
 //
-//   - Turn: P2-T26 (the ICEIssuer adapter over *turn.Issuer: turn.Issuer.Issue takes a plain
-//     string peer id, so it does not satisfy room.TurnIssuer as it is). Until then room.joined
-//     carries an empty ICE server list; the REST credentials (GET /api/v1/turn/credentials)
-//     are not affected.
+//   - Turn: the adapter over *turn.Issuer (roomICE): room.joined.ice carries the servers and the transport
+//     policy (turn.force_relay) with credentials of the peer id.
+//   - Passwords, Attempts: the bcrypt pool of the room lock and the limiter of password guesses (keyed
+//     by address and room): without them a locked room refuses every join and a room cannot be locked.
 //   - AI, AIPolicy: the AIRunner adapter over internal/ai and the policy it derives from the live configuration
 //     (P3-T12, ai.go: a.ai is built before the manager).
 func newRoomDeps(a *app, logger *slog.Logger, tokens room.TokenService) room.Deps {
 	d := room.Deps{
+		Clock:   a.clock,          // nil: the real clock
 		Sink:    a.events,         // the fan-out: webhook, notify (and metrics) consume the real events
 		Metrics: a.metrics.Room(), // aedes_hub_panics_total, aedes_event_sink_dropped_total{sink="room"}, ...
 		Logger:  logger,
@@ -38,25 +48,107 @@ func newRoomDeps(a *app, logger *slog.Logger, tokens room.TokenService) room.Dep
 	if a.ai != nil { // a nil *RoomRunner inside the interface would not be nil
 		d.AI, d.AIPolicy = a.ai.runner, a.ai.runner.Policy
 	}
+	if a.ice != nil {
+		d.Turn = roomICE{a.ice}
+	}
+	if a.roomPool != nil {
+		d.Passwords = a.roomPool
+	}
+	if a.roomAttempts != nil {
+		d.Attempts = a.roomAttempts
+	}
 	return d
 }
 
-// newRoomConfig is the room.Config of the process. It is room.DefaultConfig for now: the
-// mapping of config.RoomConfig (idle_ttl, reaper_interval, max_active_rooms, hub_queue and
-// the flags AllowDuplicateNames, HideClientInfo, NoFirstJoinerPresenter, LobbyDefault) is
-// P2-T26's. The zero value of each flag is the default of the specification.
-func newRoomConfig() room.Config { return room.DefaultConfig() }
+// roomICE adapts *turn.Issuer to room.TurnIssuer and room.ICEIssuer: turn.Issuer takes a plain string peer id (depguard
+// keeps turn from importing room), and the whole ICEConfig, transport policy included, reaches room.joined through
+// ICE (room.ICEIssuer), so that turn.force_relay is honoured.
+type roomICE struct{ i *turn.Issuer }
+
+var (
+	_ room.TurnIssuer = roomICE{}
+	_ room.ICEIssuer  = roomICE{}
+)
+
+// Issue implements room.TurnIssuer.
+func (r roomICE) Issue(peer room.PeerID, now time.Time) ([]protocol.ICEServer, time.Time) {
+	return r.i.Issue(string(peer), now)
+}
+
+// ICE implements room.ICEIssuer.
+func (r roomICE) ICE(peer room.PeerID, now time.Time) protocol.ICEConfig {
+	cfg, _ := r.i.Config(string(peer), now, 0)
+	return cfg
+}
+
+// newRoomConfig maps room.* of the configuration onto room.Config (read once at start: the room keys are not
+// hot-reloadable). Every field of room.Config and every key of config.RoomConfig is accounted for:
+//
+//	room.Config                       <- config key
+//	MaxActiveRooms                    <- room.max_active_rooms
+//	IdleTTL, ReaperInterval           <- room.idle_ttl, room.reaper_interval
+//	HubQueue                          <- room.hub_queue
+//	AllowDuplicateNames               <- !room.unique_names
+//	HideClientInfo                    <- !room.expose_client_info
+//	NoFirstJoinerPresenter            <- !room.first_joiner_presenter
+//	LobbyDefault                      <- room.lobby_default
+//	NoHostReelection                  <- !room.host_reelection
+//	BansMax, NoBan                    <- room.bans_max, !room.ban_enabled
+//	AnnotationShapesMax/TextsMax      <- room.annotations.max_shapes / max_texts
+//	TimeLimit, MaxDuration            <- room.time_limit, room.max_duration
+//	SingleSessionPerIdentity          <- room.single_session_per_identity
+//	PollsMax, PollOptionsMax          <- room.polls.max, room.polls.options_max (0: the protocol quota; larger: brought back to it)
+//	WbObjectsMax, WbObjectBytesMax,   <- room.whiteboard.max_objects, max_object_bytes, max_bytes (same rule)
+//	WbRoomBytesMax
+//	ShutdownFlush                     <- 1 s of [02] 4.8, shortened when server.shutdown_timeout leaves the hubs less (shutdownFlushFor)
+//	(RoomLimits.MaxParticipants       <- room.max_participants, through the dispatcher: roomLimits)
+//
+// No key: EventQueue, PanicLimit, PanicWindow, SnapshotTimeout, LobbyMaxWait and CaptionLanguages keep the defaults
+// of the specification. No field reads: room.ban_by_ip and room.noise_suppression_default (config warns when they are
+// set, validator.unsupported), room.breakout.* (the breakout rooms map them where they are integrated).
+func newRoomConfig(cfg *config.Config) room.Config {
+	r := &cfg.Room
+	c := room.DefaultConfig()
+	c.MaxActiveRooms = r.MaxActiveRooms
+	c.IdleTTL, c.ReaperInterval = r.IdleTTL.Std(), r.ReaperInterval.Std()
+	c.HubQueue = r.HubQueue
+	c.AllowDuplicateNames = !r.UniqueNames
+	c.HideClientInfo = !r.ExposeClientInfo
+	c.NoFirstJoinerPresenter = !r.FirstJoinerPresenter
+	c.LobbyDefault = r.LobbyDefault
+	c.NoHostReelection = !r.HostReelection
+	c.BansMax, c.NoBan = r.BansMax, !r.BanEnabled
+	c.AnnotationShapesMax, c.AnnotationTextsMax = r.Annotations.MaxShapes, r.Annotations.MaxTexts
+	c.TimeLimit, c.MaxDuration = r.TimeLimit.Std(), r.MaxDuration.Std()
+	c.SingleSessionPerIdentity = r.SingleSessionPerIdentity
+	c.PollsMax, c.PollOptionsMax = r.Polls.Max, r.Polls.OptionsMax
+	c.WbObjectsMax, c.WbObjectBytesMax, c.WbRoomBytesMax = r.Whiteboard.MaxObjects, r.Whiteboard.MaxObjectBytes, r.Whiteboard.MaxBytes
+	c.ShutdownFlush = shutdownFlushFor(cfg.Server.ShutdownTimeout.Std())
+	return c
+}
+
+// roomLimits is the cap of a room created now (room.max_participants; <= config.MaxParticipantsCeiling, which the
+// worst-case room.joined budget of the room package is sized for).
+func roomLimits(cfg *config.Config) room.RoomLimits {
+	return room.RoomLimits{MaxParticipants: cfg.Room.MaxParticipants}
+}
 
 // startRooms builds the RoomManager under rctx and registers its closer.
-func (a *app) startRooms(rctx context.Context, logger *slog.Logger, tokens room.TokenService) {
-	a.rooms = room.NewManager(rctx, newRoomDeps(a, logger, tokens), newRoomConfig())
+func (a *app) startRooms(rctx context.Context, logger *slog.Logger, cfg *config.Config, tokens room.TokenService) {
+	a.rooms = room.NewManager(rctx, newRoomDeps(a, logger, tokens), newRoomConfig(cfg))
 	a.closers = append(a.closers, func() {
+		if a.realtimeStarted.Load() {
+			return // stopRealtime shuts the manager down: waiting for it here would hold a forced exit
+		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(rctx), roomsCloseBudget)
 		defer cancel()
-		if err := a.rooms.Shutdown(ctx, "The server is shutting down."); err != nil {
+		if err := a.rooms.Shutdown(ctx, shutdownMessage); err != nil {
 			logger.Warn("room manager did not stop within its budget", slog.String("error", err.Error()))
 		}
 	})
+	// The consumers of the room events read the profile of a joining peer from the event itself (facts.go).
+	src := &memberSource{held: a.facts, members: a.rooms.Member, policy: func() *auth.AccessPolicy { return a.access }}
+	a.attachPeers(src, src)
 }
 
 // roomDirectory adapts the manager to api.RoomDirectory. It hands out copies only (the
