@@ -1,0 +1,221 @@
+@import '../../ui/base.css';
+
+/* Settings dialog and its tabs: tokens only, hairline rules, no shadows. */
+.st-dialog {
+  --ae-dialog-width: 48rem;
+}
+
+/* a tab of few lines does not shrink the dialog under the next one */
+.st-dialog .ae-dialog__body {
+  min-block-size: min(28rem, 70vh);
+}
+
+.st-tabs__list {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.st-tabs__list .ae-tabs__tab {
+  flex: none;
+  white-space: nowrap;
+}
+
+.st-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding-block: 1rem;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+.st-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-block-end: 1rem;
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.st-section:last-child {
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+.st-section__title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.st-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.st-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.st-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-inline-size: 0;
+  flex: 1 1 12rem;
+}
+
+.st-row__label {
+  font-size: 0.875rem;
+}
+
+.st-row__control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.st-row__control > select,
+.st-row__control > .ae-select {
+  min-inline-size: 12rem;
+  max-inline-size: 100%;
+}
+
+.st-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.st-status {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.st-status[data-tone='ok'] {
+  color: var(--accent-primary);
+}
+
+.st-status[data-tone='error'] {
+  color: var(--accent-danger);
+}
+
+.st-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.st-input {
+  box-sizing: border-box;
+  min-block-size: var(--ae-control-md);
+  padding-inline: 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.st-input:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: 1px;
+}
+
+.st-input[aria-invalid='true'] {
+  border-color: var(--accent-danger);
+}
+
+.st-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.st-form .st-field {
+  flex: 1 1 14rem;
+}
+
+/* The level bar of the microphone: a hairline track and a fill that follows the level (Verde Ossidiana = on the air). */
+.st-meter {
+  position: relative;
+  inline-size: 100%;
+  block-size: 0.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface);
+  overflow: hidden;
+}
+
+.st-meter__fill {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: calc(var(--st-level, 0) * 100%);
+  background-color: var(--accent-primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .st-meter__fill {
+    transition: inline-size 90ms linear;
+  }
+}
+
+.st-about {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.st-about__name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.st-about__list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.st-about__list dt {
+  color: var(--text-secondary);
+}
+
+.st-about__list dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.st-link {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.st-link:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}

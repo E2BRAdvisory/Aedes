@@ -1,9 +1,6 @@
 import { useStore } from 'zustand';
 
-import { Connectivity } from '../../features/settings/Connectivity';
-import { Shortcuts } from '../../features/settings/Shortcuts';
-import { VideoEffects } from '../../features/settings/VideoEffects';
-import { VideoShare } from '../../features/settings/VideoShare'; // P5-T09
+import { SettingsDialog } from '../../features/settings'; // P5-T22
 import { NetworkPanel } from '../../features/network/NetworkPanel';
 import { RecordingControls } from '../../features/recording';
 import { useI18n } from '../../i18n/react';
@@ -20,7 +17,7 @@ const close = (panel: string) => (): void => {
 };
 
 /**
- * Dialogs of the room that host the panels of the features: settings (video effects, connectivity test, shortcuts), the network
+ * Dialogs of the room that host the panels of the features: the settings (tabs, P5-T22), the network
  * panel and the recording controls. They are modal (focus trap, Escape closes, focus returns to the dock). Mount once.
  */
 export function RoomPanels() {
@@ -29,19 +26,8 @@ export function RoomPanels() {
   const closeLabel = t('Close', { ns: 'buttons' });
   return (
     <>
-      <Dialog open={panels.includes(PANEL_SETTINGS)} onClose={close(PANEL_SETTINGS)} title={t('Settings', { ns: 'dialogs' })} closeLabel={closeLabel} size="lg">
-        <section aria-label={t('Video effects', { ns: 'labels' })}>
-          <VideoEffects />
-        </section>
-        {/* P5-T09: VideoShare is its own labelled section */}
-        <VideoShare />
-        <section aria-label={t('Connectivity', { ns: 'labels' })}>
-          <Connectivity />
-        </section>
-        <section aria-label={t('Keyboard shortcuts', { ns: 'labels' })}>
-          <Shortcuts />
-        </section>
-      </Dialog>
+      {/* P5-T22: the settings are tabs; P5-T24 passes its Styling tab as `extraTabs` */}
+      <SettingsDialog open={panels.includes(PANEL_SETTINGS)} onClose={close(PANEL_SETTINGS)} />
       <Dialog open={panels.includes(PANEL_NETWORK)} onClose={close(PANEL_NETWORK)} title={t('Network', { ns: 'dialogs' })} closeLabel={closeLabel} size="lg">
         <NetworkPanel open />
       </Dialog>

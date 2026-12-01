@@ -268,6 +268,7 @@ export function Room({ request }: RoomProps) {
       {/* P5-T14: the help panel (More menu or "help" by voice) and the question after "leave" */}
       <VoicePanel />
       <VoiceLeaveQuestion />
+      {/* P5-T22: RoomPanels hosts the tabbed SettingsDialog (it opens from the More menu, the `o` shortcut and `openSettings(tab)`) */}
       <RoomPanels />
       {/* P5-T12 */}
       <LobbyPanel />

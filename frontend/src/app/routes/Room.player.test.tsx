@@ -159,6 +159,7 @@ describe('Room: shared player', () => {
       uiStore.getState().open('settings');
     });
     const dialog = screen.getByRole('dialog', { name: 'Settings' });
+    await user.click(within(dialog).getByRole('tab', { name: 'Shared video' })); // P5-T22: the settings are tabs
     expect(within(dialog).getByRole('region', { name: 'Share a video' })).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
   });

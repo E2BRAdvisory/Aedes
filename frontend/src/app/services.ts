@@ -88,6 +88,8 @@ import type { SignalingClient as ChatSignalingClient } from '../core/signaling/S
 import { PollsController, type PollCreateOutcome, type PollDraft, type PollOutcome } from '../core/collab/polls/session'; // P5-T10
 import { analyzePollDraft, pollLimitsOf, type DraftAnalysis, type OptionAnalysis, type PollLimits } from '../core/collab/polls/rules'; // P5-T10
 import type { LobbyChangedResult, LobbyCountResult } from '../core/signaling/protocol.gen'; // P5-T12
+import type { VideoFps as CoreVideoFps, VideoQuality as CoreVideoQuality } from '../core/media/constraints'; // P5-T22
+import type { VideoQuality as SettingsVideoQuality } from '../store/settingsStore'; // P5-T22
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -289,7 +291,7 @@ export interface RoomCommands {
   /** Leaves the room (`room.leave`, tracks and connections released). Idempotent. */
   leave(): void;
   /** `peer.rename` of the own name (P4-T19). `code` is a stable registry code (`room.name_taken`, `peer.name_locked`, ...). */
-  rename?(displayName: string): Promise<{ ok: true } | { ok: false; code: string }>;
+  rename?(displayName: string, avatar?: string): Promise<{ ok: true } | { ok: false; code: string }>;
 }
 
 /** Safe defaults: nothing is supported and every command is a no-op, so an unwired dock never throws. */
@@ -2192,6 +2194,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       userActivation: nav?.userActivation,
       sink: sinks,
       audioUnlock: unlock,
+      onMicLevel: publishMicLevel, // P5-T22: the pitch bar of the audio settings
       firefox: nav !== undefined && /Firefox\//.test(nav.userAgent),
       ...(effectsService === null ? {} : { camProcessor: effectsService.processor }),
       ...env.localMedia,
@@ -2203,6 +2206,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
     }
     if (noise !== null) disposers.push(() => { noise.destroy(); });
     localMedia.restoreSelection(settingsStore.getState().devices);
+    applyStoredVideoQuality(localMedia); // P5-T22
 
     // ---- signaling
     const client = new SignalingClient({
@@ -2557,9 +2561,9 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
         if (leaveGuard?.(() => { void exitVisit(); }) === true) return;
         void exitVisit();
       },
-      rename: async (displayName) => {
+      rename: async (displayName, avatar) => {
         try {
-          await client.request('peer.rename', { displayName });
+          await client.request('peer.rename', avatar === undefined ? { displayName } : { displayName, avatar }); // P5-T22: avatar '' clears it
           return { ok: true };
         } catch (error) {
           return { ok: false, code: codeOf(error) };
@@ -2598,6 +2602,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
     own(setModerationMedia, () => moderationMedia, moderationMediaImpl);
     own(setModerationService, () => moderationService, moderationImpl);
     own(setLobbyService, () => lobbyService, makeLobbyService(client)); // P5-T12
+    own(setSettingsCommands, () => settingsCommands, makeSettingsCommands(client, localMedia)); // P5-T22
     own((value) => { mediaUnlockRegistry = value; }, () => mediaUnlockRegistry, unlockRegistry);
     if (effectsService !== null) own(setEffects, () => effects, effectsService.api);
     if (noise !== null) own(registerNoiseSuppression, () => noiseSuppressionService, noise);
@@ -2616,6 +2621,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
         paramsApplied = true;
         if (request.hide === true) viewStore.getState().setHideSelf(true);
         if (request.noiseSuppression !== undefined) void noise?.applyJoinDefault(request.noiseSuppression);
+        else if (settingsStore.getState().noiseSuppression !== 'off') void noise?.applyJoinDefault(true); // P5-T22: the saved choice of the audio settings
       },
       exit: () => flow.leave(), // recording saved, `room.leave`, then `teardown` = `finish()`
     };
@@ -3776,3 +3782,99 @@ export function buildVoice(wiring: VoiceWiring = {}): VoiceHandle {
   };
 }
 // ---- end P5-T14 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T22: settings panel (the tabs are features/settings) -------------------------------------------------------
+
+/** Settings keep `uhd`; the capture engine calls the same step `4k`. */
+export function coreVideoQuality(quality: SettingsVideoQuality): CoreVideoQuality {
+  return quality === 'uhd' ? '4k' : quality;
+}
+
+/** The capture engine takes 60/30/15/5 fps; the persisted value is any integer 1..60, so it is rounded to the nearest step. */
+export function coreVideoFps(fps: number): CoreVideoFps {
+  const steps: readonly CoreVideoFps[] = [60, 30, 15, 5];
+  let best: CoreVideoFps = 30;
+  let distance = Number.POSITIVE_INFINITY;
+  for (const step of steps) {
+    const d = Math.abs(step - fps);
+    if (d < distance) {
+      best = step;
+      distance = d;
+    }
+  }
+  return best;
+}
+
+/** Applies the saved quality and rate to a capture engine that has no camera yet (the first camera then starts with them). */
+function applyStoredVideoQuality(media: Pick<LocalMedia, 'setVideoQuality'>): void {
+  const s = settingsStore.getState();
+  void media.setVideoQuality(coreVideoQuality(s.videoQuality), coreVideoFps(s.videoFps)).catch(() => undefined);
+}
+
+// Level of the own microphone, 0..1 at 10 Hz (0 while it is muted or off): the source of the "pitch bar".
+let micLevel = 0;
+const micLevelListeners = new Set<() => void>();
+
+export function getMicLevel(): number {
+  return micLevel;
+}
+
+export function subscribeMicLevel(listener: () => void): () => void {
+  micLevelListeners.add(listener);
+  return () => {
+    micLevelListeners.delete(listener);
+  };
+}
+
+/** Fed by the capture engine; a value that did not change is not announced. */
+export function publishMicLevel(level: number): void {
+  const next = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
+  if (next === micLevel) return;
+  micLevel = next;
+  for (const listener of [...micLevelListeners]) listener();
+}
+
+/** Commands of the settings tabs that no other facade carries. Every one resolves; a failure is `{ok:false, code}`. */
+export interface SettingsCommands {
+  /** Applies the camera quality and rate now (the live track is re-constrained, no renegotiation). */
+  setVideoQuality(quality: SettingsVideoQuality, fps: number): Promise<void>;
+  /** `moderation.noise_suppression` for every other member (presenter level). */
+  setNoiseSuppressionForAll(enabled: boolean): Promise<ModerationOutcome>;
+  /** `lobby.set` (presenter level): turning it off admits everyone who waits. */
+  setLobby(enabled: boolean): Promise<ModerationOutcome>;
+}
+
+export const inertSettingsCommands: SettingsCommands = {
+  setVideoQuality: () => Promise.resolve(),
+  setNoiseSuppressionForAll: unavailable,
+  setLobby: unavailable,
+};
+
+let settingsCommands: SettingsCommands = inertSettingsCommands;
+
+export const settingsServices: SettingsCommands = {
+  setVideoQuality: (q, f) => settingsCommands.setVideoQuality(q, f),
+  setNoiseSuppressionForAll: (e) => settingsCommands.setNoiseSuppressionForAll(e),
+  setLobby: (e) => settingsCommands.setLobby(e),
+};
+
+/** Injection point (room runtime, tests). Returns the previous implementation; `null` restores the inert one. */
+export function setSettingsCommands(commands: SettingsCommands | null): SettingsCommands {
+  const previous = settingsCommands;
+  settingsCommands = commands ?? inertSettingsCommands;
+  return previous;
+}
+
+function makeSettingsCommands(client: Pick<SignalingClient, 'request'>, media: Pick<LocalMedia, 'setVideoQuality'>): SettingsCommands {
+  const outcome = (answer: Promise<unknown>): Promise<ModerationOutcome> =>
+    answer.then(
+      (): ModerationOutcome => ({ ok: true }),
+      (error: unknown): ModerationOutcome => ({ ok: false, code: codeOf(error) }),
+    );
+  return {
+    setVideoQuality: (quality, fps) => media.setVideoQuality(coreVideoQuality(quality), coreVideoFps(fps)).catch(() => undefined),
+    setNoiseSuppressionForAll: (enabled) => outcome(client.request('moderation.noise_suppression', { enabled })),
+    setLobby: (enabled) => outcome(client.request('lobby.set', { enabled })),
+  };
+}
+// ---- end P5-T22 ----------------------------------------------------------------------------------------------------
