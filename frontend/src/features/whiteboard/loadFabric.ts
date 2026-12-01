@@ -18,6 +18,13 @@ const HANDLE_STYLE: Record<string, unknown> = {
   borderScaleFactor: 1.5,
 };
 
+/**
+ * Fabric 7 positions an object by its centre by default (`originX/originY: 'center'`, deprecated options); Fabric 6 and the whole
+ * board model (tools, wire format, hub snapshots) place `left/top` at the top-left corner. The defaults are pinned back, so a rectangle
+ * dragged from (10, 20) stays there and the objects that peers send (`originX: 'left'`) are read the same way.
+ */
+const ORIGIN_DEFAULTS: Record<string, unknown> = { originX: 'left', originY: 'top' };
+
 let loading: Promise<FabricLike> | null = null;
 
 /** Loads Fabric once; a failed load can be retried. */
@@ -25,7 +32,7 @@ export function loadFabric(): Promise<FabricLike> {
   loading ??= import('fabric').then(
     (module) => {
       const defaults = (module.FabricObject as unknown as { ownDefaults?: Record<string, unknown> }).ownDefaults;
-      if (defaults) Object.assign(defaults, HANDLE_STYLE);
+      if (defaults) Object.assign(defaults, HANDLE_STYLE, ORIGIN_DEFAULTS);
       return module as unknown as FabricLike;
     },
     (error: unknown) => {

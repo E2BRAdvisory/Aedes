@@ -1,5 +1,5 @@
 /**
- * The part of Fabric 6 that the whiteboard uses, as structural types. The bridge, the tools and the controller are written
+ * The part of Fabric 7 that the whiteboard uses, as structural types. The bridge, the tools and the controller are written
  * against these types and receive the `fabric` module (`FabricLike`) from the caller: the real one comes from the lazy
  * `import('fabric')` (`loadFabric.ts`, the only place that names the package), the tests pass a fake (`testing.ts`) because
  * Fabric needs a real 2D canvas. The cast from the real module to `FabricLike` is made once, in `loadFabric.ts`.
@@ -101,7 +101,7 @@ export interface CanvasLike {
   freeDrawingBrush: BrushLike | undefined;
   /** The whole board at `multiplier` x its logical size, as a canvas element (for the PNG export). */
   toCanvasElement(multiplier?: number): HTMLCanvasElement;
-  /** Frees the canvas (asynchronous in Fabric 6). */
+  /** Frees the canvas (asynchronous in Fabric 6 and 7). */
   dispose(): Promise<unknown>;
 }
 
