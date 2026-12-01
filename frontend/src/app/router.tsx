@@ -5,6 +5,7 @@ import { Landing } from './routes/Landing';
 import { Login } from './routes/Login';
 import { NewCall } from './routes/NewCall';
 import { NotFound } from './routes/NotFound';
+import { WidgetView } from './routes/WidgetView'; // P5-T27
 import { Privacy } from './routes/Privacy';
 import { About, Logged, Pending } from './routes/Shell';
 
@@ -28,6 +29,8 @@ export function Router() {
       return <About />;
     case 'icetest':
       return <IceTest />;
+    case 'widget': // P5-T27
+      return <WidgetView />;
     case 'pending':
       return <Pending />;
     case 'notFound':

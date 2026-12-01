@@ -16,6 +16,7 @@ import { EditorPanel, LeaveSavePrompt, needsSavePrompt } from '../../features/ed
 import { WhiteboardIcon, WhiteboardPanel, canControlWhiteboard, closeWhiteboardForAll, openWhiteboardForAll } from '../../features/whiteboard'; // P5-T06
 import { openShareVideoDialog, Player, ShareVideoDialog, usePlayerTileMenuItems } from '../../features/player'; // P5-T09
 import { PANEL_POLLS, PollsDialog, PollsIcon, PollsNotices } from '../../features/polls'; // P5-T10
+import { EmbedNotice } from './EmbedNotice'; // P5-T27
 import { Tabularium } from '../../features/tabularium/Drawer';
 import { ChatTab, ChatToasts } from '../../features/tabularium/chat'; // P5-T01
 import { FilesTab } from '../../features/tabularium/files/FilesTab';
@@ -253,6 +254,8 @@ export function Room({ request }: RoomProps) {
         <GeoConsentDialog />
         {/* P5-T14: the "You say" banner (and the alert of a stopped recogniser) */}
         <YouSay />
+        {/* P5-T27: a room framed by a page that withholds camera/microphone says so */}
+        <EmbedNotice />
         {/* P5 overlay: the other overlays mount here */}
       </main>
       <div className="ae-room__instrumenta">

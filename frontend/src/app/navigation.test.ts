@@ -17,7 +17,7 @@ describe('matchRoute', () => {
     ['/activeRooms', { name: 'pending', path: '/activeRooms' }],
     ['/customizeRoom', { name: 'pending', path: '/customizeRoom' }],
     ['/icetest', { name: 'icetest' }],
-    ['/widget', { name: 'pending', path: '/widget' }],
+    ['/widget', { name: 'widget' }], // P5-T27
     ['/maker', { name: 'pending', path: '/maker' }],
   ])('%s', (path, expected) => {
     expect(matchRoute(path)).toEqual(expected);

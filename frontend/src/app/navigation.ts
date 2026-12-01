@@ -25,6 +25,7 @@ export type Route =
   | { name: 'privacy' }
   | { name: 'about' }
   | { name: 'icetest' }
+  | { name: 'widget' } // P5-T27: the support widget page (iframe view and popup)
   /** Server-served routes whose page belongs to a later task. */
   | { name: 'pending'; path: AppRoutePath }
   | { name: 'notFound' };
@@ -66,9 +67,10 @@ export function matchRoute(rawPathname: string): Route {
       return { name: 'about' };
     case '/icetest':
       return { name: 'icetest' };
+    case '/widget':
+      return { name: 'widget' }; // P5-T27
     case '/activeRooms':
     case '/customizeRoom':
-    case '/widget':
     case '/maker':
       return { name: 'pending', path };
   }

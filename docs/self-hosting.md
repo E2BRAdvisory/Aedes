@@ -526,6 +526,39 @@ start-up, like any other invalid setting.
 
 Rooms are not migrated: Aedes keeps no persistent room state, and the old server's live meetings stay on the old server.
 
+## Embedding and the support widget
+
+The build ships two scripts for other sites, at stable URLs: `/embed/iframe-api.js` (`AedesIframeApi`, one room in an iframe)
+and `/embed/widget.js` (a support launcher). The sites that frame Aedes must be listed in `http.embed.origins`
+(`frame-ancestors`), and the embedding page's own CSP needs the Aedes origin in `frame-src`.
+
+The widget reads its defaults from `brand.widget` (a map of strings; the legacy `WIDGET_<KEY>` variables set the same key in
+lower case). What the embedding page writes (options object or `data-*` attributes) wins over the brand, key by key. A wrong
+value is ignored. Texts are shown as plain text.
+
+| Key | Values (default) | Meaning |
+|---|---|---|
+| `enabled` | `true`/`false` (`true`) | `false` hides the widget and the `/widget` page. |
+| `room_id` | a room id | The support room. The only room whose online status the server reports. |
+| `theme` | `dark`, `light`, `auto` (`dark`) | Colours of the launcher and panel (`auto` follows the visitor's system). |
+| `state` | `normal`, `minimized`, `closed` (`minimized`) | Initial state: open panel, launcher only, or hidden. |
+| `position` | `bottom-right`, `bottom-left`, `top-right`, `top-left` (`bottom-right`) | Corner; several widgets in one corner stack. |
+| `draggable` | `true`/`false` (`true`) | The visitor can move it (pointer or arrow keys). |
+| `title`, `subtitle` | text | Heading and line under it (default: English "Support", "Talk to us live"). |
+| `button_label` | text | Launcher text. |
+| `online_text`, `offline_text` | text | Status words (default "Online", "Offline"). |
+| `expert_images`, `expert_names` | comma-separated `https` URLs / names (at most 4) | Faces shown in the panel header. |
+| `show_minimize`, `show_close`, `show_popup` | `true`/`false` (`true`) | Header buttons. |
+| `popup` | `true`/`false` (`false`) | The launcher opens a window on `/widget?aedes_widget=1` instead of the inline panel. |
+| `check_status` | `true`/`false` (`false`) | Ask `/isWidgetRoomActive` for `room_id` and show online/offline. |
+| `status_interval` | seconds, 10 to 600 (`30`) | Period of that check. |
+| `width`, `height` | pixels, 280-640 / 360-900 (`380` / `560`) | Size of the panel. |
+
+Limits to know: the status check and the brand read are requests to the Aedes origin made from the embedding page, so they work
+there only if the server answers cross-origin requests for that page (CORS is currently open for `/api/v1/*` only; without it
+the widget still works and simply shows no status). Expert images on the `/widget` page must be allowed by
+`http.csp.extra_img_src`; on the embedding page, by that page's own `img-src`.
+
 ## Upgrades and restarts
 
 Aedes keeps every room (participants, lobby, polls, breakout rooms, whiteboard snapshot, runtime room locks) **in memory

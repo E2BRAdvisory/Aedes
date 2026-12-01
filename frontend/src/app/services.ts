@@ -92,6 +92,10 @@ import type { VideoFps as CoreVideoFps, VideoQuality as CoreVideoQuality } from 
 import type { VideoQuality as SettingsVideoQuality } from '../store/settingsStore'; // P5-T22
 import { followTheme } from './themes'; // P5-T24
 import { presetOf, presetUrl, presetId, ROOM_BACKGROUND_PRESETS, RoomBackgroundStore, type AddResult as RoomBackgroundAddResult, type ImageSummary as RoomBackgroundUpload } from '../core/media/roomBackground'; // P5-T24
+import { REDIRECT_ACK_TIMEOUT_MS, requestRedirect, type RedirectOptions, type RedirectOutcome } from '../embed/bridge'; // P5-T27
+import { blockedMediaFeatures, isFramed, type EmbedMediaFeature } from '../embed/policy'; // P5-T27
+import { subscribeStatus, type RoomStatus } from '../embed/status'; // P5-T27
+import { buildWidgetPageView, loadWidgetPageView, widgetJoinPath, type WidgetPageView } from '../embed/widgetPage'; // P5-T27
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -3989,3 +3993,37 @@ export function setRoomBackground(api: RoomBackgroundApi | null): RoomBackground
   return previous;
 }
 // ---- end P5-T24 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T27: embedding (iframe API, support widget, redirect bridge) -----------------------------------------------------
+// The embed modules are plain TypeScript outside `core` (`src/embed`): components reach them through this facade, like core.
+export type { EmbedMediaFeature, RedirectOptions, RedirectOutcome, RoomStatus, WidgetPageView };
+export { REDIRECT_ACK_TIMEOUT_MS };
+
+export interface EmbedFacade {
+  /** This page runs inside a frame (the iframe API or the widget panel). */
+  isFramed(): boolean;
+  /** Capture features the embedding page withholds (`allow=` / Permissions-Policy); `[]` when it cannot be told. */
+  blockedMedia(): EmbedMediaFeature[];
+  /**
+   * Sends the user to `url` through the embedding page (post `aedes:redirect`, 500 ms for the ack) or, without an answer,
+   * by navigating this page. For the leave flow: `redirect({url})`/survey. `rejected` = not an http(s) URL, nothing happened.
+   */
+  redirect(url: string, options?: RedirectOptions): Promise<RedirectOutcome>;
+  /** Status of the support room of this server (`POST /isWidgetRoomActive`, shared poller, every 30 s by default). */
+  watchStatus(room: string, listener: (status: RoomStatus) => void, intervalMs?: number): () => void;
+  /** The `/widget` page: `brand.widget` narrowed by the query of the address. Never rejects. */
+  loadWidgetPage(search: string, signal?: AbortSignal): Promise<WidgetPageView>;
+  buildWidgetPage(section: Record<string, unknown>, search: string): WidgetPageView;
+  widgetJoinPath(view: WidgetPageView, name: string): string | null;
+}
+
+export const embed: EmbedFacade = {
+  isFramed: () => isFramed(),
+  blockedMedia: () => blockedMediaFeatures(),
+  redirect: (url, options) => requestRedirect(url, options),
+  watchStatus: (room, listener, intervalMs) => subscribeStatus('', room, listener, intervalMs),
+  loadWidgetPage: (search, signal) => loadWidgetPageView(search, undefined, signal),
+  buildWidgetPage: (section, search) => buildWidgetPageView(section, search),
+  widgetJoinPath: (view, name) => widgetJoinPath(view, name),
+};
+// ---- end P5-T27 ----------------------------------------------------------------------------------------------------
