@@ -295,10 +295,10 @@ describe('collaboration, AI and media', () => {
     bus.emit('wb.object.remove', srv('wb.object.remove', { objectId: 'o', version: 13 }));
     expect(collabStore.getState().whiteboard.version).toBe(0);
 
-    bus.emit('annotate.permissions', srv('annotate.permissions', { screenOwnerId: 'p1', allowed: false }));
-    bus.emit('annotate.permissions', srv('annotate.permissions', { screenOwnerId: 'p1', allowed: false }));
+    bus.emit('annotate.permissions', srv('annotate.permissions', { screenOwnerId: 'p1', allowed: false }, { senderId: 'p1' }));
+    bus.emit('annotate.permissions', srv('annotate.permissions', { screenOwnerId: 'p1', allowed: false }, { senderId: 'p1' }));
     expect(collabStore.getState().annotate.disabledFor).toEqual(['p1']);
-    bus.emit('annotate.permissions', srv('annotate.permissions', { screenOwnerId: 'p1', allowed: true }));
+    bus.emit('annotate.permissions', srv('annotate.permissions', { screenOwnerId: 'p1', allowed: true }, { senderId: 'p1' }));
     expect(collabStore.getState().annotate.disabledFor).toEqual([]);
 
     bus.emit('player.open', srv('player.open', { url: 'https://x.test/a.mp4' }, { senderId: 'p1' }));

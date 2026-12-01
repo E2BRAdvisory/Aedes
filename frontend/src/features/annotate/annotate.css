@@ -1,0 +1,267 @@
+@import '../../ui/base.css';
+
+/* Annotations on a shared screen (P5-T08). Chrome is tokens only; the colour of an annotation is data (a custom property set from code). */
+.ae-annotate {
+  position: absolute;
+  inset: 0;
+  /* Stacking: the overlay is a child of the tile, after the video, at z-index 0 (above the video, which has none). The bars of the tile
+     (name, menu: `.sp-tile__top`/`__bottom`, z-index 1) stay above it and keep their pointer events: the surface never covers them. */
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none; /* the tile keeps every pointer until the annotation mode is on */
+}
+
+.ae-annotate__canvas {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+/* The drawing surface covers the picture only (not the letterbox bars), so the controls of the tile stay reachable. */
+.ae-annotate__surface {
+  position: absolute;
+  inset-inline-start: var(--ae-ann-x, 0);
+  inset-block-start: var(--ae-ann-y, 0);
+  inline-size: var(--ae-ann-w, 0);
+  block-size: var(--ae-ann-h, 0);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+  outline-offset: -2px;
+}
+
+.ae-annotate__surface[data-tool='select'] {
+  cursor: default;
+}
+
+.ae-annotate__surface[data-tool='eraser'] {
+  cursor: cell;
+}
+
+.ae-annotate__surface[data-pointer-ready='false'] {
+  cursor: not-allowed;
+}
+
+.ae-annotate__surface:focus-visible {
+  outline: 2px solid var(--border-active);
+}
+
+/* The texts of the annotations as a list for screen readers: present in the tree, not on screen. */
+.ae-annotate__texts {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  list-style: none;
+}
+
+.ae-annotate__toolbar {
+  position: absolute;
+  /* below the row of the tile bar (name and menu button), which has the same top margin */
+  inset-block-start: 3rem;
+  inset-inline-start: 50%;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.75rem;
+  align-items: center;
+  justify-content: center;
+  max-inline-size: calc(100% - 1rem);
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-overlay);
+  color: var(--text-primary);
+  pointer-events: auto;
+  transform: translate(calc(-50% + var(--ae-tb-x, 0px)), var(--ae-tb-y, 0px));
+}
+
+.ae-annotate__group {
+  display: flex;
+  gap: 0.125rem;
+  align-items: center;
+}
+
+.ae-annotate__handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+  cursor: grab;
+  touch-action: none;
+}
+
+.ae-annotate__handle:hover {
+  background-color: var(--bg-surface-hover);
+}
+
+.ae-annotate__handle:focus-visible {
+  outline: 2px solid var(--border-active);
+}
+
+.ae-annotate__swatch {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--ae-swatch, transparent);
+  cursor: pointer;
+}
+
+.ae-annotate__swatch--none {
+  border-style: dashed;
+}
+
+.ae-annotate__swatch[aria-checked='true'] {
+  outline: 2px solid var(--border-active);
+  outline-offset: 2px;
+}
+
+.ae-annotate__swatch:focus-visible {
+  outline: 2px solid var(--border-active);
+  outline-offset: 2px;
+}
+
+.ae-annotate__width {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.ae-annotate__width > span {
+  display: block;
+  inline-size: 1rem;
+  border-block-start: 2px solid currentcolor;
+}
+
+.ae-annotate__width--medium > span {
+  border-block-start-width: 4px;
+}
+
+.ae-annotate__width--thick > span {
+  border-block-start-width: 7px;
+}
+
+.ae-annotate__width[aria-checked='true'] {
+  border-color: var(--border-active);
+  background-color: var(--accent-primary-bg);
+}
+
+.ae-annotate__width:focus-visible {
+  outline: 2px solid var(--border-active);
+}
+
+.ae-annotate__notice {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+/* Text editor */
+.ae-annotate__text {
+  position: absolute;
+  inset-inline-start: var(--ae-text-x, 0);
+  inset-block-start: var(--ae-text-y, 0);
+  z-index: 2;
+  display: grid;
+  gap: 0.5rem;
+  inline-size: 20rem;
+  max-inline-size: calc(100% - 1rem);
+  padding: 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  pointer-events: auto;
+}
+
+.ae-annotate__textarea {
+  inline-size: 100%;
+  min-block-size: 4rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font: inherit;
+  resize: vertical;
+}
+
+.ae-annotate__textarea:focus-visible {
+  outline: 2px solid var(--border-active);
+}
+
+.ae-annotate__count {
+  margin: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  text-align: end;
+}
+
+.ae-annotate__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  align-items: center;
+}
+
+.ae-annotate__row--end {
+  justify-content: flex-end;
+}
+
+.ae-annotate__select {
+  padding: 0.25rem 0.375rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8125rem;
+}
+
+.ae-annotate__toggle {
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.ae-annotate__toggle[aria-pressed='true'] {
+  border-color: var(--border-active);
+  background-color: var(--accent-primary-bg);
+}
+
+.ae-annotate__toggle:focus-visible {
+  outline: 2px solid var(--border-active);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ae-annotate__toolbar {
+    transition: none;
+  }
+}

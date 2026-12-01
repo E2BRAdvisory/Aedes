@@ -605,3 +605,26 @@ export async function openMessage(msg: ServerToClient, sealer: FieldSealer, opts
   }
   return { ...msg, payload: next } as unknown as ServerToClient;
 }
+
+// ---- P5-T08: the plaintext rules of the annotation bodies, for the annotation model -------------------------------------
+
+export type AnnotationBodyKind = 'point' | 'points' | 'stroke' | 'shape' | 'text' | 'draft';
+
+const ANNOTATION_RULES: Readonly<Record<AnnotationBodyKind, Plain>> = {
+  point: plainPoint,
+  points: unitPoints(2, AnnotateShapePointsMax),
+  stroke: plainStroke,
+  shape: plainShape,
+  text: textBody(1),
+  draft: textBody(0),
+};
+
+/**
+ * The receiving-side rules of 02 section 5.11 (twin of `backend/internal/protocol/annotate.go`) applied to a body that is
+ * about to enter the annotation model: a sanitised copy (only the declared members, text normalised) or `null`. The model
+ * calls it on every body, sealed-and-opened or plaintext, so the codec and the model share one verdict.
+ */
+export function sanitizeAnnotationBody(kind: AnnotationBodyKind, value: unknown): unknown {
+  const r = ANNOTATION_RULES[kind](value);
+  return r.ok ? r.value : null;
+}

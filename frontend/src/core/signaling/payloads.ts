@@ -14,6 +14,16 @@
 import { isRelativeUrl, isSafeHttpsUrl, isSafeImageSrc, isSafeMediaUrl } from './safeUrl';
 import {
   APITokenMaxLen,
+  AnnotateBoxWidthMax,
+  AnnotateBoxWidthMin,
+  AnnotateFontSizes,
+  AnnotateRotations,
+  AnnotateShapeMaxBytes,
+  AnnotateShapePointsMax,
+  AnnotateStrokePointsMax,
+  AnnotateTextMaxLen,
+  AnnotateWidthMax,
+  AnnotateWidthMin,
   AnnotationIDPattern,
   AvatarDataURLMaxLen,
   BCP47TagPattern,
@@ -26,6 +36,7 @@ import {
   ChatShortcodesMaxLen,
   ChatTextMaxLen,
   CaptionRelayBodyMaxBytes,
+  DefaultMessageMaxBytes,
   DenyDetailMaxLen,
   DisplayNameMaxLen,
   ERROR_CODES,
@@ -411,6 +422,68 @@ export function normaliseErrorCode(code: unknown): ErrorCode {
   return ERROR_CODES.find((c) => c === code) ?? 'internal';
 }
 
+// ---- annotate.* (P5-T08): twin of backend/internal/protocol/annotate.go -------------------------------------------------
+// A body is plaintext (every rule below) or a sealed wrapper (shape and size only: the codec opens it and the plaintext rules
+// run again on the opened body, `sealedFields.ts`). Structural members are always plaintext and always checked.
+
+const annotationIdCheck = str({ pattern: annotationId });
+const unit = num({ min: 0, max: 1 });
+const unitPoint = obj({ x: unit, y: unit });
+const unitPoints = (min: number, max: number): Check => arr(unitPoint, { min, max });
+const annColor = str({ pattern: hexColor });
+const annWidth = num({ min: AnnotateWidthMin, max: AnnotateWidthMax });
+/** Absent and 0 are the same width of a stroke (`StrokeBody.Validate`). */
+const strokeWidth: Check = (v, p) => (v === 0 ? null : annWidth(v, p));
+const oneOfNumbers =
+  (values: readonly number[]): Check =>
+  (v, p) =>
+    typeof v === 'number' && values.includes(v) ? null : p;
+
+const strokeBody = obj({ tool: oneOf('pen', 'vanishing'), points: unitPoints(1, AnnotateStrokePointsMax) }, { color: annColor, width: strokeWidth });
+const shapeBody = obj({
+  tool: oneOf('pencil', 'highlighter', 'circle', 'rectangle', 'diamond', 'arrow'),
+  color: annColor,
+  width: annWidth,
+  points: unitPoints(2, AnnotateShapePointsMax),
+});
+const textBodyCheck = (minLen: number): Check =>
+  obj({
+    text: str({ min: minLen, max: AnnotateTextMaxLen }),
+    x: unit,
+    y: unit,
+    color: annColor,
+    fontSize: oneOfNumbers(AnnotateFontSizes),
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strikethrough: bool,
+    boxWidth: num({ min: AnnotateBoxWidthMin, max: AnnotateBoxWidthMax }),
+    textAlign: oneOf('left', 'center', 'right'),
+    backgroundColor: (v, p) => (v === 'transparent' ? null : annColor(v, p)),
+    rotation: oneOfNumbers(AnnotateRotations),
+  });
+
+const annTarget = { screenOwnerId: peerId };
+const withDrawer = { drawerId: peerId };
+/** `restore` names the drawer: without it the copy cannot be attributed (`ValidateRestore`). */
+const annotateChecks = {
+  'annotate.stroke': obj({ ...annTarget, stroke: sealable(strokeBody, DefaultMessageMaxBytes), end: bool }, withDrawer),
+  'annotate.laser': obj({ ...annTarget, point: sealable(unitPoint, DefaultMessageMaxBytes), end: bool }, withDrawer),
+  'annotate.shape.create': obj({ ...annTarget, annotationId: annotationIdCheck, shape: sealable(shapeBody, AnnotateShapeMaxBytes) }, withDrawer),
+  'annotate.shape.restore': obj({ ...annTarget, annotationId: annotationIdCheck, shape: sealable(shapeBody, AnnotateShapeMaxBytes), ...withDrawer }),
+  'annotate.shape.move': obj({ ...annTarget, annotationId: annotationIdCheck, points: sealable(unitPoints(2, AnnotateShapePointsMax), AnnotateShapeMaxBytes) }),
+  'annotate.shape.delete': obj({ ...annTarget, annotationId: annotationIdCheck }),
+  'annotate.shape.clear': obj(annTarget, { ...withDrawer, clearAll: bool }),
+  'annotate.text.draft': obj({ ...annTarget, annotationId: annotationIdCheck, text: sealable(textBodyCheck(0), DefaultMessageMaxBytes) }, withDrawer),
+  'annotate.text.create': obj({ ...annTarget, annotationId: annotationIdCheck, text: sealable(textBodyCheck(1), DefaultMessageMaxBytes) }, withDrawer),
+  'annotate.text.restore': obj({ ...annTarget, annotationId: annotationIdCheck, text: sealable(textBodyCheck(1), DefaultMessageMaxBytes), ...withDrawer }),
+  'annotate.text.update': obj({ ...annTarget, annotationId: annotationIdCheck, text: sealable(textBodyCheck(1), DefaultMessageMaxBytes) }, withDrawer),
+  'annotate.text.move': obj({ ...annTarget, annotationId: annotationIdCheck, pos: sealable(unitPoint, DefaultMessageMaxBytes) }),
+  'annotate.text.delete': obj({ ...annTarget, annotationId: annotationIdCheck }),
+  'annotate.text.clear': obj(annTarget, { ...withDrawer, clearAll: bool }),
+} as const satisfies { readonly [K in S2CMessageType]?: Check };
+// ---- end annotate.* validators ---------------------------------------------------------------------------------------
+
 // ---- inbound payload checks by type -------------------------------------------------------------------------
 
 const relayGen = num({ int: true, min: 1, max: 0xffffffff });
@@ -542,6 +615,7 @@ export const S2C_PAYLOAD_CHECKS: { readonly [K in S2CMessageType]?: Check } = {
   'wb.pointer': obj({ x: wbCoordinate, y: wbCoordinate, active: bool }),
   'wb.action': wbAction,
   'annotate.permissions': obj({ screenOwnerId: peerId, allowed: bool }),
+  ...annotateChecks,
   'player.open': obj({ url: mediaUrl }),
   'player.close': emptyObject,
   'poll.list': pollList,
@@ -569,20 +643,6 @@ export const SHAPE_ONLY_TYPES: readonly S2CMessageType[] = [
   'geo.request',
   'geo.grant',
   'geo.deny',
-  'annotate.stroke',
-  'annotate.laser',
-  'annotate.shape.create',
-  'annotate.shape.restore',
-  'annotate.shape.move',
-  'annotate.shape.delete',
-  'annotate.shape.clear',
-  'annotate.text.draft',
-  'annotate.text.create',
-  'annotate.text.restore',
-  'annotate.text.update',
-  'annotate.text.move',
-  'annotate.text.delete',
-  'annotate.text.clear',
   'breakout.move',
   'breakout.help',
   'breakout.ticket',

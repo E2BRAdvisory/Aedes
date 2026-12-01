@@ -25,6 +25,8 @@ import { transferStore } from './transferStore'; // P5-T04
 import { recordingStore } from './recordingStore'; // P5-T18
 import { bindAnnouncements } from './liveAnnouncements'; // P5-T23
 import type { ChatBody, DCChatMsg } from '../core/signaling/protocol.gen';
+import type { AnnotateFrame } from '../core/collab/annotations/types'; // P5-T08
+import { ANNOTATE_FRAME_TYPES } from './annotateTypes'; // P5-T08
 
 export interface BindOptions {
   /** Clock used for message timestamps and clock offsets; injectable for tests. */
@@ -353,10 +355,42 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
         break;
     }
   });
-  on('annotate.permissions', ({ payload: p }) => {
+  // ---- P5-T08: annotations. The permission list is mirrored here for the UI; every fact (frames, replay, end of a screen, departure
+  // of a peer) also goes to `collab.feedAnnotate`, which hands it to the annotation session or keeps it until the session attaches.
+  on('annotate.permissions', (env) => {
+    const p = env.payload;
+    // only the owner of a screen decides who may draw on it: the envelope sender (server-set) must be the owner
+    if (env.senderId !== p.screenOwnerId) return;
     const cur = collab.getState().annotate.disabledFor.filter((id) => id !== p.screenOwnerId);
     collab.getState().setAnnotate({ disabledFor: p.allowed ? cur : [...cur, p.screenOwnerId] });
   });
+  for (const type of ANNOTATE_FRAME_TYPES) {
+    on(type, (env) => {
+      collab.getState().feedAnnotate({ kind: 'frame', type: env.type, senderId: env.senderId, payload: env.payload, at: now() } as AnnotateFrame);
+    });
+  }
+  on('room.joined', ({ payload: p }) => {
+    collab.getState().feedAnnotate({ kind: 'replay', state: p.annotations, at: now() });
+  });
+  // the hub drops the annotations of a screen when its owner stops sharing; `room.peer.updated` reaches the sender too
+  on('room.peer.updated', ({ payload: p }) => {
+    if (p.changes.media?.screen !== false) return;
+    const cur = collab.getState().annotate;
+    collab.getState().setAnnotate({
+      disabledFor: cur.disabledFor.filter((id) => id !== p.peerId),
+      ...(cur.ownerPeerId === p.peerId ? { active: false, ownerPeerId: null } : {}),
+    });
+    collab.getState().feedAnnotate({ kind: 'screen_stopped', owner: p.peerId, at: now() });
+  });
+  on('room.peer.left', ({ payload: p }) => {
+    const cur = collab.getState().annotate;
+    collab.getState().setAnnotate({
+      disabledFor: cur.disabledFor.filter((id) => id !== p.peerId),
+      ...(cur.ownerPeerId === p.peerId ? { active: false, ownerPeerId: null } : {}),
+    });
+    collab.getState().feedAnnotate({ kind: 'peer_left', peerId: p.peerId, at: now() });
+  });
+  // ---- end P5-T08 ----
   on('poll.list', ({ payload: p }) => {
     collab.getState().setPolls(p.polls);
   });

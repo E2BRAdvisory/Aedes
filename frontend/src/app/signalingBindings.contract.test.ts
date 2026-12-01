@@ -25,7 +25,7 @@ const UNLISTENED = [...SHAPE_ONLY_TYPES].sort();
 
 describe('shape-only server frames against the real bindings', () => {
   it('lists the shape-only types and nothing else is of shape level', () => {
-    expect(SHAPE_ONLY_TYPES.length).toBeGreaterThan(20);
+    expect(SHAPE_ONLY_TYPES.length).toBeGreaterThan(5);
     for (const t of SHAPE_ONLY_TYPES) expect(validationLevel(t)).toBe('shape');
   });
 

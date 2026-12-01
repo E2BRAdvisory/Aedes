@@ -66,6 +66,12 @@ import { mediaStore } from '../store/mediaStore'; // P4-T19
 import { viewStore } from '../store/viewStore'; // P4-T19
 import { clearJoinToken, getJoinToken } from './joinToken'; // P4-T19
 import { buildRoomJoin, peerMediaFor, RoomFlow, releasesMedia, type EndReason } from './roomFlow'; // P4-T19
+import { AnnotationSession, type AnnotatePort, type AnnotateResult, type CreateResult, type StrokeStream, type StrokeStyle } from '../core/collab/annotations/sync'; // P5-T08
+import { AnnotationModel, FADE_MS, LASER_MS, VANISH_MS } from '../core/collab/annotations/model'; // P5-T08
+import { clamp01, contentRect, denormalize, insideContent, normalize, normalizeClamped, quantize, type Fit, type Pt, type Rect, type Size } from '../core/collab/annotations/coords'; // P5-T08
+import { encodeImagePdf, type PdfImage } from '../core/collab/annotations/pdf'; // P5-T08
+import type { LaserTrail, LiveStroke, ScreenView, ShapeItem, StoredItem, TextDraft, TextItem } from '../core/collab/annotations/types'; // P5-T08
+import type { ShapeBody, TextBody } from '../core/signaling/protocol.gen'; // P5-T08
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -2297,6 +2303,8 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       const unbindEditor = bindEditor(mux, bus);
       const wb = buildWhiteboard({ bus, client });
       setWhiteboard(wb.api);
+      const annotations = buildAnnotations({ bus, client }); // P5-T08 (P5 life): after `bindStores`, which is bound once per visit above
+      setAnnotations(annotations.api);
       const recording = buildRecording({ bus, client, ...(env.recording === undefined ? {} : { options: env.recording }) });
       setRecording(recording.api);
       for (const [role, track] of published) recording.api.onLocalTrack(role, track);
@@ -2316,6 +2324,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             for (const off of offs.splice(0)) off();
             unbindEditor();
             wb.dispose();
+            annotations.dispose(); // P5-T08
             files.dispose();
             stats.dispose();
             if (networkPanelSink === panel) registerNetworkPanel(null);
@@ -2324,6 +2333,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             if (meshCommands === meshApi) setMeshCommands(null);
             if (fileTransferCommands === files.commands) setFileTransfer(null);
             if (whiteboardApi === wb.api) setWhiteboard(null);
+            if (annotationsApi === annotations.api) setAnnotations(null); // P5-T08
             if (connectivityAuth === auth) setConnectivityAuthorization(null);
             if (connectivityIce === ice) setConnectivityIceConfig(null);
             await saved;
@@ -2626,3 +2636,218 @@ export async function uninstallRoomRuntime(): Promise<void> {
   await runtime?.dispose();
 }
 // ---- end P4-T19 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T08: screen-share annotations (the overlay, toolbar, text editor and export are features/annotate) ---------------------
+
+export type { Fit, Pt, Rect, Size, AnnotateResult, CreateResult, StrokeStream, StrokeStyle, LaserTrail, LiveStroke, ScreenView, ShapeItem, StoredItem, TextDraft, TextItem };
+export type { StrokeKind } from '../core/collab/annotations/sync';
+export type { PdfImage };
+
+/**
+ * What the annotation overlay needs. The default is inert (nothing drawn, every command refused with `client.disconnected`);
+ * `buildAnnotations` + `setAnnotations` make it real for one room visit. The picture itself (shapes, texts, the live layer) lives in
+ * `core/collab/annotations/model.ts`; the store only keeps the buffer of what arrived before the session (`collabStore.annotate.pending`).
+ * Every point is normalised over the letterboxed content of the screen (0..1), see `annotateGeometry`.
+ */
+export interface AnnotationsApi {
+  /** False for the inert default. */
+  readonly active: boolean;
+  selfId(): string | null;
+  /** Is the screen of `owner` shared, and may the local user draw on it (the owner allows it, or it is the local user)? */
+  canDraw(owner: string): boolean;
+  isOwner(owner: string): boolean;
+  /** May the local user change or remove this annotation (owner of the screen or drawer)? */
+  canEdit(owner: string, id: string): boolean;
+  /** The picture of one screen; the same object until something on that screen changes. */
+  view(owner: string): ScreenView;
+  /** Any change of the picture, for `useSyncExternalStore`. */
+  subscribe(listener: () => void): () => void;
+  /** 0 nothing, 1 can undo, 2 can redo, 3 both. */
+  history(owner: string): number;
+  subscribeHistory(listener: () => void): () => void;
+  /** The clock of the engine (the renderer fades live ink against it). */
+  now(): number;
+  beginStroke(owner: string, style: StrokeStyle): StrokeStream | null;
+  laser(owner: string, point: Pt): void;
+  laserEnd(owner: string, point: Pt): void;
+  cancelStrokes(): void;
+  createShape(owner: string, shape: ShapeBody): Promise<CreateResult>;
+  moveShape(owner: string, id: string, points: readonly Pt[]): Promise<AnnotateResult>;
+  deleteShape(owner: string, id: string): Promise<AnnotateResult>;
+  clearShapes(owner: string): Promise<AnnotateResult>;
+  /** `id`: the `annotationId` of the draft the others were watching (from `newId`). */
+  createText(owner: string, text: TextBody, id?: string): Promise<CreateResult>;
+  newId(): string;
+  updateText(owner: string, id: string, text: TextBody): Promise<AnnotateResult>;
+  moveText(owner: string, id: string, pos: Pt): Promise<AnnotateResult>;
+  deleteText(owner: string, id: string): Promise<AnnotateResult>;
+  clearTexts(owner: string): Promise<AnnotateResult>;
+  draftText(owner: string, id: string, text: TextBody): void;
+  withdrawDraft(owner: string, id: string, text: TextBody): void;
+  /** The owner of the screen lets the others draw or not. */
+  setAllowed(owner: string, allowed: boolean): Promise<AnnotateResult>;
+  undo(owner: string): Promise<AnnotateResult>;
+  redo(owner: string): Promise<AnnotateResult>;
+}
+
+const DISCONNECTED: AnnotateResult = { ok: false, code: 'client.disconnected' };
+const INERT_MODEL = new AnnotationModel();
+const INERT_ANNOTATIONS: AnnotationsApi = {
+  active: false,
+  selfId: () => null,
+  canDraw: () => false,
+  isOwner: () => false,
+  canEdit: () => false,
+  view: (owner) => INERT_MODEL.view(owner),
+  subscribe: () => () => undefined,
+  history: () => 0,
+  subscribeHistory: () => () => undefined,
+  now: () => Date.now(),
+  beginStroke: () => null,
+  laser: () => undefined,
+  laserEnd: () => undefined,
+  cancelStrokes: () => undefined,
+  createShape: () => Promise.resolve(DISCONNECTED),
+  moveShape: () => Promise.resolve(DISCONNECTED),
+  deleteShape: () => Promise.resolve(DISCONNECTED),
+  clearShapes: () => Promise.resolve(DISCONNECTED),
+  createText: () => Promise.resolve(DISCONNECTED),
+  newId: () => globalThis.crypto.randomUUID(),
+  updateText: () => Promise.resolve(DISCONNECTED),
+  moveText: () => Promise.resolve(DISCONNECTED),
+  deleteText: () => Promise.resolve(DISCONNECTED),
+  clearTexts: () => Promise.resolve(DISCONNECTED),
+  draftText: () => undefined,
+  withdrawDraft: () => undefined,
+  setAllowed: () => Promise.resolve(DISCONNECTED),
+  undo: () => Promise.resolve(DISCONNECTED),
+  redo: () => Promise.resolve(DISCONNECTED),
+};
+
+let annotationsApi: AnnotationsApi = INERT_ANNOTATIONS;
+
+export function getAnnotations(): AnnotationsApi {
+  return annotationsApi;
+}
+
+/** Injection point (and test seam). Returns the previous API; `null` restores the inert one. */
+export function setAnnotations(api: AnnotationsApi | null): AnnotationsApi {
+  const previous = annotationsApi;
+  annotationsApi = api ?? INERT_ANNOTATIONS;
+  if (annotationsApi !== previous) for (const l of [...annotationsListeners]) l();
+  return previous;
+}
+
+const annotationsListeners = new Set<() => void>();
+
+/** Calls `listener` when the engine is replaced (a visit starts or ends, a rejoin builds a new one). For `useSyncExternalStore(…, getAnnotations)`. */
+export function subscribeAnnotationsEngine(listener: () => void): () => void {
+  annotationsListeners.add(listener);
+  return () => {
+    annotationsListeners.delete(listener);
+  };
+}
+
+/** Pure geometry and file helpers of the overlay (core values are wrapped here: features never import core). */
+export const annotateGeometry = {
+  contentRect: (container: Size, intrinsic: Size, fit: Fit = 'contain'): Rect | null => contentRect(container, intrinsic, fit),
+  normalize: (p: Pt, rect: Rect): Pt => normalize(p, rect),
+  normalizeClamped: (p: Pt, rect: Rect): Pt => normalizeClamped(p, rect),
+  denormalize: (p: Pt, rect: Rect): Pt => denormalize(p, rect),
+  insideContent: (p: Pt, rect: Rect): boolean => insideContent(p, rect),
+  clamp01: (n: number): number => clamp01(n),
+  quantize: (n: number): number => quantize(n),
+  /** One-page PDF around a JPEG (see `core/collab/annotations/pdf.ts`). Throws `TypeError` for a bad picture. */
+  encodePdf: (image: PdfImage): Uint8Array<ArrayBuffer> => encodeImagePdf(image),
+  download: (blob: Blob, fileName: string): void => {
+    downloadBlob(blob, fileName);
+  },
+} as const;
+
+/** Times of the live layer (vanishing ink 5 s, laser 1 s, fade over the last second): the renderer fades against them. */
+export const annotateTimings = { vanishMs: VANISH_MS, laserMs: LASER_MS, fadeMs: FADE_MS } as const;
+
+export interface AnnotationsWiring {
+  bus: EventBus;
+  /** The signaling client (the relay codec of `#clavis` seals and opens the bodies on their way). */
+  client: AnnotatePort;
+  /** Test seams. */
+  clock?: ConstructorParameters<typeof AnnotationSession>[0]['clock'];
+  newId?: () => string;
+}
+
+export interface AnnotationsHandle {
+  api: AnnotationsApi;
+  /** Idempotent; also runs on `room.exit`, kick and closed signaling. Detaches from the store buffer and releases timers and listeners. */
+  dispose(): void;
+}
+
+/**
+ * Builds the annotation engine for one room visit. It takes over `collabStore.annotate.pending` (what arrived since the bindings were
+ * bound) and from then on every annotation fact (see `bindings.ts`). Register it after `bindStores`, like the whiteboard; the room wiring
+ * calls `setAnnotations(handle.api)` next to the mesh engine and `handle.dispose()` when the room ends.
+ */
+export function buildAnnotations(wiring: AnnotationsWiring): AnnotationsHandle {
+  const sharing = (owner: string): boolean => {
+    const peers = peersStore.getState();
+    if (peers.self?.peerId === owner) return peers.self.status.screen;
+    return peers.peers.get(owner)?.status.screen === true;
+  };
+  const options: ConstructorParameters<typeof AnnotationSession>[0] = {
+    bus: wiring.bus,
+    client: wiring.client,
+    env: { selfId: () => roomStore.getState().selfPeerId, sharing },
+    source: { attach: (sink) => collabStore.getState().attachAnnotate(sink, wiring.clock?.now() ?? Date.now()) },
+  };
+  if (wiring.clock) options.clock = wiring.clock;
+  if (wiring.newId) options.newId = wiring.newId;
+  const s = new AnnotationSession(options);
+  const api: AnnotationsApi = {
+    active: true,
+    selfId: () => roomStore.getState().selfPeerId,
+    canDraw: (o) => s.canDraw(o),
+    isOwner: (o) => s.isOwner(o),
+    canEdit: (o, id) => s.canEdit(o, id),
+    view: (o) => s.model.view(o),
+    subscribe: (l) => s.model.subscribe(l),
+    history: (o) => s.history.state(o),
+    subscribeHistory: (l) => s.history.subscribe(l),
+    now: () => wiring.clock?.now() ?? Date.now(),
+    beginStroke: (o, st) => s.beginStroke(o, st),
+    laser: (o, p) => {
+      s.laser(o, p);
+    },
+    laserEnd: (o, p) => {
+      s.laserEnd(o, p);
+    },
+    cancelStrokes: () => {
+      s.cancelStrokes();
+    },
+    createShape: (o, b) => s.createShape(o, b),
+    moveShape: (o, id, pts) => s.moveShape(o, id, pts),
+    deleteShape: (o, id) => s.deleteShape(o, id),
+    clearShapes: (o) => s.clearShapes(o),
+    createText: (o, b, id) => s.createText(o, b, id),
+    newId: () => s.newAnnotationId(),
+    updateText: (o, id, b) => s.updateText(o, id, b),
+    moveText: (o, id, p) => s.moveText(o, id, p),
+    deleteText: (o, id) => s.deleteText(o, id),
+    clearTexts: (o) => s.clearTexts(o),
+    draftText: (o, id, b) => {
+      s.draftText(o, id, b);
+    },
+    withdrawDraft: (o, id, b) => {
+      s.withdrawDraft(o, id, b);
+    },
+    setAllowed: (o, a) => s.setAllowed(o, a),
+    undo: (o) => s.undo(o),
+    redo: (o) => s.redo(o),
+  };
+  return {
+    api,
+    dispose: () => {
+      s.dispose();
+    },
+  };
+}
+// ---- end P5-T08 ----------------------------------------------------------------------------------------------------

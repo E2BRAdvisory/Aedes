@@ -2,6 +2,8 @@ import { createStore, useStore } from 'zustand';
 
 import type { TransferDirection, TransferState } from '../core/events/EventBus';
 import type { PollView, WbMeta } from '../core/signaling/protocol.gen';
+import type { AnnotateInbound } from '../core/collab/annotations/types'; // P5-T08
+import { EPHEMERAL_TYPES } from './annotateTypes'; // P5-T08
 
 export type PlayerKind = 'youtube' | 'video' | 'audio';
 export const CAPTION_MAX_LINES = 200;
@@ -42,7 +44,15 @@ export interface CollabState {
     unreadable: number;
   };
   editor: { open: boolean; locked: boolean; openForAll: boolean };
-  annotate: { active: boolean; disabledFor: string[]; ownerPeerId: string | null };
+  annotate: {
+    active: boolean;
+    disabledFor: string[];
+    ownerPeerId: string | null;
+    /** P5-T08: facts that arrived while nobody consumed them (see `feedAnnotate`), in arrival order. */
+    pending: readonly AnnotateInbound[];
+    /** P5-T08: stored operations the buffer had to drop (over `ANNOTATE_BUFFER_MAX` for one screen). */
+    pendingLost: number;
+  };
   polls: PollView[];
   player: { open: boolean; url: string | null; kind: PlayerKind | null; openedBy: string | null };
   captions: { running: boolean; lang: string | null; lines: CaptionLine[] };
@@ -54,6 +64,14 @@ export interface CollabState {
   applyWbAction(patch: Partial<CollabState['whiteboard']>): void;
   setEditor(patch: Partial<CollabState['editor']>): void;
   setAnnotate(patch: Partial<CollabState['annotate']>): void;
+  /**
+   * P5-T08: every annotation fact of the room (validated frame, replay of `room.joined`, end of a screen, departure of a peer).
+   * With a consumer attached it goes straight to it; without one it waits in `annotate.pending` (bounded) and `attachAnnotate`
+   * hands it over, in order, when the consumer comes.
+   */
+  feedAnnotate(ev: AnnotateInbound): void;
+  /** P5-T08: registers the consumer (the annotation session); drains the buffer into it first. Returns the detach function. */
+  attachAnnotate(sink: (ev: AnnotateInbound) => void, now?: number): () => void;
   setPolls(polls: PollView[]): void;
   upsertPoll(poll: PollView): void;
   removePoll(pollId: string): void;
@@ -79,7 +97,7 @@ const initial = () => ({
     unreadable: 0,
   },
   editor: { open: false, locked: false, openForAll: false },
-  annotate: { active: false, disabledFor: [] as string[], ownerPeerId: null as string | null },
+  annotate: { active: false, disabledFor: [] as string[], ownerPeerId: null as string | null, pending: [] as readonly AnnotateInbound[], pendingLost: 0 },
   polls: [] as PollView[],
   player: { open: false, url: null as string | null, kind: null as PlayerKind | null, openedBy: null as string | null },
   captions: { running: false, lang: null as string | null, lines: [] as CaptionLine[] },
@@ -98,7 +116,49 @@ export function playerKindOf(url: string): PlayerKind {
   return 'video';
 }
 
-export const collabStore = createStore<CollabState>()((set) => ({
+// ---- P5-T08: the buffer of annotation facts --------------------------------------------------------------------------------
+/** The most facts kept per screen while nobody consumes them (02 section 5.11: "<= 500 messages / 10 s per owner"). */
+export const ANNOTATE_BUFFER_MAX = 500;
+/** Live facts (strokes, laser, drafts) older than this are worthless and are dropped from the buffer. */
+export const ANNOTATE_BUFFER_TTL_MS = 10_000;
+
+let annotateSink: ((ev: AnnotateInbound) => void) | null = null;
+
+const isEphemeral = (ev: AnnotateInbound): boolean => ev.kind === 'frame' && EPHEMERAL_TYPES.includes(ev.type);
+const screenOf = (ev: AnnotateInbound): string | null => (ev.kind === 'frame' ? ev.payload.screenOwnerId : ev.kind === 'screen_stopped' ? ev.owner : ev.kind === 'peer_left' ? ev.peerId : null);
+
+/** `pending` after `ev` arrived at time `ev.at`: stale live facts gone, a replay or a screen end voids what it supersedes, per-screen cap. */
+function buffered(pending: readonly AnnotateInbound[], ev: AnnotateInbound): { pending: AnnotateInbound[]; lost: number } {
+  let list = ev.kind === 'replay' ? [] : pending.filter((p) => !(isEphemeral(p) && p.at < ev.at - ANNOTATE_BUFFER_TTL_MS));
+  // the end of a screen voids everything that was said about it before
+  if (ev.kind === 'screen_stopped' || ev.kind === 'peer_left') list = list.filter((p) => p.kind === 'replay' || screenOf(p) !== screenOf(ev));
+  list.push(ev);
+  let lost = 0;
+  if (ev.kind === 'screen_stopped' || ev.kind === 'peer_left') {
+    // the ends of screens and the departures are bounded too (one entry per peer that left, until a consumer attaches)
+    const marks = list.filter((p) => p.kind === 'screen_stopped' || p.kind === 'peer_left');
+    for (const m of marks.slice(0, Math.max(0, marks.length - ANNOTATE_BUFFER_MAX))) {
+      list.splice(list.indexOf(m), 1);
+      lost++;
+    }
+  }
+  const key = screenOf(ev);
+  if (ev.kind === 'frame' && key !== null) {
+    const mine = list.filter((p) => p.kind === 'frame' && screenOf(p) === key);
+    let over = mine.length - ANNOTATE_BUFFER_MAX;
+    while (over > 0) {
+      const victim = mine.find((p) => isEphemeral(p)) ?? mine[0];
+      if (victim === undefined) break;
+      mine.splice(mine.indexOf(victim), 1);
+      list.splice(list.indexOf(victim), 1);
+      if (!isEphemeral(victim)) lost++;
+      over--;
+    }
+  }
+  return { pending: list, lost };
+}
+
+export const collabStore = createStore<CollabState>()((set, get) => ({
   ...initial(),
   applyWbMeta: (m) => {
     set((s) => ({
@@ -124,6 +184,36 @@ export const collabStore = createStore<CollabState>()((set) => ({
   },
   setAnnotate: (patch) => {
     set((s) => ({ annotate: { ...s.annotate, ...patch } }));
+  },
+  feedAnnotate: (ev) => {
+    if (annotateSink !== null) {
+      try {
+        annotateSink(ev);
+      } catch {
+        // a consumer that throws must not take the bus down with it
+      }
+      return;
+    }
+    set((s) => {
+      const r = buffered(s.annotate.pending, ev);
+      return { annotate: { ...s.annotate, pending: r.pending, pendingLost: s.annotate.pendingLost + r.lost } };
+    });
+  },
+  attachAnnotate: (sink, now) => {
+    const stale = now === undefined ? Number.NEGATIVE_INFINITY : now - ANNOTATE_BUFFER_TTL_MS;
+    const waiting = get().annotate.pending.filter((p) => !(isEphemeral(p) && p.at < stale));
+    set((s) => ({ annotate: { ...s.annotate, pending: [] } }));
+    annotateSink = sink;
+    for (const ev of waiting) {
+      try {
+        sink(ev);
+      } catch {
+        // see feedAnnotate
+      }
+    }
+    return () => {
+      if (annotateSink === sink) annotateSink = null;
+    };
   },
   setPolls: (polls) => {
     set({ polls });

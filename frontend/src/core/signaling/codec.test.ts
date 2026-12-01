@@ -79,7 +79,7 @@ describe('decodeFrame: S2C golden fixtures', () => {
     }
     expect(validationLevel('session.welcome')).toBe('full');
     expect(validationLevel('wb.pointer')).toBe('full');
-    expect(validationLevel('annotate.stroke')).toBe('shape');
+    expect(validationLevel('breakout.move')).toBe('shape');
     expect(S2C_PAYLOAD_CHECKS['room.joined']).toBeTypeOf('function');
   });
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
+import { AnnotateTileOverlay, useAnnotateTileMenuItems } from '../../features/annotate'; // P5-T08
 import { DockVisibility, Dock, PushToTalk, type MoreMenuSlot } from '../../features/instrumenta';
 import { LimenHeader } from '../../features/limen';
 import { EndState, ModerationControls, ModerationDialogs, Notices, renderParticipantActions, useHasEndState, useTileMenuItems } from '../../features/moderation';
@@ -27,6 +28,9 @@ export interface RoomProps {
   request: JoinParams;
 }
 
+/** Elements of `screenOverlay` kept: a few screens at a time, the rest of the peers of a long call have none. */
+const OVERLAY_CACHE_MAX = 32;
+
 const open = (panel: string) => (): void => {
   uiStore.getState().open(panel);
 };
@@ -40,7 +44,7 @@ const open = (panel: string) => (): void => {
  *
  * MOUNT POINTS for the features that arrive after this task (one line each, see the markers below):
  *  - `P5 overlay` : full-room overlays (whiteboard, shared player, captions, consent dialogs), inside `<main>`;
- *  - `P5 tile`    : overlay over the shared-screen tile (annotations): the `screenOverlay` prop of `Spatium`, passed below;
+ *  - `P5 tile`    : overlay over the shared-screen tile (annotations, P5-T08): the `screenOverlay` prop of `Spatium`, passed below;
  *  - `P5 more`    : MoreMenu slots (`moreSlots`);
  *  - `P5 tiles`   : tile-menu providers (`composeTileMenuItems(...)`);
  *  - `P5 life`    : `build...`/`dispose` of the feature engines belong to `buildEngine` in `app/services.ts` (room lifetime).
@@ -78,9 +82,10 @@ export function Room({ request }: RoomProps) {
 
   const moderationItems = useTileMenuItems();
   const viewItems = useTileViewMenuItems();
+  const annotateItems = useAnnotateTileMenuItems(); // P5-T08 (P5 tiles): "Annotate this screen" on a shared-screen tile
   const tileMenuItems = useMemo(
-    () => composeTileMenuItems(moderationItems, viewItems /* P5 tiles: compose the new providers here */),
-    [moderationItems, viewItems],
+    () => composeTileMenuItems(moderationItems, viewItems, annotateItems /* P5 tiles: compose the new providers here */),
+    [moderationItems, viewItems, annotateItems],
   );
 
   const editorOpen = useStore(collabStore, (s) => s.editor.open);
@@ -144,8 +149,23 @@ export function Room({ request }: RoomProps) {
   const onLeft = useCallback(() => {
     if (!savePending.current) navigate('/'); // the save prompt is open: the exit continues from its buttons
   }, []);
-  // P5 tile: the overlay of the annotations on a shared screen goes here, e.g. `(tile) => <AnnotationLayer ownerId={tile.peerId} tileId={tile.id} />`
-  const screenOverlay = useCallback((): ReactNode => null, []);
+  // P5-T08 (P5 tile): the overlay of the annotations on a shared screen. `VideoTile` is memoised on `overlay`, so the element of a tile is
+  // made once and kept (a new element at every render of the grid would re-render every screen tile); the cache is bounded.
+  const overlays = useRef(new Map<string, ReactNode>());
+  const screenOverlay = useCallback((tile: { id: string; peerId: string }): ReactNode => {
+    const cache = overlays.current;
+    const key = `${tile.id}|${tile.peerId}`;
+    let el = cache.get(key);
+    if (el === undefined) {
+      el = <AnnotateTileOverlay tileId={tile.id} ownerPeerId={tile.peerId} />;
+      cache.set(key, el);
+      if (cache.size > OVERLAY_CACHE_MAX) {
+        const oldest = cache.keys().next();
+        if (oldest.done !== true) cache.delete(oldest.value);
+      }
+    }
+    return el;
+  }, []);
 
   // P4-T17: denial / kick / room-closed screens replace the room
   if (hasEndState) return <EndState />;
