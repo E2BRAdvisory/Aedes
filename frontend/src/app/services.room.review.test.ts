@@ -177,6 +177,13 @@ describe('R3: the wiring of the room, one test per contract', () => {
     await r.join();
     await settle();
     expect(clavisService.getSnapshot().status).toBe('on'); // `installRelayCodec(client)` ran before `connect()`
+    // the HMAC of `fpAuth` runs on WebCrypto's own threads: fake timers do not drive it, so wait for the frame instead of guessing a delay
+    await vi.waitFor(
+      () => {
+        expect(r.frames('webrtc.offer')).toHaveLength(1);
+      },
+      { timeout: 5000 },
+    );
     const offer = r.frames('webrtc.offer')[0];
     expect(typeof offer?.payload['fpAuth']).toBe('string'); // `fpAuth` reached the PeerSession
     r.runtime.session.leave();

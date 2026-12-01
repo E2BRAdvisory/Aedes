@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { build, type OutputFile } from 'esbuild';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { build as buildSite, hashTree } from '../../build.mjs';
 
@@ -76,36 +76,52 @@ describe('how the primitive styles reach the bundle', () => {
 });
 
 describe('the whole site build with the new public/ assets', () => {
-  it('is deterministic, links fonts.css and tokens.css, and copies fonts, sounds and favicon verbatim', async () => {
-    const { mkdtemp, readFile, rm } = await import('node:fs/promises');
+  // Each full build copies and precompresses the 14 MB MediaPipe wasm runtime (P5-T16) and the 3.6 MB rnnoise.wasm (P5-T17) with a
+  // synchronous brotli pass: 4-8 s alone, much more when the whole suite runs in parallel on a loaded machine. The work is split in two
+  // steps with a budget of their own (build A once, then build B for the comparison) instead of one test that holds both builds under
+  // a 20 s limit; the coverage is the same and the timeout is a ceiling for a stalled build, not a measure of speed.
+  const BUILD_TIMEOUT_MS = 90_000;
+  let base = '';
+  let outA = '';
+  let hashesA: Record<string, string> = {};
+
+  beforeAll(async () => {
+    const { mkdtemp } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
     const path = await import('node:path');
-    const base = await mkdtemp(path.join(tmpdir(), 'aedes-p4t02-'));
-    try {
-      const outA = path.join(base, 'a');
-      const outB = path.join(base, 'b');
-      await buildSite({ outDir: outA, copyTo: null, silent: true });
-      await buildSite({ outDir: outB, copyTo: null, silent: true });
-      const hashesA = await hashTree(outA);
-      expect(hashesA).toEqual(await hashTree(outB));
+    base = await mkdtemp(path.join(tmpdir(), 'aedes-p4t02-'));
+    outA = path.join(base, 'a');
+    await buildSite({ outDir: outA, copyTo: null, silent: true });
+    hashesA = await hashTree(outA);
+  }, BUILD_TIMEOUT_MS);
 
-      const html = await readFile(path.join(outA, 'index.html'), 'utf8');
-      expect(html).toContain('<link rel="stylesheet" href="/fonts/fonts.css" />');
-      expect(html).toContain('<link rel="stylesheet" href="/tokens.css" />');
-      expect(html.indexOf('/fonts/fonts.css')).toBeLessThan(html.indexOf('/tokens.css'));
+  afterAll(async () => {
+    const { rm } = await import('node:fs/promises');
+    if (base !== '') await rm(base, { recursive: true, force: true });
+  });
 
-      for (const file of ['favicon.svg', 'tokens.css', 'fonts/fonts.css', 'fonts/inter-latin-wght-normal.woff2', 'sounds/join.wav', 'sounds/emoji.wav']) {
-        expect(hashesA[file], file).toBeDefined();
-        const source = await readFile(path.join(ROOT, 'public', file));
-        expect(hashesA[file], `${file} is copied verbatim`).toBe(createHash('sha256').update(source).digest('hex'));
-      }
-      // woff2 is already compressed: no .br/.gz siblings; the CSS gets them
-      expect(Object.keys(hashesA).some((file) => /\.woff2\.(?:br|gz)$/.test(file))).toBe(false);
-      expect(hashesA['fonts/fonts.css.br']).toBeDefined();
-    } finally {
-      await rm(base, { recursive: true, force: true });
+  it('is deterministic: a second build gives the same tree', async () => {
+    const path = await import('node:path');
+    const outB = path.join(base, 'b');
+    await buildSite({ outDir: outB, copyTo: null, silent: true });
+    expect(await hashTree(outB)).toEqual(hashesA);
+  }, BUILD_TIMEOUT_MS);
+
+  it('links fonts.css and tokens.css, and copies fonts, sounds and favicon verbatim', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const path = await import('node:path');
+    const html = await readFile(path.join(outA, 'index.html'), 'utf8');
+    expect(html).toContain('<link rel="stylesheet" href="/fonts/fonts.css" />');
+    expect(html).toContain('<link rel="stylesheet" href="/tokens.css" />');
+    expect(html.indexOf('/fonts/fonts.css')).toBeLessThan(html.indexOf('/tokens.css'));
+
+    for (const file of ['favicon.svg', 'tokens.css', 'fonts/fonts.css', 'fonts/inter-latin-wght-normal.woff2', 'sounds/join.wav', 'sounds/emoji.wav']) {
+      expect(hashesA[file], file).toBeDefined();
+      const source = await readFile(path.join(ROOT, 'public', file));
+      expect(hashesA[file], `${file} is copied verbatim`).toBe(createHash('sha256').update(source).digest('hex'));
     }
-    // two full builds, each copying and precompressing the 14 MB MediaPipe wasm runtime (P5-T16) and the 3.6 MB
-    // rnnoise.wasm (P5-T17): several seconds in total, the 5 s default left no margin on a loaded CI machine
-  }, 20_000);
+    // woff2 is already compressed: no .br/.gz siblings; the CSS gets them
+    expect(Object.keys(hashesA).some((file) => /\.woff2\.(?:br|gz)$/.test(file))).toBe(false);
+    expect(hashesA['fonts/fonts.css.br']).toBeDefined();
+  });
 });
