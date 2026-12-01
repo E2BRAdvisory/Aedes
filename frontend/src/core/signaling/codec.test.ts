@@ -79,7 +79,7 @@ describe('decodeFrame: S2C golden fixtures', () => {
     }
     expect(validationLevel('session.welcome')).toBe('full');
     expect(validationLevel('wb.pointer')).toBe('full');
-    expect(validationLevel('breakout.move')).toBe('shape');
+    expect(validationLevel('file.meta')).toBe('shape');
     expect(S2C_PAYLOAD_CHECKS['room.joined']).toBeTypeOf('function');
   });
 
@@ -145,7 +145,7 @@ describe('decodeFrame: stages of the pipeline', () => {
   });
 
   it('normalises an absent payload to {} and drops unknown top-level members', () => {
-    const r = decodeFrame(enc({ id: ID, type: 'breakout.warning', timestamp: 1, extra: 'x' }));
+    const r = decodeFrame(enc({ id: ID, type: 'file.abort', senderId: PEER, timestamp: 1, extra: 'x' }));
     expect(r.ok).toBe(true);
     if (r.ok) {
       expect(r.msg.payload).toEqual({});
@@ -184,9 +184,9 @@ describe('decodeFrame: stages of the pipeline', () => {
   });
 
   it('counts bytes, not characters, against the budget', () => {
-    const budget = S2C_SPECS['breakout.warning'].maxBytes;
+    const budget = S2C_SPECS['file.abort'].maxBytes;
     const n = Math.floor(budget / 2) - 20;
-    const raw = enc({ id: ID, type: 'breakout.warning', payload: { s: 'é'.repeat(n) }, timestamp: 1 });
+    const raw = enc({ id: ID, type: 'file.abort', senderId: PEER, payload: { s: 'é'.repeat(n) }, timestamp: 1 });
     expect(raw.length).toBeLessThan(budget);
     expect(utf8Length(raw)).toBeGreaterThan(budget);
     expect(decodeFrame(raw)).toMatchObject({ ok: false, code: 'protocol.too_large' });
@@ -197,7 +197,7 @@ describe('decodeFrame: stages of the pipeline', () => {
   });
 
   it('enforces the JSON depth (global 32, per type) before parsing and the token budget', () => {
-    const deep = (d: number): string => `{"id":"${ID}","type":"breakout.warning","payload":{"a":${'['.repeat(d)}${']'.repeat(d)}},"timestamp":1}`;
+    const deep = (d: number): string => `{"id":"${ID}","type":"file.abort","senderId":"${PEER}","payload":{"a":${'['.repeat(d)}${']'.repeat(d)}},"timestamp":1}`;
     expect(decodeFrame(deep(20)).ok).toBe(true);
     expect(decodeFrame(deep(40))).toMatchObject({ ok: false, code: 'protocol.bad_json' });
     // a raw 100k-deep text must not blow the stack
@@ -208,13 +208,13 @@ describe('decodeFrame: stages of the pipeline', () => {
       `{"id":"${ID}","type":"wb.object.upsert","payload":{"objectId":"o","version":1,"authorId":"${PEER}","authorName":"x","object":${'{"a":'.repeat(d)}1${'}'.repeat(d)}},"timestamp":1}`;
     expect(decodeFrame(nested(10)).ok).toBe(true);
     expect(decodeFrame(nested(18))).toMatchObject({ ok: false, code: 'protocol.too_large' });
-    const tokens = (n: number): string => enc({ id: ID, type: 'breakout.warning', payload: { a: new Array<number>(n).fill(1) }, timestamp: 1 });
+    const tokens = (n: number): string => enc({ id: ID, type: 'file.abort', senderId: PEER, payload: { a: new Array<number>(n).fill(1) }, timestamp: 1 });
     expect(decodeFrame(tokens(9000)).ok).toBe(true);
-    expect(decodeFrame(tokens(S2C_SPECS['breakout.warning'].maxTokens + 1))).toMatchObject({ ok: false, code: 'protocol.too_large' });
+    expect(decodeFrame(tokens(S2C_SPECS['file.abort'].maxTokens + 1))).toMatchObject({ ok: false, code: 'protocol.too_large' });
   });
 
   it('ignores braces and brackets inside strings when scanning', () => {
-    const raw = enc({ id: ID, type: 'breakout.warning', payload: { a: '[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\\"{{{{{{' }, timestamp: 1 });
+    const raw = enc({ id: ID, type: 'file.abort', senderId: PEER, payload: { a: '[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\\"{{{{{{' }, timestamp: 1 });
     expect(decodeFrame(raw).ok).toBe(true);
   });
 });

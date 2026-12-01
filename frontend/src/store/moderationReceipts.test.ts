@@ -100,6 +100,9 @@ describe('client obligations on a received moderation.*', () => {
 
 describe('end-state details', () => {
   it('keeps the detail of room.denied and session.kicked for the end screens, and clears it on a new join', () => {
+    act(() => {
+      roomStore.getState().setConnection('connecting'); // a denial answers a join; one that arrives in a room answers a move (P5-T11)
+    });
     bus.emit('room.denied', srv('room.denied', { reason: 'unauthorized', loginUrl: '/login', detail: 'login_required' }));
     expect(moderationStore.getState().end).toEqual({ detail: 'login_required', loginUrl: '/login' });
     bus.emit('session.kicked', srv('session.kicked', { kind: 'kick', byName: 'Ann', reason: 'spam', banned: false }));

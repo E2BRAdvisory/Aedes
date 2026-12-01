@@ -15,6 +15,7 @@ import { aiStore } from './aiStore';
 import { CONVERSATION_AI, CONVERSATION_ALL, type ChatMessage, chatStore } from './chatStore';
 import { collabStore } from './collabStore';
 import { mediaStore } from './mediaStore';
+import { breakoutStore } from './breakoutStore'; // P5-T11
 import { moderationStore, type EndDetail, type ModerationReceipt } from './moderationStore';
 import { peersStore } from './peersStore';
 import { roomStore } from './roomStore';
@@ -48,8 +49,16 @@ export function resetRoomScopedStores(options: { keepRoom?: boolean } = {}): voi
   viewStore.getState().resetRoom(); // P5-T21
   transferStore.getState().reset(); // P5-T04
   recordingStore.getState().reset(); // P5-T18
+  breakoutStore.getState().reset(); // P5-T11
   if (!options.keepRoom) roomStore.getState().resetRoom();
 }
+
+/**
+ * P5-T11: a denial that does not end the visit. A denial that names the breakout ticket is always followed by a join of the main
+ * room without it (`app/roomFlow.ts`), and a denial that arrives while the user is in a room answers a MOVE to another room
+ * (full family, locked room): the user stays where they are and the flow tells them, no end screen.
+ */
+const keepsTheVisit = (p: { detail?: string | undefined }): boolean => p.detail === 'breakout_ticket' || roomStore.getState().connection === 'joined';
 
 const isPlainBody = (b: unknown): b is ChatBody =>
   typeof b === 'object' &&
@@ -196,6 +205,7 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
     ai.getState().setPolicy(p.aiPolicy);
   });
   on('room.denied', ({ payload: p }) => {
+    if (keepsTheVisit(p)) return; // P5-T11
     room.getState().setDenied(p.reason);
   });
   on('lobby.waiting', ({ payload: p }) => {
@@ -224,6 +234,17 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
   });
   on('breakout.state', ({ payload: p }) => {
     room.getState().setBreakoutState(p.state, p.state.now - now());
+    if (!p.state.active) breakoutStore.getState().setWarning(null); // P5-T11: a closed session has nothing left to warn about
+  });
+  // P5-T11: what the other participants say and ask in a breakout session (text of others: the views render it as text)
+  on('breakout.message', ({ payload: p }) => {
+    breakoutStore.getState().pushMessage({ message: p.message, fromName: p.fromName, fromPeerId: p.fromPeerId, at: now() });
+  });
+  on('breakout.help', ({ payload: p }) => {
+    breakoutStore.getState().pushHelp({ roomIndex: p.roomIndex, roomName: p.roomName, peerName: p.peerName, at: now() });
+  });
+  on('breakout.warning', ({ payload: p }) => {
+    breakoutStore.getState().setWarning({ endsAt: p.endsAt, remainingMs: p.remainingMs });
   });
 
   // ---- peers --------------------------------------------------------------------------------------------------
@@ -570,6 +591,7 @@ export function bindModerationReceipts(bus: EventBus, receiver: ModerationReceiv
       moderationStore.getState().reset();
     }),
     bus.on('room.denied', ({ payload: p }) => {
+      if (keepsTheVisit(p)) return; // P5-T11: a move that was refused, or a stale ticket: not an end screen
       const end: EndDetail = {};
       if (p.detail !== undefined) end.detail = p.detail;
       if (p.retryAfterMs !== undefined) end.retryAfterMs = p.retryAfterMs;

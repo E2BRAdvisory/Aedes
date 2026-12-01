@@ -1284,7 +1284,9 @@ export class SignalingClient {
       case 'room.denied':
         if (msg.ackOf !== undefined) {
           // admitted above: it answers our pending join. The room we are in is untouched unless it was our own replay.
-          if (this.pendingJoin?.replay === true) this.replayRefused();
+          // a replay refused only because its breakout ticket is no longer good (the session of the sub-room is over, the room is
+          // gone after a restart) is not the end of the visit: the owner joins the main room again, so the engines of the room stay
+          if (this.pendingJoin?.replay === true) this.replayRefused(msg.payload.detail === 'breakout_ticket');
           this.pendingJoin = null;
         } else if (this.join?.phase === 'lobby') {
           this.join = null; // refused on admission
@@ -1306,11 +1308,15 @@ export class SignalingClient {
    * that was superseded (or one we do not know) leaves it alone. Without `ackOf` (lobby admission, resume push) it
    * updates the record we have.
    */
-  /** Our own replay of the room after a fresh session was refused: the old room is gone, tell the stores once. */
-  private replayRefused(): void {
+  /**
+   * Our own replay of the room after a fresh session was refused: the old room is gone, tell the stores once. `quiet` (a stale
+   * breakout ticket, P5-T11): the record is forgotten but nothing is announced; the denial itself reaches the owner, which joins the
+   * main room without the ticket and replaces the stores by the snapshot of that join.
+   */
+  private replayRefused(quiet = false): void {
     this.join = null;
     this.currentRoomId = null;
-    this.bus.emit('room.exit', { reason: 'error' });
+    if (!quiet) this.bus.emit('room.exit', { reason: 'error' });
   }
 
   /**

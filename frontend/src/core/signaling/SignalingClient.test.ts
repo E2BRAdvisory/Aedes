@@ -64,7 +64,7 @@ function rig(over: Partial<SignalingClientOptions> = {}, shared?: { mock?: MockS
   const warnings: string[] = [];
   const events: { type: string; payload: unknown }[] = [];
   bus.on('signaling.state', (e) => states.push(e.state));
-  for (const t of ['session.welcome', 'room.joined', 'room.exit', 'room.denied', 'webrtc.offer', 'chat.relay', 'session.kicked', 'session.shutdown', 'session.pong', 'lobby.waiting', 'breakout.warning'] as CoreEventName[]) {
+  for (const t of ['session.welcome', 'room.joined', 'room.exit', 'room.denied', 'webrtc.offer', 'chat.relay', 'session.kicked', 'session.shutdown', 'session.pong', 'lobby.waiting', 'file.abort'] as CoreEventName[]) {
     bus.on(t, (payload: unknown) => events.push({ type: t, payload }));
   }
   const client = new SignalingClient({
@@ -432,9 +432,9 @@ describe('inbound validation', () => {
 
   it('normalises a missing payload to {} before it reaches the bus', async () => {
     const r = await openRig();
-    r.mock.socket.receive({ id: mockId(), type: 'breakout.warning', timestamp: 1 });
-    expect(r.events.find((e) => e.type === 'breakout.warning')).toBeDefined();
-    expect((must(r.events.find((e) => e.type === 'breakout.warning')).payload as { payload: unknown }).payload).toEqual({});
+    r.mock.socket.receive({ id: mockId(), type: 'file.abort', senderId: OTHER_PEER, timestamp: 1 });
+    expect(r.events.find((e) => e.type === 'file.abort')).toBeDefined();
+    expect((must(r.events.find((e) => e.type === 'file.abort')).payload as { payload: unknown }).payload).toEqual({});
   });
 
   it('dedupes relays on (senderId, id) with a 256-entry LRU', async () => {
@@ -774,7 +774,7 @@ describe('liveness probe and clock', () => {
   it('any inbound frame postpones the probe', async () => {
     const r = await openRig();
     await tick(15_000);
-    r.mock.push(r.mock.socket, 'breakout.warning', {});
+    r.mock.push(r.mock.socket, 'file.abort', {}, { senderId: OTHER_PEER });
     await tick(15_000);
     expect(r.mock.socket.framesOf('session.ping')).toHaveLength(0);
     await tick(5_000);
@@ -1190,7 +1190,7 @@ describe('relay codec hook (#clavis, P4-T18)', () => {
       },
       unwrap: async (msg) => {
         await Promise.resolve();
-        if (msg.type === 'breakout.warning' && 'drop' in msg.payload) return null;
+        if (msg.type === 'file.abort' && 'drop' in msg.payload) return null;
         return msg;
       },
     };
@@ -1205,11 +1205,11 @@ describe('relay codec hook (#clavis, P4-T18)', () => {
     expect(r.mock.socket.sent.join('')).not.toContain('secret text');
     expect(wrapped).toContain('chat.relay');
     // inbound: dropped frame never reaches the bus, order of the others is kept
-    r.mock.push(r.mock.socket, 'breakout.warning', { n: 1 });
-    r.mock.push(r.mock.socket, 'breakout.warning', { drop: true });
-    r.mock.push(r.mock.socket, 'breakout.warning', { n: 2 });
+    r.mock.push(r.mock.socket, 'file.abort', { n: 1 }, { senderId: OTHER_PEER });
+    r.mock.push(r.mock.socket, 'file.abort', { drop: true }, { senderId: OTHER_PEER });
+    r.mock.push(r.mock.socket, 'file.abort', { n: 2 }, { senderId: OTHER_PEER });
     await tick();
-    const got = r.events.filter((e) => e.type === 'breakout.warning').map((e) => (e.payload as { payload: { n: number } }).payload.n);
+    const got = r.events.filter((e) => e.type === 'file.abort').map((e) => (e.payload as { payload: { n: number } }).payload.n);
     expect(got).toEqual([1, 2]);
   });
 });
@@ -1686,6 +1686,48 @@ describe('cancelled and unsolicited join frames', () => {
       expect(s.framesOf('room.leave')).toHaveLength(0);
       expect(r.events.filter((e) => e.type === 'room.exit')).toHaveLength(1);
     }
+  });
+
+  it('a replay refused only for its breakout ticket announces no room.exit (the owner joins the main room), the denial still reaches the bus (P5-T11)', async () => {
+    const r = await openRig();
+    await joinRoom(r, 'room-1');
+    r.mock.onFrame = (socket, f) => {
+      if (f.type !== 'room.join') return false;
+      r.mock.push(socket, 'room.denied', { reason: 'unauthorized', detail: 'breakout_ticket' }, { ackOf: f.id, roomId: 'room-1' });
+      return true;
+    };
+    r.mock.resumeAnswer = 'unknown';
+    r.mock.socket.serverClose(4011);
+    await tick(250);
+    expect(r.events.filter((e) => e.type === 'room.exit')).toHaveLength(0);
+    expect(r.events.filter((e) => e.type === 'room.denied')).toHaveLength(1);
+    expect(r.client.roomId).toBeNull();
+    // the owner's join of the main room is a plain join on the same connection
+    r.mock.onFrame = (socket, f) => {
+      if (f.type !== 'room.join') return false;
+      r.mock.push(socket, 'room.joined', roomJoinedPayload('room-1'), { ackOf: f.id, roomId: 'room-1' });
+      return true;
+    };
+    const [res] = await Promise.all([r.client.request('room.join', JOIN, { roomId: 'room-1' }), tick()]);
+    expect(res.kind).toBe('typed');
+    expect(r.client.roomId).toBe('room-1');
+  });
+
+  it('a resume push for the room of our pending hop answers it, although another room is confirmed (P5-T11)', async () => {
+    const r = await openRig();
+    await joinRoom(r, 'room-1');
+    const target = 'room-1~b1-0123456789ab';
+    r.mock.onFrame = (_s, f) => f.type === 'room.join'; // the server never answers: the connection drops first
+    const hop = r.client.request('room.join', JOIN, { roomId: target }).catch((e: unknown) => e);
+    await tick();
+    r.mock.socket.serverClose(1006);
+    await tick(1000);
+    expect(r.client.state).toBe('open');
+    r.mock.push(r.mock.socket, 'room.joined', roomJoinedPayload(target, { mainRoomId: 'room-1', resumed: true }), { roomId: target });
+    await tick();
+    expect(r.client.roomId).toBe(target);
+    expect(r.events.filter((e) => e.type === 'room.joined' && (e.payload as { payload: { roomId: string } }).payload.roomId === target)).toHaveLength(1);
+    await hop;
   });
 
   it('a kick or close() while a join is pending cancels it; the late answer changes nothing', async () => {

@@ -62,7 +62,7 @@ import { NoiseSuppressor } from '../core/media/noise/NoiseSuppressor'; // P4-T19
 import type { MediaDevicesLike, PlatformInfo } from '../core/media/types'; // P4-T19
 import { StatsMonitor } from '../core/webrtc/StatsMonitor'; // P4-T19
 import { PeerSession } from '../core/webrtc/PeerSession'; // P4-T19
-import { bindStores } from '../store/bindings'; // P4-T19
+import { bindStores, resetRoomScopedStores } from '../store/bindings'; // P4-T19
 import { uiStore } from '../store/uiStore'; // P4-T19
 import { t } from '../i18n'; // P4-T19
 import { mediaStore } from '../store/mediaStore'; // P4-T19
@@ -98,6 +98,9 @@ import { REDIRECT_ACK_TIMEOUT_MS, requestRedirect, type RedirectOptions, type Re
 import { blockedMediaFeatures, isFramed, type EmbedMediaFeature } from '../embed/policy'; // P5-T27
 import { subscribeStatus, type RoomStatus } from '../embed/status'; // P5-T27
 import { buildWidgetPageView, loadWidgetPageView, widgetJoinPath, type WidgetPageView } from '../embed/widgetPage'; // P5-T27
+import type { BreakoutBroadcastResult, BreakoutHelpResult, BreakoutMoveResult, BreakoutOpen, BreakoutOpenResult, BreakoutState } from '../core/signaling/protocol.gen'; // P5-T11
+import { createTicketStorage, type BreakoutPorts, type MoveNotice, type TicketBacking } from './roomFlow'; // P5-T11
+import { isTerminalStatus } from '../core/webrtc/FileTransfer'; // P5-T11
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -1571,6 +1574,7 @@ export function bindEditor(mux: DataChannelMux, bus: EventBus): () => void {
   disposeEditorSession();
   const wiring: EditorWiring = { mux, open: new Set(), lock: new Set() };
   editorWiring = wiring;
+  let editorRoom: string | null = null;
   const offs = [
     mux.on('editor.open', (peerId) => {
       if (!presenterLevel(roleOf(peerId))) return;
@@ -1583,6 +1587,12 @@ export function bindEditor(mux: DataChannelMux, bus: EventBus): () => void {
     }),
     bus.on('room.peer.left', ({ payload }) => {
       editorSession?.peerLeft(payload.peerId);
+    }),
+    // P5-T11: a move to another room (breakout): the document, its Yjs state and its providers belong to the room that was left, and
+    // must never be synchronised with the peers of the new one. A resume or a lobby admission of the SAME room keeps it.
+    bus.on('room.joined', ({ payload }) => {
+      if (editorRoom !== null && editorRoom !== payload.roomId) disposeEditorSession();
+      editorRoom = payload.roomId;
     }),
     // a role change (promotion / demotion) changes what the local user may do
     peersStore.subscribe(() => {
@@ -2358,6 +2368,8 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       setChat(chat.api);
       const voice = buildVoice(); // P5-T14 (P5 life): the voice commands share the tab's speech engine with the captions
       setVoice(voice.api);
+      const breakoutEngine = buildBreakout({ bus, client }); // P5-T11 (P5 life): the commands and the notices of the breakout session
+      setBreakoutService(breakoutEngine.service);
       const recording = buildRecording({ bus, client, ...(env.recording === undefined ? {} : { options: env.recording }) });
       setRecording(recording.api);
       for (const [role, track] of published) recording.api.onLocalTrack(role, track);
@@ -2386,6 +2398,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             chat.dispose(); // P5-T01
             voice.dispose(); // P5-T14: releases the commands' subscription of the recogniser
             whisper.dispose(); // P5-T15: stops the recorders and the meter, aborts the request in flight (the mic track is the call's: not stopped here)
+            breakoutEngine.dispose(); // P5-T11
             files.dispose();
             stats.dispose();
             if (networkPanelSink === panel) registerNetworkPanel(null);
@@ -2401,6 +2414,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             if (captionsApi === captions.api) setCaptions(null); // P5-T13
             if (chatApi === chat.api) setChat(null); // P5-T01
             if (voiceApi === voice.api) setVoice(null); // P5-T14
+            if (breakoutService === breakoutEngine.service) setBreakoutService(null); // P5-T11
             if (connectivityAuth === auth) setConnectivityAuthorization(null);
             if (connectivityIce === ice) setConnectivityIceConfig(null);
             await saved;
@@ -2480,6 +2494,21 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
         }
       },
       teardown: finish,
+      // P5-T11: tickets in `sessionStorage`, the transfers to abort, the words of a move
+      breakout: createBreakoutPorts({
+        ...(env.signaling?.storage === undefined ? {} : { storage: env.signaling.storage }),
+        toLocalTime: (serverMs) => client.toLocalTime(serverMs),
+        // the move ended in the lobby of the main room (no `room.joined` to tell the engines): the old room goes as an exit would take it
+        releaseRoom: () => {
+          try {
+            engine?.mesh.manager.teardownAll();
+          } catch {
+            /* a leaked connection is reported by the manager itself; the rest of the release goes on */
+          }
+          disposeEditorSession();
+          resetRoomScopedStores({ keepRoom: true });
+        },
+      }),
       // 4003: the page is NOT reloaded by itself (a mixed-version rollout would loop): the user is told, and the reload is the
       // action behind "Join again"
       onReloadNeeded: () => {
@@ -4064,3 +4093,257 @@ export function setActiveRoomsApi(api: ActiveRoomsApi): void {
   activeRoomsApi = api;
 }
 // ---- end P5-T30 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T11: breakout rooms (the panel, the banner and the manager are features/breakout; the move itself is app/roomFlow.ts) ----------
+//
+// Three things live here: the commands of the panel (`breakout`, plain requests over the signaling client), the ports of the migration
+// that the room flow needs from the rest of the app (tickets in `sessionStorage`, the file transfers to abort, the words for the user)
+// and the small engine of a room visit (the manager's state refresh and the notices of the session).
+
+export type { BreakoutBroadcastResult, BreakoutHelpResult, BreakoutMoveResult, BreakoutOpen, BreakoutOpenResult, BreakoutState };
+export type { MoveNotice };
+
+export type BreakoutOutcome<T = undefined> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string };
+
+/** What the breakout panel can ask of the server. Every command resolves; none throws. Which ones the hub allows to whom is the hub's call. */
+export interface BreakoutService {
+  /** A presenter-level member of the MAIN room. `assignments`: peer id -> room index (0-based); the others get a ticket for the main room. */
+  open(request: BreakoutOpen): Promise<BreakoutOutcome<BreakoutOpenResult>>;
+  close(): Promise<BreakoutOutcome>;
+  /** Moves another member to the room `roomIndex` (-1 = the main room). */
+  move(peerId: string, roomIndex: number): Promise<BreakoutOutcome<BreakoutMoveResult>>;
+  /** Moves the sender (a presenter-level member) to the room `roomIndex` (-1 = the main room). */
+  join(roomIndex: number): Promise<BreakoutOutcome>;
+  /** A member of a sub-room goes back to the main room (the hub decides if that is allowed). */
+  returnToMain(): Promise<BreakoutOutcome>;
+  /** `roomIndex` absent: every room, the main room included. */
+  broadcast(message: string, roomIndex?: number): Promise<BreakoutOutcome<BreakoutBroadcastResult>>;
+  /** A guest of a sub-room asks the presenters to come. */
+  help(): Promise<BreakoutOutcome<BreakoutHelpResult>>;
+  /** Asks for the state this client is meant to see (a manager view that arrived without its lists) and puts it in the store. */
+  refresh(): Promise<BreakoutOutcome>;
+}
+
+const breakoutDisconnected = (): Promise<BreakoutOutcome<never>> => Promise.resolve({ ok: false, code: 'client.disconnected' });
+export const inertBreakoutService: BreakoutService = {
+  open: breakoutDisconnected,
+  close: breakoutDisconnected,
+  move: breakoutDisconnected,
+  join: breakoutDisconnected,
+  returnToMain: breakoutDisconnected,
+  broadcast: breakoutDisconnected,
+  help: breakoutDisconnected,
+  refresh: breakoutDisconnected,
+};
+
+let breakoutService: BreakoutService = inertBreakoutService;
+
+/** The commands of the visit that is live (inert outside a room). A stable object: components keep it and call it from handlers. */
+export const breakout: BreakoutService = {
+  open: (r) => breakoutService.open(r),
+  close: () => breakoutService.close(),
+  move: (peerId, roomIndex) => breakoutService.move(peerId, roomIndex),
+  join: (roomIndex) => breakoutService.join(roomIndex),
+  returnToMain: () => breakoutService.returnToMain(),
+  broadcast: (...args) => breakoutService.broadcast(...args),
+  help: () => breakoutService.help(),
+  refresh: () => breakoutService.refresh(),
+};
+
+/** Injection point (and test seam). Returns the previous service; `null` restores the inert one. */
+export function setBreakoutService(service: BreakoutService | null): BreakoutService {
+  const previous = breakoutService;
+  breakoutService = service ?? inertBreakoutService;
+  return previous;
+}
+
+/** The breakout requests of 02 section 5.16 as the `BreakoutService`. Never throws: a failure is `{ok:false, code}`. */
+export function makeBreakoutService(client: Pick<SignalingClient, 'request'>, now: () => number = Date.now): BreakoutService {
+  const failed = (error: unknown): { ok: false; code: string } => ({ ok: false, code: codeOf(error) });
+  const ok = <T,>(value: T): BreakoutOutcome<T> => ({ ok: true, value });
+  const unexpected: BreakoutOutcome<never> = { ok: false, code: 'protocol.invalid_payload' };
+  return {
+    open: (request) =>
+      client.request('breakout.open', request).then(
+        (r) => (r.kind === 'ack' && r.result !== undefined ? ok(r.result) : unexpected),
+        failed,
+      ),
+    close: () => client.request('breakout.close', {}).then(() => ok(undefined), failed),
+    move: (peerId, roomIndex) =>
+      client.request('breakout.move', { roomIndex }, { targetPeerId: peerId }).then(
+        (r) => (r.kind === 'ack' && r.result !== undefined ? ok(r.result) : unexpected),
+        failed,
+      ),
+    join: (roomIndex) => client.request('breakout.join', { roomIndex }).then(() => ok(undefined), failed),
+    returnToMain: () => client.request('breakout.return', {}).then(() => ok(undefined), failed),
+    broadcast: (message, roomIndex) =>
+      client.request('breakout.broadcast', roomIndex === undefined ? { message } : { message, roomIndex }).then(
+        (r) => (r.kind === 'ack' && r.result !== undefined ? ok(r.result) : unexpected),
+        failed,
+      ),
+    help: () =>
+      client.request('breakout.help', {}).then(
+        (r) => (r.kind === 'ack' && r.result !== undefined ? ok(r.result) : unexpected),
+        failed,
+      ),
+    refresh: () =>
+      client.request('breakout.state', {}).then((r) => {
+        const state = r.kind === 'ack' ? r.result : undefined;
+        if (state === undefined) return unexpected;
+        roomStore.getState().setBreakoutState(state, state.now - now());
+        return ok(undefined);
+      }, failed),
+  };
+}
+
+/** The words of a move (and of the other things the flow tells the user): a toast and a polite announcement. */
+export function toastOfMove(notice: MoveNotice): void {
+  const ui = uiStore.getState();
+  const say = (kind: 'info' | 'success' | 'warn' | 'error', message: string): void => {
+    ui.toast(kind, message); // the toast list is a live region: it is announced by itself
+  };
+  switch (notice.kind) {
+    case 'moved': {
+      const name = notice.roomName;
+      if (notice.isMain) {
+        const reason = notice.reason;
+        if (reason === 'closed') say('info', t('The breakout session was closed. You are back in the main room.', { ns: 'toasts' }));
+        else if (reason === 'timeout') say('info', t('The breakout time is over. You are back in the main room.', { ns: 'toasts' }));
+        else if (reason === 'idle') say('info', t('The breakout session ended because every room was empty. You are back in the main room.', { ns: 'toasts' }));
+        else say('info', t('You are back in the main room.', { ns: 'toasts' }));
+      } else if (name === null) say('info', t('You moved to a breakout room.', { ns: 'toasts' }));
+      else say('info', t('You moved to {{name}}.', { ns: 'toasts', vars: { name } }));
+      return;
+    }
+    case 'returned_to_main':
+      say('warn', t('Your breakout room is no longer available. You are in the main room.', { ns: 'toasts' }));
+      return;
+    case 'transfers_aborted':
+      say('warn', t('File transfers cancelled because you changed room: {{count}}', { ns: 'toasts', vars: { count: notice.count } }));
+      return;
+    case 'refused':
+      if (notice.reason === 'full') say('error', t('The room is full. You stay where you are.', { ns: 'toasts' }));
+      else if (notice.reason !== null) say('error', t('You could not move to the other room. You stay where you are.', { ns: 'toasts' }));
+      else if (notice.code === 'client.timeout') say('error', t('The move to the other room did not complete. You stay where you are.', { ns: 'toasts' }));
+      else say('error', t('You could not move to the other room. You stay where you are.', { ns: 'toasts' }));
+      return;
+  }
+}
+
+function browserSessionStorage(): TicketBacking | null {
+  try {
+    return typeof window === 'undefined' ? null : window.sessionStorage;
+  } catch {
+    return null; // blocked storage (third-party iframe, privacy mode)
+  }
+}
+
+export interface BreakoutPortsDeps {
+  /** `sessionStorage` (default) or a fake; `null` = no storage. */
+  storage?: TicketBacking | null;
+  /** Local time of a server time (the signaling client's clock offset). */
+  toLocalTime: (serverMs: number) => number;
+  now?: () => number;
+  /** Drops what the old room left in the engines (the mesh): the user is not in a room any more. */
+  releaseRoom?: () => void;
+}
+
+/** The seams the room flow needs for the migration (`FlowPorts.breakout`). */
+export function createBreakoutPorts(deps: BreakoutPortsDeps): BreakoutPorts {
+  return {
+    tickets: createTicketStorage(deps.storage === undefined ? browserSessionStorage() : deps.storage),
+    snapshotTransfers: () => {
+      const rows = [...transferStore.getState().transfers.values()];
+      return { running: rows.filter((r) => !isTerminalStatus(r.status)).map((r) => r.id), finished: rows.filter((r) => isTerminalStatus(r.status)).map((r) => r.id) };
+    },
+    dropTransfers: (snapshot) => {
+      // the move succeeded: the running ones are cancelled (the engine closes their reads and writers), and every row of the old room is
+      // forgotten with the file it may hold (the store was already cleared by the room change; the engine keeps its own rows)
+      const files = getFileTransfer();
+      for (const id of snapshot.running) files.cancel(id);
+      for (const id of [...snapshot.running, ...snapshot.finished]) files.dismiss(id);
+    },
+    releaseRoom: () => {
+      deps.releaseRoom?.();
+    },
+    selfName: () => peersStore.getState().self?.name,
+    notify: toastOfMove,
+    toLocalTime: deps.toLocalTime,
+    now: deps.now ?? Date.now,
+  };
+}
+
+export interface BreakoutWiring {
+  bus: EventBus;
+  client: Pick<SignalingClient, 'request'>;
+  now?: () => number;
+}
+
+export interface BreakoutHandle {
+  service: BreakoutService;
+  /** Idempotent. */
+  dispose(): void;
+}
+
+/**
+ * The engine of a room visit: the commands, the repair of a manager view that came without its lists (the hub trims a very large
+ * snapshot, 02 section 5.3), and the notices of a session that opens, closes, warns or is asked for help. Register it after
+ * `bindStores`. The stores themselves (state, messages, help requests, warning) are written by the bindings.
+ */
+export function buildBreakout(wiring: BreakoutWiring): BreakoutHandle {
+  const { bus, client } = wiring;
+  const service = makeBreakoutService(client, wiring.now);
+  let disposed = false;
+  let refreshing = false;
+  const offs: (() => void)[] = [];
+  /** An active session always has a room: a manager view without any is a trimmed one, and the full one is asked for (once per push). */
+  const repair = (state: BreakoutState): void => {
+    if (disposed || refreshing || !state.active || !state.isManager || (state.rooms !== undefined && state.rooms.length > 0)) return;
+    refreshing = true;
+    void service.refresh().finally(() => {
+      refreshing = false;
+    });
+  };
+  const toast = (kind: 'info' | 'warn', message: string): void => {
+    uiStore.getState().toast(kind, message);
+  };
+  offs.push(
+    bus.on('room.joined', ({ payload }) => {
+      if (payload.breakout !== undefined) repair(payload.breakout);
+    }),
+    bus.on('breakout.state', ({ payload }) => {
+      repair(payload.state);
+      switch (payload.reason) {
+        case 'opened':
+          toast('info', t('Breakout rooms are open.', { ns: 'toasts' }));
+          break;
+        case 'closed':
+          toast('info', t('The breakout session was closed.', { ns: 'toasts' }));
+          break;
+        case 'timeout':
+          toast('info', t('The breakout time is over.', { ns: 'toasts' }));
+          break;
+        case 'idle':
+          toast('info', t('The breakout session ended because every room was empty.', { ns: 'toasts' }));
+          break;
+        case undefined:
+          break;
+      }
+    }),
+    bus.on('breakout.warning', () => {
+      toast('warn', t('The breakout rooms end in one minute.', { ns: 'toasts' }));
+    }),
+    bus.on('breakout.help', ({ payload }) => {
+      toast('info', t('{{name}} asked for help in {{room}}.', { ns: 'toasts', vars: { name: payload.peerName, room: payload.roomName } }));
+    }),
+  );
+  return {
+    service,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      for (const off of offs.splice(0)) off();
+    },
+  };
+}
+// ---- end P5-T11 ----------------------------------------------------------------------------------------------------

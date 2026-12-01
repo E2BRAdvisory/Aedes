@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useStore } from 'zustand';
 
 import { AnnotateTileOverlay, useAnnotateTileMenuItems } from '../../features/annotate'; // P5-T08
+import { BreakoutBanner, BreakoutPanel, useBreakoutMoreSlot } from '../../features/breakout'; // P5-T11
 import { CaptionsConsentDialog, CaptionsPanel, CaptionsStartDialog, useCaptionsMoreSlot } from '../../features/captions'; // P5-T13
 import { VoiceLeaveQuestion, VoicePanel, YouSay, useVoiceActions, useVoiceMoreSlot } from '../../features/voice'; // P5-T14
 import { GeoConsentDialog, GeoLocationCards, useGeoTileMenuItems } from '../../features/geo'; // P5-T25
@@ -126,6 +127,7 @@ export function Room({ request }: RoomProps) {
 
   const captionsSlot = useCaptionsMoreSlot(); // P5-T13
   const voiceSlot = useVoiceMoreSlot(); // P5-T14
+  const breakoutSlot = useBreakoutMoreSlot(); // P5-T11: managers only
   const moreSlots = useMemo<MoreMenuSlot[]>(
     () => [
       { id: 'chat', label: t('Chat and files', { ns: 'buttons' }), icon: <MessageSquareIcon size={16} />, onSelect: () => { uiStore.getState().openTabularium(); } },
@@ -139,9 +141,10 @@ export function Room({ request }: RoomProps) {
       captionsSlot, // P5-T13
       { id: 'polls', feature: 'polls', label: t('Polls', { ns: 'buttons' }), icon: <PollsIcon size={16} />, onSelect: open(PANEL_POLLS) }, // P5-T10
       voiceSlot, // P5-T14
+      breakoutSlot, // P5-T11
       // P5 more: annotations, geolocation
     ],
-    [t, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard, captionsSlot, voiceSlot],
+    [t, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard, captionsSlot, voiceSlot, breakoutSlot],
   );
 
   const shortcutExtra = useMemo(
@@ -226,6 +229,8 @@ export function Room({ request }: RoomProps) {
       </LimenHeader>
       <main id="main" ref={main} tabIndex={-1} className="ae-room__spatium" aria-label={t('Participants')}>
         <RecordingNotice />
+        {/* P5-T11: the breakout session (where you are, the countdown, return / help), the move in progress, the messages of the presenters */}
+        <BreakoutBanner />
         <Spatium {...(mediaUnlock === null ? {} : { mediaUnlock })} tileMenuItems={tileMenuItems} screenOverlay={screenOverlay} />
         {editorOpen && (
           <section className="ae-room__editor" aria-label={t('Shared document', { ns: 'labels' })}>
@@ -290,6 +295,8 @@ export function Room({ request }: RoomProps) {
       {/* P5-T10: the polls panel (a modal opened from the More menu) and the notice of a poll started by somebody else */}
       <PollsDialog />
       <PollsNotices />
+      {/* P5-T11: the manager's dialog */}
+      <BreakoutPanel />
       <LeaveSavePrompt
         open={askSave !== null}
         onCancel={stay}

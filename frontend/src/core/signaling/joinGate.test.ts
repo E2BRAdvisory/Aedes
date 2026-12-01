@@ -34,6 +34,11 @@ const ROWS = [
   row(13, { confirmed: conf, room: undefined, type: 'lobby.waiting' }, 'accept'),
   row(13, { confirmed: { roomId: 'R', phase: 'joined' } }, 'accept'),
   row(14, { confirmed: conf }, 'discard'),
+  row(14, { confirmed: conf, pending: { roomId: 'P' } }, 'discard'),
+  // P5-T11: a resume in the middle of a breakout hop (the push names the room of our pending join)
+  row(14, { confirmed: conf, pending: { roomId: 'R' } }, 'adopt-pending'),
+  row(14, { type: 'lobby.waiting', confirmed: conf, pending: { roomId: 'R' } }, 'adopt-pending'),
+  row(16, { type: 'room.denied', confirmed: conf, pending: { roomId: 'R' } }, 'discard'),
   row(15, { type: 'room.denied', confirmed: lobby, room: undefined }, 'accept'),
   row(15, { type: 'room.denied', confirmed: { roomId: 'R', phase: 'lobby' } }, 'accept'),
   row(16, { type: 'room.denied', confirmed: conf, room: undefined }, 'discard'),

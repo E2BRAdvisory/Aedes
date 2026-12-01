@@ -29,8 +29,10 @@ import {
   BCP47TagPattern,
   Base64URL32Pattern,
   BreakoutIDPattern,
+  BreakoutMessageMaxLen,
   BreakoutRoomNameMaxLen,
   BreakoutRoomsMax,
+  BreakoutTicketMaxLen,
   ChatEmojiMaxLen,
   ChatRecipientsMax,
   ChatShortcodesMaxLen,
@@ -634,6 +636,19 @@ export const S2C_PAYLOAD_CHECKS: { readonly [K in S2CMessageType]?: Check } = {
   'poll.update': obj({ poll: pollView }, { createdBy: str({ max: PollVoterNameMaxLen }), closedBy: str({ max: PollVoterNameMaxLen }) }),
   'poll.deleted': obj({ pollId: peerId, deletedBy: str({ max: 64 }) }),
   'breakout.state': obj({ state: breakoutState }, { reason: oneOf('opened', 'closed', 'timeout', 'idle') }),
+  // P5-T11: the order to migrate carries the join ticket of the recipient (a secret: the check names the field, never its value)
+  'breakout.move': obj({
+    roomId: roomIdCheck,
+    roomName: str({ min: 1, max: RoomIDMaxLen }),
+    isMain: bool,
+    reason: oneOf('host', 'self', 'closed', 'timeout', 'idle'),
+    ticket: str({ min: 1, bytes: BreakoutTicketMaxLen }),
+    expiresAt: timeMs,
+  }),
+  'breakout.help': obj({ roomIndex: num({ int: true, min: 0, max: BreakoutRoomsMax - 1 }), roomName: str({ max: BreakoutRoomNameMaxLen }), peerName: str({ max: DisplayNameMaxLen }) }),
+  'breakout.ticket': obj({ roomId: roomIdCheck, ticket: str({ min: 1, bytes: BreakoutTicketMaxLen }), expiresAt: timeMs }),
+  'breakout.message': obj({ message: str({ min: 1, max: BreakoutMessageMaxLen }), fromName: str({ max: DisplayNameMaxLen }), fromPeerId: peerId }),
+  'breakout.warning': obj({ endsAt: timeMs, remainingMs: count }),
 
   'ai.chunk': obj(
     { requestId: peerId, seq: count, delta: str({}), requestedBy: peerId },
@@ -652,11 +667,6 @@ export const SHAPE_ONLY_TYPES: readonly S2CMessageType[] = [
   'file.meta',
   'file.abort',
   'file.receive_abort',
-  'breakout.move',
-  'breakout.help',
-  'breakout.ticket',
-  'breakout.message',
-  'breakout.warning',
 ];
 
 /** `full` for the types that have member checks, `shape` for the others (payload is a plain object). */
@@ -694,6 +704,13 @@ export const ACK_RESULT_CHECKS = {
   'poll.list': pollList,
   'poll.create': obj({ pollId: peerId }),
   'breakout.state': breakoutState,
+  'breakout.open': obj(
+    { sessionId: str({ min: 1, max: 64 }), rooms: arr(obj({ index: num({ int: true, min: 0, max: BreakoutRoomsMax - 1 }), name: str({ max: BreakoutRoomNameMaxLen }) }), { min: 1, max: BreakoutRoomsMax }) },
+    { skipped: arr(peerId, { max: 256 }) },
+  ),
+  'breakout.move': obj({ moved: bool }),
+  'breakout.broadcast': obj({ delivered: count }),
+  'breakout.help': obj({ pending: bool }),
   'translate.request': obj({ text: str({}), targetLanguage: str({ max: 35 }) }),
   'transcribe.request': obj({ text: str({}), language: str({ max: 35 }) }),
   'ai.request': obj({ requestId: peerId, providerId: str({ max: 64 }), model: str({ max: 128 }) }),

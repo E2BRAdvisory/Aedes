@@ -51,7 +51,7 @@ const EXPECTED: Readonly<Record<FlowPhase, Partial<Record<FlowEventType, [FlowPh
     leave: ['left', ['leave-room', 'teardown']],
   },
   lobby: { start: ['lobby', []], waiting: ['lobby', []], joined: ['joined', []], denied: ['denied', []], lost: ['reconnecting', []], shutdown: ['reconnecting', []], ended: ['ended', ['end']], leave: ['left', ['leave-room', 'teardown']] },
-  joined: { start: ['joined', []], joined: ['joined', []], lost: ['reconnecting', []], shutdown: ['reconnecting', []], ended: ['ended', ['end']], leave: ['left', ['leave-room', 'teardown']] },
+  joined: { start: ['joined', []], joined: ['joined', []], waiting: ['lobby', []], lost: ['reconnecting', []], shutdown: ['reconnecting', []], ended: ['ended', ['end']], leave: ['left', ['leave-room', 'teardown']] },
   reconnecting: {
     start: ['reconnecting', []],
     lost: ['reconnecting', []],

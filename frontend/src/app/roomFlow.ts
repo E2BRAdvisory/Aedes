@@ -21,7 +21,8 @@
 import type { SignalingState, EventBus } from '../core/events/EventBus';
 import type { RequestResponse } from '../core/signaling/ack';
 import type { CloseInfo, SignalingNotice } from '../core/signaling/SignalingClient';
-import type { DenyReason, PeerClient, PeerMedia, RoomJoin, RoomLeaveReason } from '../core/signaling/protocol.gen';
+import { BreakoutTicketMaxLen, type BreakoutMoveOrder, type BreakoutMoveReason, type DenyReason, type PeerClient, type PeerMedia, type RoomJoin, type RoomLeaveReason } from '../core/signaling/protocol.gen';
+import { breakoutStore } from '../store/breakoutStore';
 import { moderationStore } from '../store/moderationStore';
 import { roomStore, type RoomState } from '../store/roomStore';
 import type { JoinParams } from './joinParams';
@@ -142,6 +143,7 @@ export const FLOW_TABLE: Readonly<Record<FlowPhase, Row>> = {
   joined: {
     start: stay,
     joined: stay, // a breakout hop or a resume push: the snapshot replaced the old one, nothing else changes
+    waiting: () => go(state('lobby')), // a move whose ticket no longer works lands in the lobby of the main room (P5-T11)
     lost: (s) => lostFrom(s, 'network'),
     shutdown: (s) => lostFrom(s, 'shutdown'),
     ended,
@@ -337,6 +339,139 @@ export function releasesMedia(reason: EndReason): boolean {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Breakout migration: tickets and the pure rules (P5-T11)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** `sessionStorage['aedes.bo.<mainRoomId>']`: the latest ticket of this tab for the family of a main room (02 section 5.16). */
+export const BREAKOUT_TICKET_KEY_PREFIX = 'aedes.bo.';
+/** A move that was in doubt (the connection dropped with the join on the wire) is given up after this long without any answer. */
+export const MOVE_ANSWER_WAIT_MS = 60_000;
+
+/** The ticket of the room the tab is in or is going to. A bearer secret of its holder: only storage and the join payload see it. */
+export interface StoredTicket {
+  roomId: string;
+  ticket: string;
+  /** Server time, ms. */
+  expiresAt: number;
+}
+
+export interface TicketStorage {
+  get(mainRoomId: string): StoredTicket | null;
+  set(mainRoomId: string, ticket: StoredTicket): void;
+  clear(mainRoomId: string): void;
+}
+
+/** What the ticket storage needs of `sessionStorage` (`SessionStorageLike` of the signaling client has the same three methods). */
+export interface TicketBacking {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/** `roomId` is the main room itself or one of its sub-rooms (`<main>~b<n>-<12 hex>`, n in 1..20): never a room of another family. */
+export function isFamilyRoomId(mainRoomId: string, roomId: string): boolean {
+  if (roomId === mainRoomId) return true;
+  return roomId.startsWith(`${mainRoomId}~b`) && /^~b([1-9]|1[0-9]|20)-[0-9a-f]{12}$/.test(roomId.slice(mainRoomId.length));
+}
+
+function parseStored(main: string, raw: string | null): StoredTicket | null {
+  if (raw === null) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const { roomId, ticket, expiresAt } = value as Record<string, unknown>;
+  if (typeof roomId !== 'string' || !isFamilyRoomId(main, roomId)) return null;
+  if (typeof ticket !== 'string' || ticket === '' || ticket.length > BreakoutTicketMaxLen) return null;
+  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt < 0) return null;
+  return { roomId, ticket, expiresAt };
+}
+
+/** Ticket storage over a `sessionStorage`-like (`null` = blocked storage: no ticket survives a reload, nothing else changes). Never throws. */
+export function createTicketStorage(backing: TicketBacking | null): TicketStorage {
+  const key = (main: string): string => `${BREAKOUT_TICKET_KEY_PREFIX}${main}`;
+  return {
+    get: (main) => {
+      try {
+        return backing === null ? null : parseStored(main, backing.getItem(key(main)));
+      } catch {
+        return null;
+      }
+    },
+    set: (main, ticket) => {
+      try {
+        backing?.setItem(key(main), JSON.stringify({ roomId: ticket.roomId, ticket: ticket.ticket, expiresAt: ticket.expiresAt }));
+      } catch {
+        /* storage full or blocked: a reload simply cannot return to the sub-room */
+      }
+    },
+    clear: (main) => {
+      try {
+        backing?.removeItem(key(main));
+      } catch {
+        /* ignore */
+      }
+    },
+  };
+}
+
+/** A denial of a join because of its ticket: it is never an end screen, the join is repeated without the ticket. */
+export const isTicketDenial = (p: { reason: DenyReason; detail?: string | undefined }): boolean => p.reason === 'unauthorized' && p.detail === 'breakout_ticket';
+
+/** What the user is told about a move (the wiring turns it into a toast and an announcement). */
+export type MoveNotice =
+  | { kind: 'moved'; roomName: string | null; isMain: boolean; reason: BreakoutMoveReason | null }
+  /** The ticket no longer worked: the user is in the main room instead. */
+  | { kind: 'returned_to_main' }
+  | { kind: 'refused'; roomName: string | null; reason: DenyReason | null; code: string | null }
+  | { kind: 'transfers_aborted'; count: number };
+
+export interface TransferSnapshot {
+  readonly running: readonly string[];
+  readonly finished: readonly string[];
+}
+
+/** The seams of the migration. Without them the flow ignores every `breakout.*` frame of the migration (the prejoin builds none). */
+export interface BreakoutPorts {
+  tickets: TicketStorage;
+  /** The ids of the file transfers when a move starts: the ones still running, and the finished ones (their files are held until forgotten). */
+  snapshotTransfers(): TransferSnapshot;
+  /** The move is over (the user is in the new room): cancels the transfers that were running, forgets every one of the snapshot. */
+  dropTransfers(snapshot: TransferSnapshot): void;
+  /** The move ended in the lobby of the main room: nothing of the old room may stay (its connections, its document, its room state). */
+  releaseRoom(): void;
+  /** Name of the local user now: a rename made in the room is not lost by the move (the join request still carries the old one). */
+  selfName(): string | undefined;
+  notify(notice: MoveNotice): void;
+  /** Local time (ms) of a server time: the tickets expire in server time. */
+  toLocalTime(serverMs: number): number;
+  now(): number;
+}
+
+/** A move to do: what `breakout.move` said, or what a stored ticket says. */
+export interface MoveTarget {
+  roomId: string;
+  /** `null` when only a ticket is known. */
+  roomName: string | null;
+  isMain: boolean;
+  reason: BreakoutMoveReason | null;
+  ticket: string;
+  expiresAt: number;
+}
+
+export const targetOfOrder = (order: BreakoutMoveOrder, mainRoomId: string): MoveTarget => ({
+  roomId: order.roomId,
+  roomName: order.roomName,
+  isMain: order.roomId === mainRoomId,
+  reason: order.reason,
+  ticket: order.ticket,
+  expiresAt: order.expiresAt,
+});
+
+// ---------------------------------------------------------------------------------------------------------------
 // Controller
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -367,10 +502,23 @@ export interface FlowPorts {
   onReloadNeeded?(): void;
   /** The user asked to rejoin after 4003: reload the page. */
   reload?(): void;
+  /** P5-T11: the breakout migration (tickets, the move, the fallback to the main room). Absent: a \`breakout.move\` is ignored. */
+  breakout?: BreakoutPorts;
   /** Timers (a join that is not answered after a resume). Default: the global ones. */
   timers?: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(handle: unknown): void };
   /** Console-level diagnostics of an ignored event (no payload, no secret). */
   log?(message: string): void;
+}
+
+/** A move in progress (P5-T11). `viaTicket` false = the fallback join of the main room. */
+interface Hop {
+  seq: number;
+  target: MoveTarget;
+  viaTicket: boolean;
+  /** The connection dropped with the join on the wire. */
+  doubt: boolean;
+  /** The file transfers when the move started: cancelled only once the move has succeeded. */
+  transfers: TransferSnapshot;
 }
 
 interface Waiter {
@@ -397,6 +545,19 @@ export class RoomFlow {
   private awaitingReplay = false;
   private joinTimer: unknown = null;
   private disposed = false;
+  // ---- breakout migration (P5-T11)
+  private hop: Hop | null = null;
+  private hopSeq = 0;
+  private hopTimer: unknown = null;
+  /** The latest order not carried out yet (it arrived during a move, a reconnection, the lobby...). */
+  private wanted: MoveTarget | null = null;
+  /** The room the server last confirmed to this tab (a `room.joined`): the main room or one of its sub-rooms. */
+  private inRoom: string | null = null;
+  /** A join was repeated without its ticket: the next `room.joined` tells the user. */
+  private fellBack = false;
+  /** The ticket of the last join this flow sent, and the one of the join the server last confirmed (what a replay of the session carries). */
+  private sentTicket: string | null = null;
+  private confirmedTicket: string | null = null;
 
   constructor(private readonly ports: FlowPorts) {
     const bus = ports.bus;
@@ -404,8 +565,10 @@ export class RoomFlow {
       bus.on('signaling.state', ({ state: s }) => {
         // the bus is shared by consecutive visits: the state change of ANOTHER client (the visit that is still leaving) is not ours
         if (this.ports.client.state !== s) return;
-        if (s === 'open') this.dispatch({ type: 'open' });
-        else if (s === 'reconnecting') this.dispatch({ type: 'lost' });
+        if (s === 'open') {
+          this.dispatch({ type: 'open' });
+          this.maybeHop(); // P5-T11: the client announces \`open\` AFTER the welcome that ended the flow's wait: an order kept meanwhile goes now
+        } else if (s === 'reconnecting') this.dispatch({ type: 'lost' });
         else if (s === 'closed') this.onClosed();
       }),
       bus.on('session.welcome', ({ payload }) => {
@@ -419,13 +582,17 @@ export class RoomFlow {
           this.settle({ kind: 'error', code: 'client.disconnected' });
         }
       }),
-      bus.on('room.joined', () => {
+      bus.on('room.joined', ({ payload }) => {
         this.dispatch({ type: 'joined' });
+        this.afterJoined(payload.roomId); // P5-T11
       }),
       bus.on('lobby.waiting', () => {
         this.dispatch({ type: 'waiting' });
       }),
       bus.on('room.denied', ({ payload }) => {
+        // P5-T11: a ticket that no longer works is never an end screen; a move that was refused is told by its own request
+        if (isTicketDenial(payload) && this.onTicketDenied()) return;
+        if (this.hop !== null) return;
         this.dispatch({ type: 'denied', outcome: outcomeOfDenied(payload) });
       }),
       bus.on('lobby.rejected', () => {
@@ -438,6 +605,16 @@ export class RoomFlow {
         this.dispatch({ type: 'ended', reason: payload.kind });
       }),
     );
+    if (ports.breakout !== undefined) {
+      this.offs.push(
+        bus.on('breakout.move', ({ payload }) => {
+          this.onMoveOrder(payload);
+        }),
+        bus.on('breakout.ticket', ({ payload }) => {
+          this.onTicketPush(payload);
+        }),
+      );
+    }
   }
 
   get phase(): FlowPhase {
@@ -544,6 +721,8 @@ export class RoomFlow {
   /** Releases the bus listeners. Called by the owner after the visit; safe to call twice. */
   dispose(): void {
     this.disposed = true;
+    this.endHop();
+    this.wanted = null;
     for (const off of this.offs.splice(0)) off();
     this.waiter?.resolve({ kind: 'error', code: 'client.disconnected' });
     this.waiter = null;
@@ -600,6 +779,7 @@ export class RoomFlow {
   /** A join that was kept waiting across a connection loss is answered by an event, not by its (already refused) request. */
   private afterTransition(from: FlowState, next: FlowState, event: FlowEvent): void {
     if (next.phase !== 'joining') this.clearJoinTimer();
+    if (event.type === 'resumed' && next.phase === 'joined') this.maybeHop(); // P5-T11: an order that came while the connection was down
     if (!this.awaitingReplay || from.phase !== 'joining') return;
     if (next.phase === 'joined' || next.phase === 'lobby') {
       this.awaitingReplay = false;
@@ -666,6 +846,7 @@ export class RoomFlow {
         });
         return;
       case 'end':
+        this.forgetTickets(); // P5-T11: whatever the end, the next visit starts from the main room
         if (event.type === 'ended') {
           this.ports.onEnded(event.reason);
           this.settle({ kind: 'error', code: 'client.disconnected' });
@@ -675,6 +856,7 @@ export class RoomFlow {
         }
         return;
       case 'leave-room':
+        this.forgetTickets(); // P5-T11: leaving is a choice: the next visit starts from the main room
         this.exiting = this.runLeave();
         return;
       case 'teardown':
@@ -720,7 +902,12 @@ export class RoomFlow {
     const seq = ++this.joinSeq;
     let promise: Promise<RequestResponse<'room.join'>>;
     try {
-      promise = this.ports.client.request('room.join', this.ports.buildJoin(request, this.password), { roomId: request.roomId });
+      // P5-T11: a tab that was in a breakout room (a reload, a connection that could not be resumed) goes back to it with its ticket
+      const ticket = this.liveTicket(request.roomId);
+      const payload = this.ports.buildJoin(request, ticket === null ? this.password : undefined);
+      if (ticket !== null) payload.breakoutTicket = ticket.ticket;
+      this.sentTicket = ticket === null ? null : ticket.ticket;
+      promise = this.ports.client.request('room.join', payload, { roomId: ticket === null ? request.roomId : ticket.roomId });
     } catch {
       this.dispatch({ type: 'join-failed' });
       this.settle({ kind: 'error', code: 'unknown' });
@@ -744,6 +931,287 @@ export class RoomFlow {
         this.settle(outcomeOfError(error));
       },
     );
+  }
+
+  // ---- breakout migration (P5-T11) ---------------------------------------------------------------------------------
+  //
+  // `breakout.move` orders THIS session to another room of the family; the move is a `room.join{roomId, breakoutTicket}` on the same
+  // connection (02 section 5.16: the server transfers the session atomically, so it is never in two rooms). The flow stays `joined`:
+  // a move is not a phase of the join, it is one request whose answer is `room.joined` of another room. What the stores and the mesh
+  // do with that snapshot is already settled elsewhere (`bindStores` clears the room-scoped stores for a new room id, the
+  // `PeerManager` destroys every session of the old room and offers to the peers of the new one; the local media is not touched). The
+  // sessions of the old room are NOT destroyed before the answer: a move that is refused (full family, locked room) leaves the user
+  // in a working room.
+
+  /** The stored ticket of the family of `main`, unless it has expired (an expired one is forgotten). */
+  private liveTicket(main: string): StoredTicket | null {
+    const port = this.ports.breakout;
+    if (port === undefined) return null;
+    const stored = port.tickets.get(main);
+    if (stored === null) return null;
+    if (port.toLocalTime(stored.expiresAt) <= port.now()) {
+      port.tickets.clear(main);
+      return null;
+    }
+    return stored;
+  }
+
+  private forgetTickets(): void {
+    const main = this.request?.roomId;
+    if (main !== undefined) this.ports.breakout?.tickets.clear(main);
+    this.wanted = null;
+    this.endHop();
+  }
+
+  private onMoveOrder(order: BreakoutMoveOrder): void {
+    const port = this.ports.breakout;
+    const main = this.request?.roomId;
+    if (port === undefined || main === undefined || this.disposed) return;
+    if (!isFamilyRoomId(main, order.roomId)) {
+      this.ports.log?.('room flow: breakout.move for a room of another family ignored'); // never the ticket, never the room id
+      return;
+    }
+    const target = targetOfOrder(order, main);
+    // kept at once: a connection that is lost during the move, or a reload, goes back to this room with this ticket
+    port.tickets.set(main, { roomId: target.roomId, ticket: target.ticket, expiresAt: target.expiresAt });
+    if (this.hop?.target.roomId === target.roomId) return; // the same order again (a buffered one replayed after a resume)
+    this.wanted = target;
+    this.maybeHop();
+  }
+
+  /** `breakout.ticket`: the ticket for the room the peer is in (or the main room, when a session opens). Kept; it never starts a move. */
+  private onTicketPush(p: { roomId: string; ticket: string; expiresAt: number }): void {
+    const main = this.request?.roomId;
+    if (this.ports.breakout === undefined || main === undefined || this.disposed || !isFamilyRoomId(main, p.roomId)) return;
+    this.ports.breakout.tickets.set(main, { roomId: p.roomId, ticket: p.ticket, expiresAt: p.expiresAt });
+  }
+
+  /** What `room.joined` means for a move in progress, and the repair of a move that a lost connection interrupted. */
+  private afterJoined(roomId: string): void {
+    if (this.ports.breakout === undefined) return;
+    this.inRoom = roomId;
+    const hop = this.hop;
+    if (hop !== null) {
+      if (roomId === hop.target.roomId) {
+        this.finishHop();
+        return;
+      }
+      // the push of the old room while the move is on the wire: the answer of the move decides, unless the move is already in doubt
+      // (the connection dropped with it) and the session came back in the old room: then the move is repeated from the stored ticket
+      if (!hop.doubt) return;
+      this.endHop();
+      this.sentTicket = this.confirmedTicket;
+    }
+    this.confirmedTicket = this.sentTicket;
+    this.noteFallback();
+    this.maybeHop();
+  }
+
+  private noteFallback(): void {
+    if (!this.fellBack) return;
+    this.fellBack = false;
+    this.ports.breakout?.notify({ kind: 'returned_to_main' });
+  }
+
+  /** The move to make now, if there is one and the flow can make it. */
+  private maybeHop(): void {
+    const port = this.ports.breakout;
+    const main = this.request?.roomId;
+    if (port === undefined || main === undefined || this.disposed || this.hop !== null || this.inRoom === null) return;
+    if (this.current.phase !== 'joined' || this.ports.client.state !== 'open') return;
+    let target = this.wanted;
+    this.wanted = null;
+    if (target === null) {
+      const stored = this.liveTicket(main);
+      target = stored === null ? null : { roomId: stored.roomId, roomName: null, isMain: stored.roomId === main, reason: null, ticket: stored.ticket, expiresAt: stored.expiresAt };
+    }
+    if (target === null || target.roomId === this.inRoom) return;
+    this.startHop(target);
+  }
+
+  private startHop(target: MoveTarget): void {
+    const port = this.ports.breakout;
+    if (port === undefined) return;
+    // a transfer cannot survive the move (its peers are in the room being left), but a move that is refused must not cost the user their
+    // transfers: they are only noted now, and cancelled by `finishHop`
+    this.hop = { seq: 0, target, viaTicket: true, doubt: false, transfers: port.snapshotTransfers() };
+    breakoutStore.getState().setMigration({ status: 'moving', roomName: target.roomName, isMain: target.isMain, reason: target.reason });
+    this.sendHop();
+  }
+
+  /** The `room.join` of the move: with the ticket of the order, or (`viaTicket` false) to the main room without one. */
+  private sendHop(): void {
+    const hop = this.hop;
+    const port = this.ports.breakout;
+    const request = this.request;
+    if (hop === null || port === undefined || request === null) return;
+    const seq = ++this.hopSeq;
+    hop.seq = seq;
+    // the live state of the local user wins over the parameters of the link that opened the page: the camera and microphone as they
+    // are now, the name as it is now, no time limit to start in a sub-room
+    const params: JoinParams = { ...request };
+    delete params.audio;
+    delete params.video;
+    delete params.durationSec;
+    const name = port.selfName();
+    if (name !== undefined && name !== '') params.name = name;
+    let promise: Promise<RequestResponse<'room.join'>>;
+    try {
+      const payload = this.ports.buildJoin(params, hop.viaTicket ? undefined : this.password);
+      if (hop.viaTicket) payload.breakoutTicket = hop.target.ticket;
+      this.sentTicket = hop.viaTicket ? hop.target.ticket : null;
+      promise = this.ports.client.request('room.join', payload, { roomId: hop.viaTicket ? hop.target.roomId : request.roomId });
+    } catch {
+      this.failHop({ reason: null, code: 'unknown' });
+      return;
+    }
+    promise.then(
+      (response) => {
+        this.onHopAnswer(seq, response);
+      },
+      (error: unknown) => {
+        this.onHopError(seq, error);
+      },
+    );
+  }
+
+  private onHopAnswer(seq: number, response: RequestResponse<'room.join'>): void {
+    if (this.hop?.seq !== seq || response.kind !== 'typed') {
+      if (this.hop?.seq === seq) this.failHop({ reason: null, code: 'unknown' });
+      return;
+    }
+    const message = response.message;
+    if (message.type === 'room.joined') {
+      this.finishHop();
+    } else if (message.type === 'lobby.waiting') {
+      // the main room put the user in its lobby: the flow follows (`waiting`). Nothing has told the engines that the old room is over (no
+      // `room.joined`, no `room.exit`): the mesh, the document and the room state of the old room go now; there is no room to announce
+      this.fellBack = false;
+      const transfers = this.hop.transfers;
+      this.endHop();
+      this.inRoom = null;
+      this.ports.breakout?.releaseRoom();
+      this.ports.breakout?.dropTransfers(transfers);
+    } else if (message.type === 'room.denied') {
+      // a ticket denial is being repeated without the ticket by the listener of the bus (`onTicketDenied`); anything else ends the move
+      if (!isTicketDenial(message.payload)) this.failHop({ reason: message.payload.reason, code: null });
+    } else {
+      this.failHop({ reason: null, code: 'unknown' });
+    }
+  }
+
+  private onHopError(seq: number, error: unknown): void {
+    if (this.hop?.seq !== seq) return;
+    const code = codeOf(error) ?? 'unknown';
+    if (code === 'client.disconnected' && this.ports.client.state === 'reconnecting') {
+      // the connection dropped with the join on the wire: the server may have moved the session. Wait for what comes after the resume:
+      // the push of the new room finishes the move, the push of the old one repeats it (see `afterJoined`)
+      this.hop.doubt = true;
+      this.armHopTimer();
+      return;
+    }
+    this.failHop({ reason: null, code });
+  }
+
+  /** The ticket of the move was refused: the main room, without it. Returns whether the denial was taken care of. */
+  private onTicketDenied(): boolean {
+    const port = this.ports.breakout;
+    const main = this.request?.roomId;
+    if (port === undefined || main === undefined) return false;
+    const hop = this.hop;
+    // which ticket was refused: the one of the move on the wire; but a move in doubt (the connection dropped with it and the session could
+    // not be resumed) has no answer to come, and the denial is the one of the REPLAY of the room that was left, with ITS ticket: the
+    // ticket of the destination (kept in storage) is untouched and is tried next
+    const rejected = hop !== null && hop.doubt ? this.confirmedTicket : hop !== null && hop.viaTicket ? hop.target.ticket : this.sentTicket;
+    this.forgetTicket(rejected);
+    if (hop !== null) {
+      // a newer order (waiting, or already stored in place of the refused ticket) is the one to carry out, not the main room
+      const stored = this.liveTicket(main);
+      const next: MoveTarget | null =
+        this.wanted ?? (stored !== null && stored.ticket !== rejected ? { roomId: stored.roomId, roomName: null, isMain: stored.roomId === main, reason: null, ticket: stored.ticket, expiresAt: stored.expiresAt } : null);
+      if (next !== null && next.roomId !== this.inRoom && hop.viaTicket) {
+        this.wanted = null;
+        // the stored ticket knows no name: the room that was already the destination keeps the one the order gave it
+        hop.target = next.roomName === null && next.roomId === hop.target.roomId ? { ...next, roomName: hop.target.roomName, reason: hop.target.reason } : next;
+        hop.doubt = false;
+        breakoutStore.getState().setMigration({ status: 'moving', roomName: hop.target.roomName, isMain: hop.target.isMain, reason: hop.target.reason });
+        this.sendHop();
+      } else if (this.inRoom === null || this.inRoom === main) {
+        this.failHop({ reason: 'unauthorized', code: null }); // already in the main room: there is nowhere to fall back to
+      } else {
+        hop.viaTicket = false;
+        hop.doubt = false;
+        hop.target = { roomId: main, roomName: null, isMain: true, reason: null, ticket: '', expiresAt: 0 };
+        this.fellBack = true;
+        breakoutStore.getState().setMigration({ status: 'moving', roomName: null, isMain: true, reason: null });
+        this.sendHop();
+      }
+      return true;
+    }
+    const phase = this.current.phase;
+    if (phase === 'joining' || phase === 'reconnecting') {
+      // the first join of this visit, or the replay of a session that could not be resumed: the stored ticket was stale
+      this.fellBack = true;
+      this.runJoin();
+    }
+    return true;
+  }
+
+  private finishHop(): void {
+    const hop = this.hop;
+    if (hop === null) return;
+    this.endHop();
+    this.confirmedTicket = this.sentTicket;
+    const fellBack = this.fellBack;
+    this.fellBack = false;
+    this.ports.breakout?.notify(fellBack ? { kind: 'returned_to_main' } : { kind: 'moved', roomName: hop.target.roomName, isMain: hop.target.isMain, reason: hop.target.reason });
+    this.ports.breakout?.dropTransfers(hop.transfers);
+    if (hop.transfers.running.length > 0) this.ports.breakout?.notify({ kind: 'transfers_aborted', count: hop.transfers.running.length });
+    this.maybeHop(); // an order that arrived during the move
+  }
+
+  private failHop(failure: { reason: DenyReason | null; code: string | null }): void {
+    const hop = this.hop;
+    if (hop === null) return;
+    this.endHop();
+    this.fellBack = false;
+    this.sentTicket = this.confirmedTicket; // the join that failed is not the one a replay would carry
+    // the ticket was refused or never worked: it must not be tried again (unless a newer order has replaced it in the meantime); a
+    // transient error keeps it for the next `room.joined`
+    if (failure.reason !== null) this.forgetTicket(hop.target.ticket);
+    this.ports.breakout?.notify({ kind: 'refused', roomName: hop.target.roomName, reason: failure.reason, code: failure.code });
+    // an order that arrived during the move is carried out now (never the stored ticket again: that would loop on a persistent error)
+    if (this.wanted !== null) this.maybeHop();
+  }
+
+  /** Forgets the stored ticket, but only if it is the one that was refused: a newer order keeps its own. */
+  private forgetTicket(rejected: string | null): void {
+    const main = this.request?.roomId;
+    const port = this.ports.breakout;
+    if (main === undefined || port === undefined) return;
+    const stored = port.tickets.get(main);
+    if (stored !== null && (rejected === null || stored.ticket === rejected)) port.tickets.clear(main);
+  }
+
+  /** Ends the move without telling anyone (an exit, an end, a repaired move). */
+  private endHop(): void {
+    if (this.hopTimer !== null) {
+      const timers = this.ports.timers ?? { clearTimeout: (h: unknown): void => { globalThis.clearTimeout(h as ReturnType<typeof setTimeout>); } };
+      timers.clearTimeout(this.hopTimer);
+      this.hopTimer = null;
+    }
+    if (this.hop === null) return;
+    this.hop = null;
+    breakoutStore.getState().endMigration();
+  }
+
+  private armHopTimer(): void {
+    if (this.hopTimer !== null) return;
+    const timers = this.ports.timers ?? { setTimeout: (fn: () => void, ms: number): unknown => globalThis.setTimeout(fn, ms), clearTimeout: (h: unknown): void => { globalThis.clearTimeout(h as ReturnType<typeof setTimeout>); } };
+    this.hopTimer = timers.setTimeout(() => {
+      this.hopTimer = null;
+      if (this.hop?.doubt === true) this.failHop({ reason: null, code: 'client.timeout' });
+    }, MOVE_ANSWER_WAIT_MS);
   }
 }
 

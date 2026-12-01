@@ -1,0 +1,312 @@
+@import '../../ui/base.css';
+
+/* Breakout rooms: the strip of the session, the notes that other participants send, the manager. Tokens only.
+   Verde Ossidiana marks the session that is running, Terracotta only the last minute (always with its words); never Ocra (the relay). */
+.ae-bo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+
+.ae-bo__moving {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0.375rem 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+}
+
+.ae-bo-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  min-inline-size: 0;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--accent-primary);
+  border-radius: var(--radius-md);
+  background-color: var(--accent-primary-bg);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+}
+
+.ae-bo-banner[data-ending='true'] {
+  border-color: var(--accent-danger);
+  background-color: var(--accent-danger-bg);
+}
+
+.ae-bo-banner__icon {
+  flex: none;
+  color: var(--accent-primary);
+}
+
+.ae-bo-banner[data-ending='true'] .ae-bo-banner__icon {
+  color: var(--accent-danger);
+}
+
+.ae-bo-banner__room {
+  min-inline-size: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ae-bo-banner__time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ae-bo-banner__ending {
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+
+.ae-bo-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+}
+
+.ae-bo-note {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  min-inline-size: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+}
+
+.ae-bo-note__icon {
+  flex: none;
+  margin-block-start: 0.125rem;
+  color: var(--text-secondary);
+}
+
+.ae-bo-note__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ae-bo-note__from {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.ae-bo-note__actions {
+  display: flex;
+  flex: none;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+/* The manager (a dialog body). */
+.ae-bo-setup,
+.ae-bo-active {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-inline-size: 0;
+}
+
+.ae-bo-field,
+.ae-bo-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ae-bo-field__label {
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.ae-bo-input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.ae-bo-input--short {
+  max-inline-size: 8rem;
+}
+
+.ae-bo-input:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: 0;
+}
+
+.ae-bo-input[aria-invalid='true'] {
+  border-color: var(--accent-danger);
+}
+
+.ae-bo-textarea {
+  resize: vertical;
+  min-block-size: 3.5rem;
+}
+
+.ae-bo-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.ae-bo-hint[data-over='true'],
+.ae-bo-error {
+  color: var(--accent-danger);
+}
+
+.ae-bo-error {
+  font-size: 0.875rem;
+}
+
+.ae-bo-names,
+.ae-bo-assign,
+.ae-bo-rooms,
+.ae-bo-members {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ae-bo-assign-actions,
+.ae-bo-footer,
+.ae-bo-broadcast__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.ae-bo-footer {
+  justify-content: flex-end;
+}
+
+.ae-bo-assign__row,
+.ae-bo-member {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  min-inline-size: 0;
+}
+
+.ae-bo-assign__name,
+.ae-bo-member__name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.ae-bo-member__tag {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.ae-bo-member__move {
+  flex: none;
+  max-inline-size: 11rem;
+}
+
+.ae-bo-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.ae-bo-summary__time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ae-bo-summary__time[data-ending='true'] {
+  color: var(--accent-danger);
+}
+
+.ae-bo-loading {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: var(--text-secondary);
+}
+
+.ae-bo-room {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-inline-size: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+}
+
+.ae-bo-room[data-help='true'] {
+  border-color: var(--border-active);
+}
+
+.ae-bo-room__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.ae-bo-room__name {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ae-bo-room__count {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.ae-bo-room__help {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+}
+
+.ae-bo-broadcast {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}

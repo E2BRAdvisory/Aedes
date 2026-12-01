@@ -24,7 +24,8 @@
  * | 11 | unknown   | joined / waiting        | any        | any         | other, `done`          | discard                         |
  * | 12 | unknown   | joined / waiting        | any        | any         | other, not done        | discard + room.leave(R)         |
  * | 13 | none      | joined / waiting        | present    | any         | missing or = confirmed | accept                          |
- * | 14 | none      | joined / waiting        | present    | any         | other                  | discard                         |
+ * | 14 | none      | joined / waiting        | present    | other/none  | other                  | discard                         |
+ * | 14b| none      | joined / waiting        | present    | = R         | other than confirmed   | adopt the pending (resume push) |
  * | 15 | none      | room.denied             | lobby      | any         | missing or = confirmed | accept                          |
  * | 16 | none      | room.denied             | other      | any         | any                    | discard                         |
  * | 17 | none      | room.denied             | absent     | any         | any                    | discard                         |
@@ -35,7 +36,9 @@
  *
  * Rows 8, 12 and 21 exist because the server may have put us in a room we do not know about (a join the user cancelled
  * meanwhile, a cold resume after a crash): the client does not enter by itself, so it leaves, once, and emits nothing.
- * Row 19 is the cold resume with the application's own join already pending for that very room: the push is the
+ * Row 14b is a resume in the middle of a move (a breakout hop, P5-T11): the server had already committed the transfer, so its push
+ * names the room of our pending join, not the confirmed one; it answers the pending join (without it the client would keep the old
+ * room for a session that already lives in the new one). Row 19 is the cold resume with the application's own join already pending for that very room: the push is the
  * answer to the pending join (the stores need its snapshot), the pending request is settled with it.
  */
 
@@ -72,7 +75,8 @@ export function decideJoinFrame(i: GateInput): GateDecision {
   // no ackOf
   if (i.confirmed) {
     if (isDenied) return i.confirmed.phase === 'lobby' && (i.room === undefined || i.room === i.confirmed.roomId) ? { action: 'accept' } : DISCARD;
-    return i.room === undefined || i.room === i.confirmed.roomId ? { action: 'accept' } : DISCARD;
+    if (i.room === undefined || i.room === i.confirmed.roomId) return { action: 'accept' };
+    return i.pending?.roomId === i.room ? { action: 'adopt-pending' } : DISCARD;
   }
   if (isDenied || i.room === undefined) return DISCARD;
   if (i.pending?.roomId === i.room) return { action: 'adopt-pending' };
