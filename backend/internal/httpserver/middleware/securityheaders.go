@@ -58,7 +58,7 @@ func SecurityHeaders(cfg SecurityHeadersConfig) (func(http.Handler) http.Handler
 	if err != nil {
 		return nil, fmt.Errorf("security headers: %w", err)
 	}
-	pp := buildPermissionsPolicy(embed)
+	pp := buildPermissionsPolicy(embed, frameSources(cfg))
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h := w.Header()
@@ -170,7 +170,7 @@ func buildCSP(cfg SecurityHeadersConfig, embed []string, wss string) (string, er
 		{name: "img-src", base: append([]string{"'self'", "data:", "blob:"}, cfg.ImgHosts...), extra: cfg.CSP.ExtraImgSrc},
 		{name: "media-src", base: []string{"'self'", "blob:", "https:"}, extra: cfg.CSP.ExtraMediaSrc},
 		{name: "connect-src", base: connect, extra: cfg.CSP.ExtraConnectSrc},
-		{name: "frame-src", base: []string{"https://www.youtube-nocookie.com"}, extra: cfg.CSP.ExtraFrameSrc},
+		{name: "frame-src", base: frameSrcBase, extra: cfg.CSP.ExtraFrameSrc},
 		{name: "font-src", base: []string{"'self'"}, extra: cfg.CSP.ExtraFontSrc},
 		{name: "object-src", base: []string{"'none'"}},
 		{name: "base-uri", base: []string{"'none'"}},
@@ -206,17 +206,82 @@ func buildCSP(cfg SecurityHeadersConfig, embed []string, wss string) (string, er
 	return strings.Join(parts, "; "), nil
 }
 
-func buildPermissionsPolicy(embed []string) string {
-	allowlist := "(self"
-	for _, o := range embed {
-		allowlist += ` "` + o + `"`
+// frameSrcBase is the built-in frame-src: the privacy-enhanced YouTube player of the shared media player.
+var frameSrcBase = []string{"https://www.youtube-nocookie.com"}
+
+// frameSources is every source of the frame-src directive: the built-in one and csp.extra_frame_src.
+func frameSources(cfg SecurityHeadersConfig) []string {
+	return append(append([]string{}, frameSrcBase...), cfg.CSP.ExtraFrameSrc...)
+}
+
+// permissionsOrigin turns a CSP frame-src source into the origin a Permissions-Policy allowlist
+// takes (scheme://host[:port], a leading "*." host wildcard allowed). Keywords, bare schemes, "*" and
+// a port wildcard have no such form and yield false: the frame then simply does not get the feature.
+// A path is dropped (a CSP path source and an origin cover the same frame).
+func permissionsOrigin(src string) (string, bool) {
+	src = strings.ToLower(strings.TrimSpace(src))
+	if !strings.HasPrefix(src, "https://") && !strings.HasPrefix(src, "http://") {
+		return "", false
 	}
-	allowlist += ")"
-	feat := []string{"camera", "microphone", "display-capture", "fullscreen"}
-	parts := make([]string, 0, 7)
-	for _, f := range feat {
-		parts = append(parts, f+"="+allowlist)
+	if strings.ContainsAny(src, " \t\r\n;,'\"\\") {
+		return "", false
 	}
-	parts = append(parts, "geolocation=(self)", "clipboard-write="+allowlist, "autoplay="+allowlist)
-	return strings.Join(parts, ", ")
+	u, err := url.Parse(src)
+	if err != nil || u.User != nil || u.Hostname() == "" {
+		return "", false
+	}
+	host := u.Hostname()
+	if strings.Contains(host, "*") && (!strings.HasPrefix(host, "*.") || strings.Count(host, "*") != 1) {
+		return "", false
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	port := u.Port()
+	if port == "*" {
+		return "", false
+	}
+	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return u.Scheme + "://" + host, true
+}
+
+// buildPermissionsPolicy builds the Permissions-Policy value. Every capability the shell uses itself
+// or delegates to the embedding page lists self and the embed origins; fullscreen and autoplay also
+// list the frame-src origins, because the shared player ([02] player.open) frames a third party that
+// needs them (the iframe allow= attribute cannot grant what the header does not allow).
+// Camera, microphone and display capture stay out of the reach of those frames.
+func buildPermissionsPolicy(embed, frame []string) string {
+	list := func(extra ...[]string) string {
+		allowlist := "(self"
+		seen := map[string]struct{}{}
+		for _, set := range append([][]string{embed}, extra...) {
+			for _, o := range set {
+				if _, dup := seen[o]; dup {
+					continue
+				}
+				seen[o] = struct{}{}
+				allowlist += ` "` + o + `"`
+			}
+		}
+		return allowlist + ")"
+	}
+	var frames []string
+	for _, s := range frame {
+		if o, ok := permissionsOrigin(s); ok {
+			frames = append(frames, o)
+		}
+	}
+	base := list()
+	withFrames := list(frames)
+	return strings.Join([]string{
+		"camera=" + base, "microphone=" + base, "display-capture=" + base,
+		"fullscreen=" + withFrames,
+		"geolocation=(self)", "clipboard-write=" + base,
+		"autoplay=" + base, // autoplay stays with the page and its embedders: the player iframe does not ask for it
+	}, ", ")
 }
