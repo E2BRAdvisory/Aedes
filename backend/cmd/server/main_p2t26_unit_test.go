@@ -32,6 +32,7 @@ func TestNewRoomConfigMapsEveryKey(t *testing.T) {
 	r.TimeLimit, r.MaxDuration = config.Duration(time.Hour), config.Duration(2*time.Hour)
 	r.Polls = config.PollsConfig{Max: 3, OptionsMax: 4}
 	r.Whiteboard = config.WhiteboardConfig{MaxObjects: 13, MaxObjectBytes: 14, MaxBytes: 15}
+	r.Breakout = config.BreakoutConfig{Enabled: false, MaxRooms: 6, MaxMinutes: 90}
 	got := newRoomConfig(cfg)
 	want := room.DefaultConfig()
 	want.MaxActiveRooms, want.HubQueue = 7, 77
@@ -43,6 +44,7 @@ func TestNewRoomConfigMapsEveryKey(t *testing.T) {
 	want.TimeLimit, want.MaxDuration = time.Hour, 2*time.Hour
 	want.PollsMax, want.PollOptionsMax = 3, 4
 	want.WbObjectsMax, want.WbObjectBytesMax, want.WbRoomBytesMax = 13, 14, 15
+	want.BreakoutDisabled, want.BreakoutMaxRooms, want.BreakoutMaxMinutes = true, 6, 90
 	if got.CaptionLanguages != nil || len(got.CaptionLanguages) != 0 {
 		t.Fatalf("CaptionLanguages has no key: %v", got.CaptionLanguages)
 	}
@@ -50,7 +52,7 @@ func TestNewRoomConfigMapsEveryKey(t *testing.T) {
 		t.Fatalf("room.Config\n got %+v\nwant %+v", got, want)
 	}
 	// the defaults of the configuration are the defaults of the specification
-	if d := newRoomConfig(config.Default()); d.ShutdownFlush != time.Second || d.AllowDuplicateNames || d.HideClientInfo || d.NoFirstJoinerPresenter || d.NoHostReelection || d.NoBan || d.LobbyDefault || d.BansMax != 500 {
+	if d := newRoomConfig(config.Default()); d.ShutdownFlush != time.Second || d.AllowDuplicateNames || d.HideClientInfo || d.NoFirstJoinerPresenter || d.NoHostReelection || d.NoBan || d.LobbyDefault || d.BansMax != 500 || d.BreakoutDisabled || d.BreakoutMaxRooms != 20 || d.BreakoutMaxMinutes != 240 {
 		t.Fatalf("default configuration: %+v", d)
 	}
 	if l := roomLimits(cfg); l.MaxParticipants != cfg.Room.MaxParticipants {
@@ -67,7 +69,8 @@ func equalRoomConfig(a, b room.Config) bool {
 		a.BansMax == b.BansMax && a.NoBan == b.NoBan && a.LobbyMaxWait == b.LobbyMaxWait && a.AnnotationShapesMax == b.AnnotationShapesMax &&
 		a.AnnotationTextsMax == b.AnnotationTextsMax && a.TimeLimit == b.TimeLimit && a.MaxDuration == b.MaxDuration &&
 		a.SingleSessionPerIdentity == b.SingleSessionPerIdentity && a.PollsMax == b.PollsMax && a.PollOptionsMax == b.PollOptionsMax &&
-		a.WbObjectsMax == b.WbObjectsMax && a.WbObjectBytesMax == b.WbObjectBytesMax && a.WbRoomBytesMax == b.WbRoomBytesMax
+		a.WbObjectsMax == b.WbObjectsMax && a.WbObjectBytesMax == b.WbObjectBytesMax && a.WbRoomBytesMax == b.WbRoomBytesMax &&
+		a.BreakoutDisabled == b.BreakoutDisabled && a.BreakoutMaxRooms == b.BreakoutMaxRooms && a.BreakoutMaxMinutes == b.BreakoutMaxMinutes
 }
 
 // A collaborator that is not built is a nil interface, never a typed nil: the room then refuses what needs it (fail closed).
@@ -192,7 +195,7 @@ func TestWelcomeSourceFollowsTheConfiguration(t *testing.T) {
 	if f.Translation.Languages == nil || len(f.Translation.Languages) != 35 || f.Translation.MaxChars != 1000 || f.FileTransfer.MaxBytes != protocol.FileBytesMaxDefault {
 		t.Fatalf("catalogue / limits of features: %+v", f)
 	}
-	if l.MaxParticipants != 5 {
+	if l.MaxParticipants != 5 || l.BreakoutMaxRooms != 5 {
 		t.Fatalf("limits: %+v", l)
 	}
 	pol = protocol.AIPolicy{Enabled: true, BroadcastAllowed: true}

@@ -120,7 +120,7 @@ func (w *welcomeSource) ICE(peerID string, now time.Time) protocol.ICEConfig {
 	return signalingICE{w.ice}.ICE(peerID, now)
 }
 
-// Limits implements signaling.WelcomeSource: the defaults of 02 4.2 with the caps the hubs apply from room.max_participants, room.polls.* and room.whiteboard.max_object_bytes.
+// Limits implements signaling.WelcomeSource: the defaults of 02 4.2 with the caps the hubs apply from room.max_participants, room.polls.*, room.whiteboard.max_object_bytes and room.breakout.max_rooms.
 func (w *welcomeSource) Limits() protocol.Limits {
 	cfg := w.live.Config()
 	l := protocol.DefaultLimits()
@@ -134,6 +134,9 @@ func (w *welcomeSource) Limits() protocol.Limits {
 	}
 	if n := cfg.Room.Whiteboard.MaxObjectBytes; n > 0 && n < l.MaxWbObjectBytes {
 		l.MaxWbObjectBytes = n
+	}
+	if n := cfg.Room.Breakout.MaxRooms; n > 0 && n < l.BreakoutMaxRooms { // what the hubs apply (room.breakout.max_rooms)
+		l.BreakoutMaxRooms = n
 	}
 	return l
 }

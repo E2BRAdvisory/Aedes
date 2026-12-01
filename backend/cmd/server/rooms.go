@@ -101,11 +101,13 @@ func (r roomICE) ICE(peer room.PeerID, now time.Time) protocol.ICEConfig {
 //	WbObjectsMax, WbObjectBytesMax,   <- room.whiteboard.max_objects, max_object_bytes, max_bytes (same rule)
 //	WbRoomBytesMax
 //	ShutdownFlush                     <- 1 s of [02] 4.8, shortened when server.shutdown_timeout leaves the hubs less (shutdownFlushFor)
+//	BreakoutDisabled, BreakoutMaxRooms, <- !room.breakout.enabled, room.breakout.max_rooms, room.breakout.max_minutes
+//	BreakoutMaxMinutes                   (brought back to the protocol maximum of 20 rooms and 240 min when larger)
 //	(RoomLimits.MaxParticipants       <- room.max_participants, through the dispatcher: roomLimits)
 //
 // No key: EventQueue, PanicLimit, PanicWindow, SnapshotTimeout, LobbyMaxWait and CaptionLanguages keep the defaults
 // of the specification. No field reads: room.ban_by_ip and room.noise_suppression_default (config warns when they are
-// set, validator.unsupported), room.breakout.* (the breakout rooms map them where they are integrated).
+// set, validator.unsupported).
 func newRoomConfig(cfg *config.Config) room.Config {
 	r := &cfg.Room
 	c := room.DefaultConfig()
@@ -121,6 +123,7 @@ func newRoomConfig(cfg *config.Config) room.Config {
 	c.AnnotationShapesMax, c.AnnotationTextsMax = r.Annotations.MaxShapes, r.Annotations.MaxTexts
 	c.TimeLimit, c.MaxDuration = r.TimeLimit.Std(), r.MaxDuration.Std()
 	c.SingleSessionPerIdentity = r.SingleSessionPerIdentity
+	c.BreakoutDisabled, c.BreakoutMaxRooms, c.BreakoutMaxMinutes = !r.Breakout.Enabled, r.Breakout.MaxRooms, r.Breakout.MaxMinutes
 	c.PollsMax, c.PollOptionsMax = r.Polls.Max, r.Polls.OptionsMax
 	c.WbObjectsMax, c.WbObjectBytesMax, c.WbRoomBytesMax = r.Whiteboard.MaxObjects, r.Whiteboard.MaxObjectBytes, r.Whiteboard.MaxBytes
 	c.ShutdownFlush = shutdownFlushFor(cfg.Server.ShutdownTimeout.Std())

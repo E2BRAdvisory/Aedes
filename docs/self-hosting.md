@@ -34,7 +34,7 @@ configuration file and the two secrets.
 A full mesh sends N-1 copies of every stream from each browser. Plan for rooms of 4 to 8 people; `room.max_participants`
 defaults to 8 and cannot be set above 64 (the room snapshot every joiner receives must fit one 1 MiB frame; a value
 above 64 is refused at start-up). `room.ban_by_ip` and `room.noise_suppression_default` are accepted but not applied yet (the server warns at start-up when
-they are set). `room.polls.*` and `room.whiteboard.*` lower the quotas of the protocol (20 polls of up to 10 options, 5000
+they are set). `room.breakout.enabled`, `room.breakout.max_rooms` (at most 20) and `room.breakout.max_minutes` (at most 240) set the breakout rooms; `room.max_participants` bounds every room of a breakout session and the session as a whole (the members of the main room and of its sub-rooms together). `room.polls.*` and `room.whiteboard.*` lower the quotas of the protocol (20 polls of up to 10 options, 5000
 whiteboard objects of up to 512 KiB, 16 MiB per board); the defaults are the protocol quotas (`room.whiteboard.max_objects: 5000`), and `0` or a larger value is the protocol quota too.
 
 ## Quick start with Docker Compose
