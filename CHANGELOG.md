@@ -5,6 +5,124 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
+## [1.14.0] - 2026-12-01
+
+This release closes Phase 3. The signaling endpoint `/ws` is mounted, so for the first time a browser can join a room
+and use everything that 1.12.0 and 1.13.0 implemented on the server.
+
+### Added
+- `/ws` is served (it answered 404 up to 1.13.0). `cmd/server` starts the realtime stack (room manager, signaling
+  handler, hub dispatcher, AI handlers, TURN refresh, geolocation lookup for accepted tickets) and the REST endpoints
+  that need the `apiToken` of a member (`/api/v1/ai/*`, `/api/v1/gif/*`, the Bearer form of
+  `/api/v1/turn/credentials`) can now be called by a client (P2-T26).
+- Ordered shutdown on SIGINT or SIGTERM: new joins are refused, every hub tells its members (`session.shutdown`,
+  close code 4010, `room.peer.left` with `server_shutdown`) and closes them, then the remaining connections and the
+  dispatcher stop, the HTTP server drains and the webhook queue is flushed. The hubs get 6/10 of
+  `server.shutdown_timeout`; a hub that has not finished by then is abandoned and logged with its `room_id`. A second
+  signal, or the hard exit, never waits for the hubs. The server warns at start-up when `server.shutdown_timeout` is too
+  short for the one second reserved to the webhook flush (P2-T26).
+- Breakout rooms: a breakout session is a set of sub-hubs of the main room, with `breakout.open`, `close`, `move`,
+  `join`, `return`, `broadcast`, `help` and `state`, tickets with revocation, timers (end, warning, idle, return
+  window), saving and restoring the state of the main room, and no hub waiting for another. A sub-room takes a join only
+  with a ticket of its session, and a ban recorded in any room of the family holds in all of them. Configuration:
+  `room.breakout.enabled`, `room.breakout.max_rooms` (at most 20), `room.breakout.max_minutes` (at most 240); the
+  welcome `limits.breakoutMaxRooms` follows `room.breakout.max_rooms` (P2-T19).
+- Web app, room page: the route `/join/{roomId}` now runs the whole join flow (explicit transition table, join in
+  flight across a connection loss waits for its answer), the mesh, reconnection with resume, an ordered leave, the
+  announced-shutdown banner with automatic rejoin, the lobby screen, the moderation, recording and settings dialogs,
+  and the zones Limen, Spatium, Instrumenta and Tabularium (P4-T19).
+- Web app, whiteboard canvas: Fabric canvas, drawing tools, toolbar, live pointers, keyboard shortcuts (`w` opens the
+  board for hosts and presenters), image and PDF page import, bridged to the object model of 1.13.0. The panel is lazy
+  and follows the server `whiteboard` feature (P5-T06).
+- Web app, screen-share annotations over the shared screen: pencil, highlighter, vanishing ink, laser, shapes, text,
+  select and move, eraser, undo and redo, hide and clear, PNG and PDF export, owner permission toggle (P5-T08).
+- Web app, shared media player: YouTube (`youtube-nocookie.com`), Vimeo and direct mp4, webm, ogg and mp3 files, with
+  click-to-play when autoplay is blocked, "Hide for me" and "Close for everyone", late joiners from `room.joined`;
+  a link that carries the room key (`#clavis`) is refused (P5-T09).
+- Web app, live captions: one speech recognition per tab, shared with the future voice commands; delivery over the
+  DataChannel with the `caption.relay` fallback, presenter request and consent, 36 languages, caption box with pin,
+  maximise, save and clear (P5-T13).
+- Web app, geolocation with consent: a presenter asks from the tile menu, the participant sees a consent prompt and
+  nothing is read from the browser until it is accepted; the answer is shown as a card with a plain link to
+  OpenStreetMap (P5-T25).
+- Metrics of the AI gateway: `aedes_ai_requests_total`, `aedes_ai_request_duration_seconds`,
+  `aedes_ai_time_to_first_token_seconds`, `aedes_ai_tokens_total` and `aedes_ai_active_streams` now count the REST
+  endpoints and the in-room runner (one INFO log line per request with `ttft_ms`); `aedes_ai_upstream_errors_total` (by
+  class), `aedes_ai_ssrf_blocked_total` (by reason, including refusals at dial time), `aedes_ai_models_cache_total`
+  (hit, miss, stale, error) and `aedes_ai_config_reload_total` (ok, error; a SIGHUP ignored because
+  `ai.hot_reload` is off counts nothing) are now fed. The `provider` label is a configured id, `byok` or `other`
+  and never text from the caller (P3-T14).
+- Security gates for the AI path: a canary key never appears in errors, logs, access logs, responses, WebSocket
+  frames, `/metrics` or reload status, also with a hostile upstream; an AST test fails when a file other than
+  `ai/client.go` and `ai/byok.go` reads a provider key (P3-T14).
+- Frontend dependencies: Fabric 6.9.1 (MIT) and pdfjs-dist 6.5.438 (Apache-2.0), both loaded lazily when the whiteboard
+  is opened. `dependenciesMeta.canvas.built=false` keeps the install from running the native build of Fabric's
+  optional `canvas` package.
+
+### Changed
+- Room configuration is now applied: `room.max_participants`, `idle_ttl`, `bans_max`, `ban_enabled`, `time_limit`,
+  `max_duration`, `single_session_per_identity`, `annotations.*`, `polls.*`, `whiteboard.*` and `breakout.*` reach the
+  hubs, and the password worker pool, the password-guess limiter and the TURN issuer are connected to the room manager;
+  `signaling.resume_grace` takes effect. `room.polls.*` and `room.whiteboard.*` are quotas that can only tighten the
+  limits of the protocol. `room.ban_by_ip` and `room.noise_suppression_default` are still not applied and the server
+  warns at start-up when they are set.
+- `room.max_participants` cannot be above 64 (the `room.joined` snapshot must fit one 1 MiB frame): a higher value is
+  refused at start-up. In a breakout session the limit counts the main room and its sub-rooms together.
+- The default of `room.whiteboard.max_objects` is 5000 (it was 2000, which nothing applied): it is the quota of the
+  protocol, and `0` or a larger value means the same. If you set the key lower on purpose, nothing changes.
+- `ai.providers[].id` cannot be `byok` or `other` besides `custom`: they are the labels of the metrics for a per-request
+  endpoint and for an unconfigured id. A configuration that uses them is refused at start-up (`ai.provider.id_reserved`);
+  rename the provider.
+- `ai.capability_disabled` is HTTP 503 on every AI route (the chat error map answered 403), as the REST error registry
+  and the OpenAPI document already said.
+- `Permissions-Policy` lists the origins of `frame-src` for `fullscreen` as well (YouTube and the origins of
+  `http.csp.extra_frame_src`, reduced to their origin; keywords, bare schemes and wildcards are left out), otherwise
+  the `allow="fullscreen"` of the player frame has no effect. Autoplay and the device features are not widened. This
+  differs from the specification text (`fullscreen=(self <embed>)`) on purpose.
+- The AI rate limiter keeps one per-IP bucket for the WebSocket paths (broadcast, translate) and for REST: the address is
+  reduced as the login limiter does (IPv4 as is, IPv4-mapped IPv6 unmapped, IPv6 grouped by its /64 prefix, zone
+  dropped). Before, the two paths did not share their key.
+- No signaling message type was added or changed (`ProtocolMinor` stays 0) and no REST path changed.
+
+### Fixed
+- AI: the time to first token of a summary is measured from the start of the reduce call, not from the request; a
+  failed write to the client ends the call as `ai.cancelled`; REST chat and summary streams end when the caller stops
+  being a member of the room (checked every 5 s); `/summarize` spends its rate bucket before it decodes the body.
+- AI: the BYOK headers are removed from the request by the first middleware of every AI route and by the router's 404
+  and 405 for `/api/v1/ai/*`, so a request refused by a gate or the router carries no key; long path segments and query
+  values of a custom `base_url` are scrubbed from the text of upstream errors; the model of a custom endpoint is never
+  logged; the values of `ai.byok.default_headers` are redacted in `fmt`, JSON, YAML and logs.
+- The room hub logs `room_id`, so `log.hash_room_ids` now hashes the room slug in the hub's lines.
+- `PeerJoined` carries an immutable profile of the member, so the webhook `join`, the first-join email and the
+  geolocation lookup no longer depend on a snapshot of the member list.
+- The `access_policy` of a webhook payload is one value of the OpenAPI enum.
+
+### Known limitations
+- No test of this release ran in real browsers with real cameras: the frontend is covered by unit and integration tests
+  with fakes, and the backend by tests with real WebSocket clients. The Playwright end-to-end suite (fake media in
+  Chromium) is task P6-T04 and is not part of this release. Run the two-device smoke of the release checklist before you
+  rely on a deployment.
+- A whiteboard image taken from a URL is shown only if the host is allowed by the Content-Security-Policy: add it to
+  `http.csp.extra_img_src`. Images that are pasted, dropped or imported are reduced in the browser and sent inline,
+  and need nothing. The shared player embeds only YouTube by default: add `https://player.vimeo.com` to
+  `http.csp.extra_frame_src` for Vimeo.
+- The notices of third-party licenses are not yet part of the bundle: the lazily loaded pdf.js (Apache-2.0) and Fabric
+  (MIT) are shipped without a license file next to them. Both licenses are permissive and listed in the dependency
+  checks; the notice file is still to be added.
+- An AI stream that fails after it has started (the upstream cuts or errors in the middle of the answer) is not counted
+  in `aedes_ai_upstream_errors_total`, which counts the failure of a call, not of a response already being relayed.
+- Captions use the speech recognition of the browser: they work where the browser offers it (Chromium based browsers
+  mostly) and the audio is processed by the browser's own service. Captions through a Whisper endpoint of the AI gateway
+  (server-side transcription, task P5-T15) are not implemented: a request for them is declined.
+- The GIF proxy is still not exercised with a production KLIPY key (see 1.13.0).
+
+### Upgrade note
+Aedes keeps room state in memory. Upgrading restarts the server: running meetings end, browsers reconnect and rejoin,
+and anything held only by the server (polls in progress, the lobby queue, runtime room locks, bans, a running time
+limit, breakout sessions, annotations, whiteboard snapshots) is lost. Plan the upgrade for a quiet moment. See
+"Upgrades and restarts" in `docs/self-hosting.md`. Before upgrading, check that no AI provider uses the id `byok` or
+`other`, and that `room.max_participants` is 64 or less.
+
 ## [1.13.0] - 2026-11-25
 
 ### Added

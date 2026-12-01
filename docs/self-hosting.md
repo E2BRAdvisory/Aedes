@@ -158,13 +158,16 @@ all in the same file; the example explains each.
 
 The built-in Content-Security-Policy lets the shared video player embed YouTube (`youtube-nocookie.com`) and nothing else. To
 embed Vimeo too, add its player host to the frame sources; without it the browser blocks the frame and the player shows a link
-to the video instead:
+to the video instead (the `Permissions-Policy` header lists the same origins for `fullscreen`, so the frame can go fullscreen):
 
 ```yaml
 http:
   csp:
     extra_frame_src: [https://player.vimeo.com]
 ```
+
+A whiteboard image that is taken from a URL (not pasted or imported from a file) is shown only when its host is allowed by
+`img-src`: add it to `http.csp.extra_img_src`.
 
 ## TLS and reverse proxy
 
@@ -326,10 +329,15 @@ The AI gateway talks to any OpenAI-compatible endpoint. Provider keys stay on th
 returns them); with `ai.byok.enabled` a user may send their own key, which is used for that single request and never
 stored or logged. Outgoing requests to user-supplied addresses are checked against private and internal ranges. The REST
 endpoints of the gateway (`/api/v1/ai/*`) and the GIF search proxy (`/api/v1/gif/*`, with `gif.enabled` and a KLIPY key)
-accept only the room token of a participant who is in a room (the `apiToken` of `room.joined`).
+accept only the room token of a participant who is in a room (the `apiToken` of `room.joined`). The provider ids `custom`,
+`byok` and `other` are reserved (the metric labels of a per-request endpoint and of an unconfigured id): a configuration that uses
+one is refused at start-up. A capability that is switched off answers HTTP 503 `ai.capability_disabled`.
 
 Health and metrics: `/healthz` (liveness) and `/readyz` (readiness, also reports a failed configuration reload) are
-public. Prometheus metrics at `/metrics` are off until `observability.metrics.enabled: true`; put them on their own
+public. The AI gateway exports `aedes_ai_requests_total`, `aedes_ai_request_duration_seconds`, `aedes_ai_time_to_first_token_seconds`,
+`aedes_ai_tokens_total`, `aedes_ai_active_streams`, `aedes_ai_upstream_errors_total`, `aedes_ai_ssrf_blocked_total`,
+`aedes_ai_models_cache_total` and `aedes_ai_config_reload_total`; the `provider` label is a configured id, `byok` or `other`.
+Prometheus metrics at `/metrics` are off until `observability.metrics.enabled: true`; put them on their own
 address with `observability.metrics.listen` and require `observability.metrics.token` unless that address is the loopback.
 The container's health check is `aedes healthcheck`, which reads the same configuration and asks `/healthz` on the
 loopback: if you set `http.ip_allow`, include `127.0.0.1` and `::1` or the container will be reported unhealthy.
