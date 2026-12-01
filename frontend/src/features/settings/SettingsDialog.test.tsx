@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { buttonFlagsStore, NO_BUTTON_FLAGS, parseButtons } from '../../app/features';
 import { roomStore } from '../../store/roomStore';
 import { SettingsDialog } from './SettingsDialog';
 import { openSettings, settingsTabStore } from './settingsTab';
@@ -17,6 +18,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   resetSettingsState();
+  buttonFlagsStore.setState({ status: 'idle', flags: NO_BUTTON_FLAGS });
 });
 
 const noRecording = featuresOf({ recording: false });
@@ -44,6 +46,13 @@ describe('SettingsDialog tabs', () => {
     mount();
     expect(names()[0]).toBe('Room');
     expect(names()).not.toContain('Recording');
+  });
+
+  it('does not offer the tabs the operator switched off with buttons.settings.* (video_share is the Shared video tab)', () => {
+    buttonFlagsStore.setState({ status: 'ready', flags: parseButtons({ settings: { room: false, video_share: false, network: false, about: false } }) });
+    seedRoom('host', featuresOf({ recording: true }));
+    mount([{ id: 'styling', label: 'Styling', render: () => <p>Styling panel</p> }]);
+    expect(names()).toEqual(['Recording', 'Video', 'Audio', 'Profile', 'Shortcuts', 'Connectivity', 'Layout', 'Styling', 'Languages']);
   });
 
   it('hides the shared-video tab when the server has the player off', () => {

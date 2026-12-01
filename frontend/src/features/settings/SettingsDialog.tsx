@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from 'react';
 
+import { controlEnabled, useButtonFlags } from '../../app/features';
 import { useI18n } from '../../i18n/react';
 import { useRoomStore } from '../../store/roomStore';
 import { Dialog, Tab, TabList, TabPanel, Tabs } from '../../ui';
@@ -48,6 +49,7 @@ export function SettingsDialog({ open, onClose, extraTabs = [] }: SettingsDialog
   const role = useRoomStore((s) => s.role);
   const features = useRoomStore((s) => s.serverInfo?.features);
   const [selected, select] = useSettingsTab();
+  const buttonFlags = useButtonFlags(); // the operator's `buttons.settings.*` (W15 integration: a tab that is off is not offered)
 
   const tabs = useMemo<SettingsTabDef[]>(() => {
     const all: SettingsTabDef[] = [
@@ -66,8 +68,8 @@ export function SettingsDialog({ open, onClose, extraTabs = [] }: SettingsDialog
       { id: 'languages', label: t('Languages', { ns: 'labels' }), render: () => <LanguageSettings /> },
       { id: 'about', label: t('About', { ns: 'labels' }), render: () => <AboutSettings /> },
     ];
-    return all.filter((tab) => tab.visible !== false);
-  }, [t, role, features, extraTabs]);
+    return all.filter((tab) => tab.visible !== false && controlEnabled(buttonFlags, `settingsTab.${tab.id}`));
+  }, [t, role, features, extraTabs, buttonFlags]);
 
   const first = tabs[0]?.id ?? '';
   const current = tabs.some((tab) => tab.id === selected) ? selected : first;

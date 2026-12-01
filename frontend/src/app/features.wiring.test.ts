@@ -34,7 +34,7 @@ describe('button flags wiring', () => {
 
   /**
    * THE DEBT, on purpose in plain sight: flags that the operator can set and that no control obeys yet. When a flag gets wired this list
-   * must shrink (the test fails until it does); the follow-up work is chat (P5-T01), whiteboard, captions, @ai and the settings tabs (P5-T22).
+   * must shrink (the test fails until it does); the follow-up work is chat (P5-T01), whiteboard, captions, @ai and the settings inside the tabs (the tabs obey `settingsTab.*`).
    * A flag of the table whose control is not mounted in the room yet (local.snapshot, main.fullscreen, main.pip, main.emoji, main.annotate
    * voice id, settings.shortcuts) is counted as wired here: it takes effect when the control is mounted.
    */
@@ -42,7 +42,7 @@ describe('button flags wiring', () => {
     expect(unwiredFlags()).toEqual([
       'chat.emoji', 'chat.gif', 'chat.markdown', 'chat.translate', 'chat.attach', 'chat.export', 'chat.clear', 'chat.private', 'chat.reactions', 'chat.edit_delete', 'chat.share_video',
       'caption.language', 'caption.position', 'caption.maximize', 'caption.save', 'caption.engine',
-      'settings.room', 'settings.recording', 'settings.video', 'settings.audio', 'settings.video_share', 'settings.profile', 'settings.connectivity', 'settings.network', 'settings.layout', 'settings.languages', 'settings.about', 'settings.noise_suppression', 'settings.virtual_background',
+      'settings.noise_suppression', 'settings.virtual_background',
       'whiteboard.draw', 'whiteboard.shapes', 'whiteboard.text', 'whiteboard.image', 'whiteboard.undo_redo', 'whiteboard.import', 'whiteboard.export',
       'ai.chat', 'ai.summary', 'ai.broadcast',
     ]);
