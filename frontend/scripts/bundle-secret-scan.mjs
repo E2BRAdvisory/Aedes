@@ -362,6 +362,9 @@ const mergeMasks = (masks) => {
   return out;
 };
 
+/** `||`, `??`, `&&`: the operators whose result is one of the operands. @param {ts.SyntaxKind} kind */
+const isAlternativeOperator = (kind) => kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.QuestionQuestionToken || kind === ts.SyntaxKind.AmpersandAmpersandToken;
+
 const NON_PROPAGATING_METHODS = new Set(['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'search', 'has', 'test']);
 const PROPAGATING_FUNCTIONS = new Set(['atob', 'btoa', 'decodeURIComponent', 'decodeURI', 'encodeURIComponent', 'encodeURI', 'String', 'escape', 'unescape']);
 const PROPAGATING_METHODS_WITH_ARGUMENT = new Set(['encode', 'decode', 'from', 'of', 'parse', 'stringify', 'concat', 'join', 'exec', 'match', 'matchAll', 'replace', 'replaceAll', 'split', 'slice', 'substring', 'substr', 'padStart', 'padEnd']);
@@ -524,8 +527,19 @@ export function analyzeClavisFlow(text, fileName) {
         flatten(node, parts);
         return concatMask(parts);
       }
-      if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.AmpersandAmpersandToken) {
-        return mergeMasks([taintOf(node.left) & ~LOC, taintOf(node.right) & ~LOC]);
+      if (isAlternativeOperator(op)) {
+        // `a || b || c ...` is a left-nested chain: collect its operands with an explicit stack (the merge of all of them equals the nested merges)
+        /** @type {number[]} */
+        const masks = [];
+        /** @type {ts.Node[]} */
+        const pending = [node];
+        while (pending.length > 0) {
+          const current = pending.pop();
+          if (current === undefined) break;
+          if (ts.isBinaryExpression(current) && isAlternativeOperator(current.operatorToken.kind)) pending.push(current.right, current.left);
+          else masks.push(taintOf(current) & ~LOC);
+        }
+        return mergeMasks(masks);
       }
       if (op === ts.SyntaxKind.CommaToken || op === ts.SyntaxKind.EqualsToken) return taintOf(node.right);
       return 0;
@@ -640,18 +654,23 @@ export function analyzeClavisFlow(text, fileName) {
    * @param {ts.Node} node @param {(string | ts.Node)[]} parts
    */
   const flatten = (node, parts) => {
-    if (ts.isParenthesizedExpression(node)) flatten(node.expression, parts);
-    else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      flatten(node.left, parts);
-      flatten(node.right, parts);
-    } else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) parts.push(node.text);
-    else if (ts.isTemplateExpression(node)) {
-      parts.push(node.head.text);
-      for (const span of node.templateSpans) {
-        flatten(span.expression, parts);
-        parts.push(span.literal.text);
-      }
-    } else parts.push(node);
+    // explicit stack, not recursion: a concatenation of thousands of operands is a left-nested chain of that depth
+    /** @type {ts.Node[]} */
+    const pending = [node];
+    while (pending.length > 0) {
+      const current = pending.pop();
+      if (current === undefined) break;
+      if (ts.isParenthesizedExpression(current)) pending.push(current.expression);
+      else if (ts.isBinaryExpression(current) && current.operatorToken.kind === ts.SyntaxKind.PlusToken) pending.push(current.right, current.left);
+      else if (ts.isStringLiteral(current) || ts.isNoSubstitutionTemplateLiteral(current)) parts.push(current.text);
+      else if (ts.isTemplateExpression(current)) {
+        parts.push(current.head.text);
+        for (const span of current.templateSpans) {
+          flatten(span.expression, parts);
+          parts.push(span.literal.text);
+        }
+      } else parts.push(current);
+    }
   };
 
   /** The identifier at the root of a URL object expression receives the taint (`u.searchParams.set(...)` makes `u` carry the key). @param {ts.Expression} base */
@@ -755,42 +774,85 @@ export function analyzeClavisFlow(text, fileName) {
     else if ((property === 'search' || property === 'pathname') && ts.isIdentifier(left.expression) && (valueMask(taintOf(node.right)) & VALUE) !== 0) taintBase(left.expression);
   };
 
-  /** @param {ts.Node} node */
-  const visit = (node) => {
-    if (ts.isFunctionLike(node)) {
-      /** @type {Scope} */
-      const scope = { taint: new Map(), shadow: new Set() };
-      for (const parameter of node.parameters) {
-        /** @param {ts.BindingName} name */
-        const names = (name) => {
-          if (ts.isIdentifier(name)) scope.shadow.add(name.text);
-          else for (const element of name.elements) if (!ts.isOmittedExpression(element)) names(element.name);
-        };
-        names(parameter.name);
+  /**
+   * Walk of the tree with an explicit stack (an entry is a node to enter or an action to run), in the same order as the recursive
+   * walk it replaces: a function opens a scope around its children, a declaration visits its initialiser and then binds, an
+   * assignment visits the right side, checks the sink, then updates the taint or visits the left side. Recursion would make the
+   * depth of the file a limit of the analysis: minified code folds thousands of statements into one comma expression (the glyph
+   * tables of pdf.js are 4 300 levels deep), and an analysis that gives up on a file is a blind spot.
+   * @param {ts.Node} root
+   */
+  const walk = (root) => {
+    /** @type {(ts.Node | (() => void))[]} */
+    const stack = [root];
+    /** @param {ts.Node} node */
+    const pushChildren = (node) => {
+      /** @type {ts.Node[]} */
+      const children = [];
+      ts.forEachChild(node, (child) => {
+        children.push(child);
+      });
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        const child = children[i];
+        if (child !== undefined) stack.push(child);
       }
-      scopes.push(scope);
-      ts.forEachChild(node, visit);
-      scopes.pop();
-      return;
+    };
+    while (stack.length > 0) {
+      const item = stack.pop();
+      if (item === undefined) break;
+      if (typeof item === 'function') {
+        item();
+        continue;
+      }
+      const node = item;
+      if (ts.isFunctionLike(node)) {
+        /** @type {Scope} */
+        const scope = { taint: new Map(), shadow: new Set() };
+        for (const parameter of node.parameters) {
+          /** @param {ts.BindingName} name */
+          const names = (name) => {
+            if (ts.isIdentifier(name)) scope.shadow.add(name.text);
+            else for (const element of name.elements) if (!ts.isOmittedExpression(element)) names(element.name);
+          };
+          names(parameter.name);
+        }
+        scopes.push(scope);
+        stack.push(() => {
+          scopes.pop();
+        });
+        pushChildren(node);
+        continue;
+      }
+      if (ts.isVariableDeclaration(node)) {
+        const { initializer } = node;
+        stack.push(() => {
+          bind(node.name, initializer);
+        });
+        if (initializer !== undefined) stack.push(initializer);
+        continue;
+      }
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const { left } = node;
+        if (ts.isIdentifier(left)) {
+          stack.push(() => {
+            checkAssignment(node);
+            assign(left.text, taintOf(node.right));
+          });
+        } else {
+          stack.push(left, () => {
+            checkAssignment(node);
+          });
+        }
+        stack.push(node.right);
+        continue;
+      }
+      if (ts.isCallExpression(node)) checkCall(node);
+      else if (ts.isNewExpression(node)) checkNew(node);
+      pushChildren(node);
     }
-    if (ts.isVariableDeclaration(node)) {
-      if (node.initializer !== undefined) visit(node.initializer);
-      bind(node.name, node.initializer);
-      return;
-    }
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      visit(node.right);
-      checkAssignment(node);
-      if (ts.isIdentifier(node.left)) assign(node.left.text, taintOf(node.right));
-      else visit(node.left);
-      return;
-    }
-    if (ts.isCallExpression(node)) checkCall(node);
-    else if (ts.isNewExpression(node)) checkNew(node);
-    ts.forEachChild(node, visit);
   };
 
-  visit(sf);
+  walk(sf);
   return out;
 }
 

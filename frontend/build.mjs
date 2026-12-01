@@ -66,8 +66,11 @@ export const ASSETS_MARKER = '<!--aedes:assets-->';
 /** Extensions worth precompressing; already compressed formats (woff2, webp, png, mp3, ...) are skipped. */
 const COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.wasm', '.txt', '.xml', '.map', '.webmanifest']);
 const MIN_COMPRESS_BYTES = 512;
-/** Brotli quality 11 takes ~40 s on the 14 MB MediaPipe wasm: files above this size use quality 9 (still deterministic). */
-const LARGE_FILE_BYTES = 2 * 1024 * 1024;
+/**
+ * Brotli quality 11 takes ~40 s on the 14 MB MediaPipe wasm and ~4 s on the 1.3 MB pdf.js worker (P5-T06): files above this size
+ * use quality 9 (still deterministic, a few percent larger). The builds of the test suites run this twice.
+ */
+const LARGE_FILE_BYTES = 1024 * 1024;
 /** Rendered per request by the Go `web` package (placeholders): a precompressed copy would serve the raw template. */
 const NEVER_PRECOMPRESS = new Set(['index.html']);
 

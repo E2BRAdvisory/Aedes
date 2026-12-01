@@ -8,6 +8,7 @@ import { EndState, ModerationControls, ModerationDialogs, Notices, renderPartici
 import { RecordingNotice } from '../../features/recording';
 import { Spatium, composeTileMenuItems, useTileViewMenuItems } from '../../features/spatium';
 import { EditorPanel, LeaveSavePrompt, needsSavePrompt } from '../../features/editor';
+import { WhiteboardIcon, WhiteboardPanel, canControlWhiteboard, closeWhiteboardForAll, openWhiteboardForAll } from '../../features/whiteboard'; // P5-T06
 import { Tabularium } from '../../features/tabularium/Drawer';
 import { FilesTab } from '../../features/tabularium/files/FilesTab';
 import { useI18n } from '../../i18n/react';
@@ -96,6 +97,15 @@ export function Room({ request }: RoomProps) {
     if (next && (role === 'host' || role === 'presenter')) void loadEditorSession().then((s) => s.openForEveryone(), () => undefined);
   }, []);
 
+  // P5-T06: the board opens and closes for everyone (hub: `wb.action`, presenter level); a guest sees it when it opens
+  const whiteboardOpen = useStore(collabStore, (s) => s.whiteboard.open);
+  const role = useRoomStore((s) => s.role);
+  const canControlBoard = canControlWhiteboard(role);
+  const toggleWhiteboard = useCallback(() => {
+    // the hub decides; a refusal comes back as a result that the board itself reports once it is open
+    void (collabStore.getState().whiteboard.open ? closeWhiteboardForAll() : openWhiteboardForAll());
+  }, []);
+
   const moreSlots = useMemo<MoreMenuSlot[]>(
     () => [
       { id: 'chat', label: t('Chat and files', { ns: 'buttons' }), icon: <MessageSquareIcon size={16} />, onSelect: () => { uiStore.getState().openTabularium(); } },
@@ -103,9 +113,11 @@ export function Room({ request }: RoomProps) {
       { id: 'recording', feature: 'recording', label: t('Recording', { ns: 'buttons' }), icon: <RecordIcon size={16} />, onSelect: open(PANEL_RECORDING) },
       { id: 'network', label: t('Network', { ns: 'buttons' }), icon: <WifiIcon size={16} />, onSelect: open(PANEL_NETWORK) },
       { id: 'settings', label: t('Settings', { ns: 'buttons' }), icon: <SettingsIcon size={16} />, onSelect: open(PANEL_SETTINGS) },
-      // P5 more: whiteboard, annotations, shared player, captions, geolocation
+      // P5-T06
+      { id: 'whiteboard', feature: 'whiteboard', label: t('Whiteboard', { ns: 'labels' }), icon: <WhiteboardIcon size={16} />, pressed: whiteboardOpen, visible: canControlBoard, onSelect: toggleWhiteboard },
+      // P5 more: annotations, shared player, captions, geolocation
     ],
-    [t, editorOpen, toggleEditor],
+    [t, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard],
   );
 
   const shortcutExtra = useMemo(
@@ -115,12 +127,13 @@ export function Room({ request }: RoomProps) {
       },
       record: () => getRecording().toggle(),
       editor: toggleEditor,
+      ...(canControlBoard ? { whiteboard: toggleWhiteboard } : {}), // P5-T06
       leave: () => {
         services.room.leave();
         if (!savePending.current) navigate('/');
       },
     }),
-    [toggleEditor],
+    [toggleEditor, canControlBoard, toggleWhiteboard],
   );
 
   // the last holder of the shared document is asked to save it before leaving (`services.room.leave` asks the guard first)
@@ -193,6 +206,12 @@ export function Room({ request }: RoomProps) {
             </Button>
             <EditorPanel />
           </section>
+        )}
+        {/* P5-T06: the board is the same for everyone; its chunk (Fabric) loads when it first opens */}
+        {whiteboardOpen && (
+          <div className="ae-room__whiteboard">
+            <WhiteboardPanel />
+          </div>
         )}
         {/* P5 overlay: whiteboard, shared player, captions and consent dialogs mount here */}
       </main>

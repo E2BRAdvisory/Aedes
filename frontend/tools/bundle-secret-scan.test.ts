@@ -375,6 +375,45 @@ describe('#clavis misuse', () => {
     expect(analyzeClavisFlow(code, 'a.js')[0]?.offset).toBe(code.indexOf('fetch'));
   });
 
+  describe('does not depend on the depth of the file (a minifier folds thousands of statements into one comma expression)', () => {
+    const DEPTH = 6_000;
+    /** `t.a0=0,t.a1=1,...` as esbuild folds a table of assignments (the glyph tables of pdf.js are 4 300 deep). */
+    const chain = (n: number): string => Array.from({ length: n }, (_, i) => `t.a${String(i)}=${String(i)}`).join(',');
+
+    it('a source whose comma expression is deeper than 5 000 levels is analysed completely: no analysis-incomplete, no finding', async () => {
+      const code = `var t={};${chain(DEPTH)};export{t};`;
+      expect(analyzeClavisFlow(code, 'deep.js')).toEqual([]);
+      const result = await scanDirectory(await build({ 'assets/deep.js': code }));
+      expect(result.findings).toEqual([]);
+    });
+
+    it('a real #clavis flow into a sink at that depth is still reported: first, last and through a variable', () => {
+      const sink = 'fetch("/x?"+location.hash)';
+      for (const code of [
+        `var t={};${sink},${chain(DEPTH)};`,
+        `var t={};${chain(DEPTH)},${sink};`,
+        `var t={},k;k=location.hash,${chain(DEPTH)},fetch(k);`,
+        `var t={};(function(){var k=location.hash;return ${chain(DEPTH)},console.log(k)})();`,
+      ]) {
+        const hits = analyzeClavisFlow(code, 'deep.js');
+        expect(hits.length, code.slice(0, 60)).toBeGreaterThan(0);
+      }
+    });
+
+    it('a concatenation or an alternative chain of thousands of operands keeps the key it carries', () => {
+      const plus = `var u="a"${'+"b"'.repeat(DEPTH)}+location.hash;fetch(u);`;
+      const either = `var v=${'x||'.repeat(DEPTH)}location.hash;fetch(v);`;
+      expect(analyzeClavisFlow(plus, 'p.js').length).toBeGreaterThan(0);
+      expect(analyzeClavisFlow(either, 'o.js').length).toBeGreaterThan(0);
+      expect(analyzeClavisFlow(`var u="a"${'+"b"'.repeat(DEPTH)};fetch(u);`, 'q.js')).toEqual([]);
+    });
+
+    it('the order of the walk is kept: a value tainted after its use is not a leak, before it is', () => {
+      expect(analyzeClavisFlow(`var t={},k="";fetch(k),${chain(DEPTH)},k=location.hash;`, 'a.js')).toEqual([]);
+      expect(analyzeClavisFlow(`var t={},k="";k=location.hash,${chain(DEPTH)},fetch(k);`, 'b.js').length).toBeGreaterThan(0);
+    });
+  });
+
   it('is reported as a failure when the analysis itself breaks (never a silent pass)', async () => {
     const deep = `var x=${'('.repeat(50_000)}1${')'.repeat(50_000)};`;
     const result = await scanDirectory(await build({ 'deep.js': deep }));

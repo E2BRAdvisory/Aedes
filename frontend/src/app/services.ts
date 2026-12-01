@@ -38,7 +38,8 @@ import type { SignalingClient as FileSignalingClient } from '../core/signaling/S
 import { transferStore } from '../store/transferStore'; // P5-T04
 import { peersStore } from '../store/peersStore'; // P5-T04
 import type { EditorSession, EditorSessionOptions, EditorSignals } from '../core/collab/yjs/EditorSession';
-import { isSafeMediaUrl } from '../core/signaling/safeUrl';
+import { isSafeHttpsUrl, isSafeMediaUrl } from '../core/signaling/safeUrl';
+import { whiteboardImages } from '../features/whiteboard/images'; // P5-T06: bitmap work of the board (no Fabric in it)
 import { collabStore } from '../store/collabStore';
 import { AudioMixer, createAudioContext } from '../core/media/audioMix'; // P5-T18
 import { detectPlatform, type TransceiverRole } from '../core/media/types'; // P5-T18
@@ -2301,7 +2302,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       const files = buildFileTransfer({ mux, bus, client, ...(env.files === undefined ? {} : { options: env.files }) });
       setFileTransfer(files.commands);
       const unbindEditor = bindEditor(mux, bus);
-      const wb = buildWhiteboard({ bus, client });
+      const wb = buildWhiteboard({ bus, client, images: whiteboardImages }); // P5-T06: images are reduced before they are sent
       setWhiteboard(wb.api);
       const annotations = buildAnnotations({ bus, client }); // P5-T08 (P5 life): after `bindStores`, which is bound once per visit above
       setAnnotations(annotations.api);
@@ -2851,3 +2852,15 @@ export function buildAnnotations(wiring: AnnotationsWiring): AnnotationsHandle {
   };
 }
 // ---- end P5-T08 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T06: whiteboard canvas (features/whiteboard) ---------------------------------------------------------------------------
+
+/**
+ * Address of a whiteboard image: `https` with a public host, the rule of the hub (`IsSafeImageSrc` of wb.go; `http:` is refused,
+ * so are credentials, `localhost`, private, loopback and link-local literals and numeric shorthands). The canvas applies it
+ * before it loads anything, so a private address is refused on this side too. A `data:` image is not decided here.
+ */
+export function isSafeWhiteboardImageUrl(url: string): boolean {
+  return isSafeHttpsUrl(url);
+}
+// ---- end P5-T06 ----------------------------------------------------------------------------------------------------

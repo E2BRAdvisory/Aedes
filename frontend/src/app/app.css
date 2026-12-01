@@ -180,7 +180,7 @@
   color: var(--text-muted);
   outline: none;
 }
-.ae-room__spatium > :not(.ae-room__editor):not([role='status']) {
+.ae-room__spatium > :not(.ae-room__editor):not(.ae-room__whiteboard):not([role='status']) {
   flex: 1 1 auto;
   min-block-size: 0;
 }
@@ -196,6 +196,19 @@
   overflow: auto;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+/* The whiteboard fills the same area as the shared document (the two can be open together: the board is above). */
+.ae-room__whiteboard {
+  position: absolute;
+  inset: 0.5rem;
+  z-index: 2;
+  min-inline-size: 0;
+  min-block-size: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
   background-color: var(--bg-surface);
   color: var(--text-primary);
 }
