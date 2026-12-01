@@ -39,7 +39,11 @@ export const POINTER_MIN_GAP_MS = 50;
 export const POINTER_TTL_MS = 3000;
 /** After a join with a board, how long the pushed snapshot is awaited before it is asked for. */
 export const JOIN_SNAPSHOT_WAIT_MS = 5000;
-/** How long a requested snapshot may take to arrive complete (the hub paces a 16 MiB board in about 2 s). */
+/**
+ * How long a snapshot may go without making progress: the guard is armed again by every part that arrives, so it measures
+ * the silence between parts, not the whole delivery. The hub paces the parts to the speed of the client (it watches the
+ * outbound queue of the connection): a 16 MiB board takes a few seconds on a good link and a minute or more on a slow one.
+ */
 export const SNAPSHOT_TIMEOUT_MS = 30_000;
 /** The most an object may take to be prepared (blob read, image reduction); after that the operation fails and the next one on the id goes on. */
 export const PREPARE_TIMEOUT_MS = 30_000;
@@ -249,6 +253,8 @@ export class WhiteboardSync {
   private failures = 0;
   private retryTimer: unknown = null;
   private watchdog: unknown = null;
+  /** The watchdog is the wait for the first part after a join (it is not re-armed by a part: it ends by itself). */
+  private joinWaiting = false;
 
   // outbound pointer
   private pointerTimer: unknown = null;
@@ -295,7 +301,11 @@ export class WhiteboardSync {
         this.model.applySnapshotPart(payload);
         // a snapshot nobody asked for (after the undo of a clear) or the one of a join: parts that stop coming must not
         // leave the board loading for ever
-        if (this.model.assembling && this.watchdog === null) this.armAssemblyGuard();
+        if (this.model.assembling && !this.joinWaiting) {
+          // every part is progress: the time starts again (the request's watchdog when one is in flight, the guard otherwise)
+          if (this.inflight) this.armWatchdog();
+          else this.armAssemblyGuard();
+        }
       }),
       bus.on('wb.object.upsert', (msg) => {
         this.model.applyUpsert(msg);
@@ -341,8 +351,10 @@ export class WhiteboardSync {
 
   /** The hub pushes the snapshot right after `room.joined`: wait for it, then ask. */
   private armJoinWait(): void {
+    this.joinWaiting = true;
     this.watchdog = this.clock.setTimeout(() => {
       this.watchdog = null;
+      this.joinWaiting = false;
       if (this.disposed || this.model.status === 'ready' || this.inflight) return;
       if (this.model.assembling) {
         this.armAssemblyGuard(); // parts are coming in: give the assembly the time of a requested one, then ask
@@ -355,6 +367,8 @@ export class WhiteboardSync {
 
   /** An assembly that has not finished `SNAPSHOT_TIMEOUT_MS` after this was armed is abandoned and the snapshot asked for. */
   private armAssemblyGuard(): void {
+    if (this.watchdog !== null) this.clock.clearTimeout(this.watchdog);
+    this.joinWaiting = false;
     this.watchdog = this.clock.setTimeout(() => {
       this.watchdog = null;
       if (this.disposed || !this.model.assembling) return;
@@ -414,6 +428,7 @@ export class WhiteboardSync {
 
   private armWatchdog(): void {
     if (this.watchdog !== null) this.clock.clearTimeout(this.watchdog);
+    this.joinWaiting = false;
     this.watchdog = this.clock.setTimeout(() => {
       this.watchdog = null;
       if (this.disposed || !this.inflight) return;
@@ -426,6 +441,7 @@ export class WhiteboardSync {
   private finishRequest(ok: boolean): void {
     if (this.watchdog !== null) this.clock.clearTimeout(this.watchdog);
     this.watchdog = null;
+    this.joinWaiting = false;
     this.inflight = false;
     if (ok) {
       this.failures = 0;
@@ -442,6 +458,7 @@ export class WhiteboardSync {
     for (const t of [this.retryTimer, this.watchdog]) if (t !== null) this.clock.clearTimeout(t);
     this.retryTimer = null;
     this.watchdog = null;
+    this.joinWaiting = false;
     this.cancelPointerTimer();
   }
 

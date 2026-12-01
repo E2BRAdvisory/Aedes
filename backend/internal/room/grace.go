@@ -429,7 +429,6 @@ func (h *hub) memberResumed(p *peer, conn PeerConn) *protocol.ErrorBody {
 	p.connection, p.disconnectedAt = next.connection, next.disconnectedAt
 	h.publishMembers()
 	h.sendTo(p, OutboundFrame{Bytes: frame})
-	h.wbAutoSnapshot(p)
 	h.aiCatchUp(p)
 	h.timeLimitAfterResume(p) // timelimit.go: the disconnect time of a limit that was reached while it was away
 	kept, lost := drainGrace(old)
@@ -442,6 +441,11 @@ func (h *hub) memberResumed(p *peer, conn PeerConn) *protocol.ErrorBody {
 		h.log.Warn("resume_replay_lost", "peer", string(p.id))
 		p.conn.Close(protocol.CloseSlowConsumer, "slow_consumer")
 	}
+	// The whiteboard goes last: the first part leaves only if what the resume already queued (room.joined up to 1 MiB,
+	// the AI catch-up, the replay of the grace up to 2 MiB) leaves room for it under the budget of the queue (wbPump),
+	// and the parts that follow it are paced by the same rule. The live whiteboard frames sent in between are
+	// held by the stream, so the order on the wire stays: parts, then what was held.
+	h.wbAutoSnapshot(p)
 	if wasInGrace {
 		h.pushConnection(p)
 	}

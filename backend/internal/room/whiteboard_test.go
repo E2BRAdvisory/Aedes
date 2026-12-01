@@ -376,7 +376,8 @@ func TestWhiteboardMemberWhoFallsBehindDuringASnapshotIsClosed(t *testing.T) {
 	a, b := cs[0], cs[1]
 	run(t, hub, func(h room.HubAccess) { h.WbSeed(12, 300<<10, a.pid) })
 	e.wbAsk(hub, b)
-	for i := range 300 { // more frames than the wait behind a snapshot may hold
+	maxFrames, _ := room.WbHeldMax()
+	for i := range maxFrames + 1 { // more frames than the wait behind a snapshot may hold
 		e.rlSubmit(hub, a, wbUpsert(fmt.Sprintf("live-%d", i), wbRect("x")))
 	}
 	if !hasClose(b.conn, protocol.CloseSlowConsumer) || e.h.Metrics.SendsDropped.Load() == 0 {

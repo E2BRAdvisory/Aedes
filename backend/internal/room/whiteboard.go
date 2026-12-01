@@ -41,8 +41,15 @@ import (
 // hub clock (a hub timer, so that nothing sleeps and a test drives it). Until the last part is out, the
 // live wb frames for that member wait behind it, in order, so that the parts of a snapshot are contiguous
 // on the wire and every later frame has a higher version; a member whose wait grows past
-// wbHeldMaxFrames / wbHeldMaxBytes is a slow consumer and is closed (4008), never accumulated. A board
+// wbHeldMaxFrames / wbHeldMaxBytes (a memory bound, see there) is a slow consumer and is closed (4008), never accumulated. A board
 // that fits one burst (almost always) is sent whole by the command that asked for it.
+//
+// The pace is closed-loop when the connection can say how full its queue is (QueueDepther, signaling.conn does):
+// a part is sent only if what is queued plus the part stays under wbQueueBudgetBytes / wbQueueBudgetMsgs, otherwise
+// the stream waits for the next tick of the timer, and the frames that waited behind it are flushed only when they fit
+// under wbHeldFlushBytes. The fixed burst alone would overflow the 4 MiB queue of a client slower than
+// wbBurstBytes per wbBurstGap (about 8 MiB/s), cutting it off with 4008 and, on the resume, starting over. A connection
+// that cannot report its depth (a fake, a grace sink) keeps the fixed pace.
 
 // wbTimer (declared with the other timer kinds in hub.go) is the hub timer of the paced delivery of snapshots.
 
@@ -57,9 +64,20 @@ const (
 	// wbBurstBytes and wbBurstGap pace the parts of a snapshot to one member (see the comment above).
 	wbBurstBytes = 2 << 20
 	wbBurstGap   = 250 * time.Millisecond
-	// wbHeldMaxFrames and wbHeldMaxBytes bound the live frames that wait behind a snapshot in flight.
-	wbHeldMaxFrames = 256
-	wbHeldMaxBytes  = 2 << 20
+	// wbQueueBudgetBytes and wbQueueBudgetMsgs are the occupancy of the outbound queue of a connection under which
+	// the next part of a snapshot may be queued (the queue holds 4 MiB / 512 messages and also carries the live frames
+	// and the replies). wbHeldFlushBytes is the same bound for the frames that waited behind the snapshot, which leave
+	// the hold a few at a time as the queue drains (see wbPump), not in one go.
+	wbQueueBudgetBytes = 2 << 20
+	wbQueueBudgetMsgs  = 256
+	wbHeldFlushBytes   = 3 << 20
+	// wbHeldMaxFrames and wbHeldMaxBytes bound the live frames that wait behind a snapshot in flight. They bound
+	// memory (the frames are shared with the other recipients, only the slice is the member's), not the queue: the held
+	// frames are released incrementally, so a client that needs a minute for a 16 MiB board while the room draws
+	// (tens of upserts per second, each frame needing the next version: they cannot be coalesced) is not cut off. A client
+	// that falls this far behind is a slow consumer all the same.
+	wbHeldMaxFrames = 4096
+	wbHeldMaxBytes  = 8 << 20
 	// wbPartOverhead is a generous bound for everything in a wb.snapshot frame that is not an object or the
 	// room id and the metadata (envelope members, snapshot head, separators).
 	wbPartOverhead = 512
@@ -576,10 +594,19 @@ func (h *hub) wbStartStream(p *peer, s *wbSnapshot) {
 // being closed as a slow consumer); otherwise the next burst is due after wbBurstGap.
 func (h *hub) wbPump(st *wbStream, p *peer) bool {
 	sent := 0
+	qd, _ := p.conn.(QueueDepther)
 	for st.next < len(st.snap.parts) {
-		if sent > 0 && sent+st.snap.parts[st.next].size > wbBurstBytes {
+		size := st.snap.parts[st.next].size
+		if sent > 0 && sent+size > wbBurstBytes {
 			st.nextAt = h.clock.Now().Add(wbBurstGap)
 			return false
+		}
+		if qd != nil {
+			// Closed loop: the queue of this client has not drained enough for the next part yet.
+			if msgs, bytes := qd.QueueDepth(); bytes+size+wbPartOverhead > wbQueueBudgetBytes || msgs >= wbQueueBudgetMsgs {
+				st.nextAt = h.clock.Now().Add(wbBurstGap)
+				return false
+			}
 		}
 		f := st.snap.frame(h, st.next)
 		if !h.sendTo(p, OutboundFrame{Bytes: f}) {
@@ -588,12 +615,25 @@ func (h *hub) wbPump(st *wbStream, p *peer) bool {
 		sent += len(f)
 		st.next++
 	}
-	for _, f := range st.held {
+	// The frames that waited, in order (each one is the next version of the board: none can be skipped or merged).
+	// With a queue to look at they leave as the queue has room; the rest stays held, and so does every new live frame
+	// (wbFanout), until the hold is empty.
+	for len(st.held) > 0 {
+		f := st.held[0]
+		if qd != nil {
+			if msgs, bytes := qd.QueueDepth(); bytes+len(f.Bytes) > wbHeldFlushBytes || msgs >= wbQueueBudgetMsgs*3/2 {
+				st.nextAt = h.clock.Now().Add(wbBurstGap)
+				return false
+			}
+		}
+		st.held[0] = OutboundFrame{}
+		st.held = st.held[1:]
+		st.heldBytes -= len(f.Bytes)
 		if !h.sendTo(p, f) {
-			break
+			break // the member is being closed as a slow consumer
 		}
 	}
-	st.held = nil
+	st.held, st.heldBytes = nil, 0
 	return true
 }
 

@@ -44,6 +44,15 @@ type PeerConn interface {
 	RemoteIP() netip.Addr
 }
 
+// QueueDepther is the optional extension of a PeerConn that can report how much it still holds in its outbound
+// queue (msgs frames, bytes bytes), signaling.conn does. The hub uses it for flow control of bulk deliveries that
+// must not overflow the queue of a slow link (the whiteboard snapshot, whiteboard.go): it sends the next part only
+// when what is queued plus the part stays under a threshold. A PeerConn without it (a fake, a GraceSink) is sent to at
+// the fixed pace of the burst. The call is cheap, non-blocking and safe from the hub goroutine.
+type QueueDepther interface {
+	QueueDepth() (msgs, bytes int)
+}
+
 // SessionEnder is the optional extension of a PeerConn that can end the session behind it, not only close
 // the connection: after EndSession the session cannot be resumed, in whatever state the connection is (hub.endSession,
 // grace.go). Implemented by signaling.conn and by GraceSink.

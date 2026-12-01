@@ -72,6 +72,9 @@ func (a HubAccess) WbPoison() {
 	panic("boom in the middle of a whiteboard mutation")
 }
 
+// WbHeldMax are the bounds of the live frames that wait behind a snapshot in flight.
+func WbHeldMax() (frames, bytes int) { return wbHeldMaxFrames, wbHeldMaxBytes }
+
 // WbQuotaConstants are the limits the hub applies, for the tests that name them.
 func WbQuotaConstants() (maxHistory int, pointerGap, burstGap int64, burstBytes int) {
 	return wbHistoryMax, int64(wbPointerMinGap), int64(wbBurstGap), wbBurstBytes

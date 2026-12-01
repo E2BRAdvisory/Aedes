@@ -331,6 +331,30 @@ describe('snapshot requests: one in flight, spaced, backed off', () => {
     expect(r.client.of('wb.snapshot.get')).toHaveLength(2);
   });
 
+  it('a slow snapshot that keeps delivering parts is not abandoned: every part gives the assembly its time again', () => {
+    const r = ready();
+    upsert(r, 'x', 6, { type: 'rect' });
+    r.client.of('wb.snapshot.get')[0]?.resolve({ snapshotId: 's2', version: 6, parts: 4 });
+    for (let part = 1; part <= 3; part++) {
+      snapshot(r, 's2', 6, [stored(`o${part}`, part)], {}, part, 4);
+      r.clock.advance(SNAPSHOT_TIMEOUT_MS - 1_000); // more than the whole timeout has passed in total by the last one
+      expect(r.sync.model.assembling).toBe(true);
+    }
+    expect(r.client.of('wb.snapshot.get')).toHaveLength(1);
+    snapshot(r, 's2', 6, [stored('o4', 4)], {}, 4, 4);
+    expect(lastState(r)?.status).toBe('ready');
+    expect(r.client.of('wb.snapshot.get')).toHaveLength(1);
+    // and silence after a part still ends it
+    const q = ready();
+    upsert(q, 'x', 6, { type: 'rect' });
+    q.client.of('wb.snapshot.get')[0]?.resolve({ snapshotId: 's3', version: 6, parts: 3 });
+    snapshot(q, 's3', 6, [stored('a', 1)], {}, 1, 3);
+    q.clock.advance(SNAPSHOT_TIMEOUT_MS - 1_000);
+    snapshot(q, 's3', 6, [stored('b', 2)], {}, 2, 3);
+    q.clock.advance(SNAPSHOT_TIMEOUT_MS);
+    expect(q.sync.model.assembling).toBe(false);
+  });
+
   it('a request that is acked but whose parts never come is also retried', () => {
     const r = ready();
     upsert(r, 'x', 6, { type: 'rect' });

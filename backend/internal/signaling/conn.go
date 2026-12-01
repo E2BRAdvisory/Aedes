@@ -351,6 +351,10 @@ func (c *conn) queued() (msgs, bytes int) {
 	return len(c.q), c.qBytes
 }
 
+// QueueDepth implements room.QueueDepther: the occupancy of the outbound queue, which the hub reads to pace
+// bulk deliveries (whiteboard snapshot) to the speed of this client.
+func (c *conn) QueueDepth() (msgs, bytes int) { return c.queued() }
+
 // droppedFrames is the number of droppable frames discarded under backpressure.
 func (c *conn) droppedFrames() uint64 {
 	c.mu.Lock()

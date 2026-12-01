@@ -326,6 +326,21 @@ func TestConnQueue(t *testing.T) {
 	})
 }
 
+// The hub paces the whiteboard snapshot on the depth of this queue (room.QueueDepther): the real connection must report
+// it, and it must say what is queued, not what was ever sent.
+func TestConnReportsItsQueueDepthToTheHub(t *testing.T) {
+	c := cnNew(t, func(p *connParams) { p.MaxBytes = 100 })
+	var qd room.QueueDepther = c.conn
+	if m, b := qd.QueueDepth(); m != 0 || b != 0 {
+		t.Fatalf("empty queue reports %d msgs %d bytes", m, b)
+	}
+	c.Send(cnFrame(60, false))
+	c.Send(cnFrame(30, true))
+	if m, b := qd.QueueDepth(); m != 2 || b != 90 {
+		t.Fatalf("queue reports %d msgs %d bytes, want 2 and 90", m, b)
+	}
+}
+
 func TestConnSharedFramesAreNeverMutated(t *testing.T) {
 	shared := []byte(`{"id":"1","type":"chat.relay"}`)
 	want := append([]byte(nil), shared...)
