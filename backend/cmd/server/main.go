@@ -35,6 +35,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/E2BRAdvisory/aedes/backend/internal/ai"
 	"github.com/E2BRAdvisory/aedes/backend/internal/api"
 	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
 	"github.com/E2BRAdvisory/aedes/backend/internal/buildinfo"
@@ -299,7 +300,7 @@ run:
 		case <-ctx.Done():
 			break run
 		case <-h.Reload:
-			reloadConfig(ctx, live, logger)
+			reloadConfig(ctx, live, logger, reloadCounter(a.metrics))
 		case err := <-serveDone:
 			logger.Error("http server stopped", slog.String("error", errText(err)))
 			serveDone = nil // already collected: the drain below must not wait for it
@@ -393,19 +394,29 @@ func errText(err error) string {
 // hot-reloadable (config.Live); a failed reload keeps the running configuration and /readyz
 // reports it. The optional mtime polling (ai.hot_reload_poll_seconds) belongs to P3-T01: the
 // key is accepted and reported as not yet supported at load time.
-func reloadConfig(ctx context.Context, live *config.Live, logger *slog.Logger) {
+func reloadConfig(ctx context.Context, live *config.Live, logger *slog.Logger, count func(result string)) {
 	if !live.Config().AI.HotReload {
 		logger.Info("SIGHUP ignored: ai.hot_reload is false")
 		return
 	}
 	snap, err := live.Reload(ctx)
 	if err != nil {
+		count(ai.ReloadError)
 		logger.Error("configuration reload failed: keeping the running configuration", slog.String("error", err.Error()))
 		return
 	}
+	count(ai.ReloadOK)
 	logger.Info("configuration reloaded",
 		slog.Uint64("generation", snap.Generation), slog.Bool("ai_changed", snap.AIChanged),
 		slog.String("restart_required", strings.Join(snap.RestartRequired, ",")))
+}
+
+// reloadCounter is the aedes_ai_config_reload_total counter of m (a no-op when the app has no metrics).
+func reloadCounter(m *observability.Metrics) func(result string) {
+	if m == nil {
+		return func(string) {}
+	}
+	return m.AIConfigReload
 }
 
 // app is the wired application.
