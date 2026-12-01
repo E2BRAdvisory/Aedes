@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useStore } from 'zustand';
 
 import { AnnotateTileOverlay, useAnnotateTileMenuItems } from '../../features/annotate'; // P5-T08
+import { CaptionsConsentDialog, CaptionsPanel, CaptionsStartDialog, useCaptionsMoreSlot } from '../../features/captions'; // P5-T13
 import { DockVisibility, Dock, PushToTalk, type MoreMenuSlot } from '../../features/instrumenta';
 import { LimenHeader } from '../../features/limen';
 import { EndState, ModerationControls, ModerationDialogs, Notices, renderParticipantActions, useHasEndState, useTileMenuItems } from '../../features/moderation';
@@ -108,6 +109,7 @@ export function Room({ request }: RoomProps) {
     void (collabStore.getState().whiteboard.open ? closeWhiteboardForAll() : openWhiteboardForAll());
   }, []);
 
+  const captionsSlot = useCaptionsMoreSlot(); // P5-T13
   const moreSlots = useMemo<MoreMenuSlot[]>(
     () => [
       { id: 'chat', label: t('Chat and files', { ns: 'buttons' }), icon: <MessageSquareIcon size={16} />, onSelect: () => { uiStore.getState().openTabularium(); } },
@@ -118,9 +120,10 @@ export function Room({ request }: RoomProps) {
       // P5-T06
       { id: 'whiteboard', feature: 'whiteboard', label: t('Whiteboard', { ns: 'labels' }), icon: <WhiteboardIcon size={16} />, pressed: whiteboardOpen, visible: canControlBoard, onSelect: toggleWhiteboard },
       { id: 'player', feature: 'player', label: t('Share a video', { ns: 'buttons' }), icon: <LinkIcon size={16} />, onSelect: () => { openShareVideoDialog(); } }, // P5-T09
-      // P5 more: annotations, captions, geolocation
+      captionsSlot, // P5-T13
+      // P5 more: annotations, geolocation
     ],
-    [t, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard],
+    [t, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard, captionsSlot],
   );
 
   const shortcutExtra = useMemo(
@@ -218,7 +221,9 @@ export function Room({ request }: RoomProps) {
         )}
         {/* P5-T09: the shared player renders nothing while no player is open */}
         <Player />
-        {/* P5 overlay: captions and consent dialogs mount here */}
+        {/* P5-T13: the caption box (floating, pinned under the grid, or maximised) */}
+        <CaptionsPanel />
+        {/* P5 overlay: consent dialogs and the other overlays mount here */}
       </main>
       <div className="ae-room__instrumenta">
         <PushToTalk extra={shortcutExtra}>
@@ -232,6 +237,9 @@ export function Room({ request }: RoomProps) {
       </div>
       <Notices />
       <ModerationDialogs />
+      {/* P5-T13: the start dialog (More menu) and the consent dialog (a presenter asked the room to caption) */}
+      <CaptionsStartDialog />
+      <CaptionsConsentDialog />
       <RoomPanels />
       {/* P5-T09 */}
       <ShareVideoDialog />

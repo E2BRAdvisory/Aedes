@@ -416,12 +416,14 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
     collab.getState().setCaptionsState({ running: false });
   });
   on('dc.speech', (p) => {
+    const name = p.peerId === room.getState().selfPeerId ? undefined : peers.getState().peers.get(p.peerId)?.name; // P5-T13
     collab.getState().addCaption({
       peerId: p.peerId,
       text: p.speech.text,
       final: p.speech.final,
       lang: p.speech.lang ?? null,
       at: p.speech.at,
+      ...(name === undefined ? {} : { name }),
     });
   });
   on('transfer.progress', (p) => {
@@ -461,6 +463,23 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
     recordingStore.getState().setNotice(p);
   });
   // ---- end P5-T18 ----------------------------------------------------------------------------------------------
+
+  // ---- P5-T13: live captions -------------------------------------------------------------------------------------------
+  // The room caption state (who asked, with which engine) is mirrored here so the store is right even before the controller of
+  // the visit exists; what the controller owns (consent, capture, answers) is written by `app/services.ts` `buildCaptions`.
+  // The earlier listeners above set `running` and `lang`; `room.joined` has already cleared the slice when the room changed.
+  on('room.joined', ({ payload: p }) => {
+    collab.getState().setCaptionsState(
+      p.captions ? { engine: p.captions.engine, requestedBy: p.captions.requestedBy } : { engine: null, requestedBy: null },
+    );
+  });
+  on('caption.request_start', (env) => {
+    collab.getState().setCaptionsState({ engine: env.payload.engine, requestedBy: env.senderId ?? null });
+  });
+  on('caption.stop', () => {
+    collab.getState().setCaptionsState({ engine: null, requestedBy: null, consents: {} });
+  });
+  // ---- end P5-T13 ------------------------------------------------------------------------------------------------------
 
   offs.push(bindModerationReceipts(bus, options.moderation));
   offs.push(bindAnnouncements(bus, options.announce ? { announce: options.announce } : {})); // P5-T23

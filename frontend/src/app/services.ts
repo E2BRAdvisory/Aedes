@@ -74,6 +74,11 @@ import { encodeImagePdf, type PdfImage } from '../core/collab/annotations/pdf'; 
 import type { LaserTrail, LiveStroke, ScreenView, ShapeItem, StoredItem, TextDraft, TextItem } from '../core/collab/annotations/types'; // P5-T08
 import type { ShapeBody, TextBody } from '../core/signaling/protocol.gen'; // P5-T08
 import { SignalingRequestError } from '../core/signaling/ack'; // P5-T09
+import { CaptionsController, type CaptionsResult, type CaptionsView } from '../core/speech/captions'; // P5-T13
+import { captionLanguageOptions, matchCaptionLanguage, type CaptionLanguageOption } from '../core/speech/languages'; // P5-T13
+import { getSpeechEngine, resolveRecognizerCtor, type SpeechEngine } from '../core/speech/SpeechEngine'; // P5-T13
+import type { CaptionEngine } from '../core/signaling/protocol.gen'; // P5-T13
+import type { SessionClock } from '../core/webrtc/PeerSession'; // P5-T13
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -2309,6 +2314,8 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       setAnnotations(annotations.api);
       const player = buildPlayer({ bus, client }); // P5-T09 (P5 life)
       setPlayer(player.api);
+      const captions = buildCaptions({ bus, mux, client }); // P5-T13 (P5 life): after `bindStores` too (the speech lines reach the store as `dc.speech`)
+      setCaptions(captions.api);
       const recording = buildRecording({ bus, client, ...(env.recording === undefined ? {} : { options: env.recording }) });
       setRecording(recording.api);
       for (const [role, track] of published) recording.api.onLocalTrack(role, track);
@@ -2330,6 +2337,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             wb.dispose();
             annotations.dispose(); // P5-T08
             player.dispose(); // P5-T09
+            captions.dispose(); // P5-T13: releases the tab's recogniser
             files.dispose();
             stats.dispose();
             if (networkPanelSink === panel) registerNetworkPanel(null);
@@ -2340,6 +2348,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             if (whiteboardApi === wb.api) setWhiteboard(null);
             if (annotationsApi === annotations.api) setAnnotations(null); // P5-T08
             if (playerApi === player.api) setPlayer(null); // P5-T09
+            if (captionsApi === captions.api) setCaptions(null); // P5-T13
             if (connectivityAuth === auth) setConnectivityAuthorization(null);
             if (connectivityIce === ice) setConnectivityIceConfig(null);
             await saved;
@@ -2997,3 +3006,164 @@ export function buildPlayer(wiring: PlayerWiring): PlayerHandle {
   };
 }
 // ---- end P5-T09 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T13: live captions and the shared speech engine (the caption box, the consent dialog and the start dialog are features/captions) -----
+
+export type { CaptionCapture, CaptionConsent, CaptionRequest, CaptionsRefusal, CaptionsResult, CaptionsView } from '../core/speech/captions';
+export type { CaptionLanguageOption } from '../core/speech/languages';
+
+/**
+ * What the caption UI calls. The default is inert (nothing is captured, every command refused with `client.disconnected`);
+ * `buildCaptions` + `setCaptions` make it real for one room visit. State is read from `collabStore.captions`.
+ */
+export interface CaptionsApi {
+  /** False for the inert default. */
+  readonly active: boolean;
+  /** The browser has a `SpeechRecognition`. Without it the Web Speech engine is not offered (Whisper is P5-T15: shown disabled). */
+  supported(): boolean;
+  /** The engines the start dialog may offer. `whisper` is always false until P5-T15. */
+  engines(): { webspeech: boolean; whisper: boolean };
+  /** The 36 languages with names in `uiLanguage`. */
+  languages(uiLanguage: string): CaptionLanguageOption[];
+  /** The catalogue language closest to the browser's, else `en-US`. */
+  defaultLanguage(): string;
+  /** Presenter-level: asks the whole room. `code: 'mic_off'` means "confirm, then call again with `micOffConfirmed: true`". */
+  requestStart(lang: string, options?: { engine?: CaptionEngine; micOffConfirmed?: boolean }): Promise<CaptionsResult>;
+  /** Presenter-level: ends the captions for everybody. */
+  stopForEveryone(): Promise<CaptionsResult>;
+  /** The user's own captions, shared with the peers. */
+  startLocal(lang: string, options?: { micOffConfirmed?: boolean }): CaptionsResult;
+  stopLocal(): void;
+  setLanguage(lang: string): CaptionsResult;
+  /** The pending room request: call from the click handler. */
+  accept(options?: { micOffConfirmed?: boolean }): CaptionsResult;
+  decline(): void;
+}
+
+const NO_CAPTIONS: CaptionsResult = { ok: false, code: 'client.disconnected' };
+const INERT_CAPTIONS: CaptionsApi = {
+  active: false,
+  supported: () => resolveRecognizerCtor() !== null,
+  engines: () => ({ webspeech: resolveRecognizerCtor() !== null, whisper: false }),
+  languages: captionLanguageOptions,
+  defaultLanguage: () => matchCaptionLanguage(typeof navigator === 'undefined' ? undefined : navigator.language) ?? 'en-US',
+  requestStart: () => Promise.resolve(NO_CAPTIONS),
+  stopForEveryone: () => Promise.resolve(NO_CAPTIONS),
+  startLocal: () => NO_CAPTIONS,
+  stopLocal: () => undefined,
+  setLanguage: () => NO_CAPTIONS,
+  accept: () => NO_CAPTIONS,
+  decline: () => undefined,
+};
+
+let captionsApi: CaptionsApi = INERT_CAPTIONS;
+
+export function getCaptions(): CaptionsApi {
+  return captionsApi;
+}
+
+/** Injection point (and test seam). Returns the previous API; `null` restores the inert one. */
+export function setCaptions(api: CaptionsApi | null): CaptionsApi {
+  const previous = captionsApi;
+  captionsApi = api ?? INERT_CAPTIONS;
+  return previous;
+}
+
+export interface CaptionsWiring {
+  bus: EventBus;
+  /** The DataChannel mux of the visit (`speech` messages; `fallbackActive(peer)`, the collab channel down for 3 s, is the cue for the signaling relay). */
+  mux: Pick<DataChannelMux, 'on' | 'send' | 'fallbackActive'>;
+  /** The signaling client (the relay codec of `#clavis` seals `caption.relay` on its way). */
+  client: Pick<FileSignalingClient, 'request' | 'send'>;
+  /** Test seams: the recogniser engine (default: the tab's) and the clock. */
+  engine?: SpeechEngine;
+  clock?: SessionClock;
+}
+
+export interface CaptionsHandle {
+  api: CaptionsApi;
+  controller: CaptionsController;
+  /** Idempotent; also runs on `room.exit`. Stops the recogniser, drops listeners and timers and clears the caption state. */
+  dispose(): void;
+}
+
+const presenterLevelRole = (role: string | undefined): boolean => role === 'host' || role === 'presenter';
+
+/**
+ * Builds the captions controller for one room visit and mirrors it into `collabStore.captions`. The room wiring (P4-T19) calls
+ * `setCaptions(handle.api)` next to the mesh engine and `handle.dispose()` when the visit ends; `bindStores` must already be
+ * registered (the speech lines reach the store as `dc.speech`).
+ */
+export function buildCaptions(wiring: CaptionsWiring): CaptionsHandle {
+  const controller = new CaptionsController({
+    bus: wiring.bus,
+    mux: wiring.mux,
+    client: wiring.client,
+    ...(wiring.engine ? { engine: wiring.engine } : {}),
+    ...(wiring.clock ? { clock: wiring.clock } : {}),
+    env: {
+      selfId: () => roomStore.getState().selfPeerId,
+      peers: () => [...peersStore.getState().peers.keys()],
+      isPresenter: () => presenterLevelRole(roomStore.getState().role ?? undefined),
+      micWanted: () => mediaStore.getState().micWanted,
+      micOnAir: () => mediaStore.getState().local.mic.enabled,
+    },
+    sink: (view: CaptionsView) => {
+      collabStore.getState().setCaptionsState({
+        running: view.running,
+        lang: view.lang,
+        engine: view.engine,
+        requestedBy: view.requestedBy,
+        consent: view.consent,
+        capture: view.capture,
+        captureLang: view.captureLang,
+        consents: view.consents,
+      });
+    },
+  });
+  const unsupported = !controller.supported;
+  const api: CaptionsApi = {
+    active: true,
+    supported: () => !unsupported,
+    engines: () => ({ webspeech: !unsupported, whisper: false }),
+    languages: captionLanguageOptions,
+    defaultLanguage: () => INERT_CAPTIONS.defaultLanguage(),
+    requestStart: (lang, options) => controller.requestStart(lang, options),
+    stopForEveryone: () => controller.stopForEveryone(),
+    startLocal: (lang, options) => controller.startLocal(lang, options),
+    stopLocal: () => {
+      controller.stopLocal();
+    },
+    setLanguage: (lang) => controller.setLanguage(lang),
+    accept: (options) => controller.accept(options),
+    decline: () => {
+      controller.decline();
+    },
+  };
+  let disposed = false;
+  return {
+    api,
+    controller,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      controller.dispose();
+      collabStore.getState().resetCaptions();
+    },
+  };
+}
+
+/**
+ * The tab's ONE speech engine, shared by the live captions and the voice commands (P5-T14): `features/*` cannot import core values,
+ * so they reach it here. Subscribe with `consumer: 'commands'`, release the subscription on unmount and on leaving the room.
+ */
+export function getSharedSpeechEngine(): SpeechEngine {
+  return getSpeechEngine();
+}
+export type { SpeechConsumer, SpeechEngine, SpeechEngineError, SpeechEngineState, SpeechResult, SpeechSubscription } from '../core/speech/SpeechEngine';
+
+/** Saves the caption transcript the user asked to export (a plain text file; the content is never logged). */
+export function saveCaptionsFile(content: string, fileName: string): void {
+  downloadBlob(new Blob([content], { type: 'text/plain;charset=utf-8' }), fileName);
+}
+// ---- end P5-T13 ----------------------------------------------------------------------------------------------------

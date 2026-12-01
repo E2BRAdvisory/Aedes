@@ -180,7 +180,7 @@
   color: var(--text-muted);
   outline: none;
 }
-.ae-room__spatium > :not(.ae-room__editor):not(.ae-room__whiteboard):not([role='status']) {
+.ae-room__spatium > :not(.ae-room__editor):not(.ae-room__whiteboard):not(.ae-captions):not([role='status']) {
   flex: 1 1 auto;
   min-block-size: 0;
 }

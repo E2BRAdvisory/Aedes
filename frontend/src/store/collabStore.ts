@@ -1,9 +1,10 @@
 import { createStore, useStore } from 'zustand';
 
 import type { TransferDirection, TransferState } from '../core/events/EventBus';
-import type { PollView, WbMeta } from '../core/signaling/protocol.gen';
 import type { AnnotateInbound } from '../core/collab/annotations/types'; // P5-T08
 import { EPHEMERAL_TYPES } from './annotateTypes'; // P5-T08
+import type { CaptionCapture, CaptionConsent } from '../core/speech/captions'; // P5-T13
+import type { CaptionEngine, PollView, WbMeta } from '../core/signaling/protocol.gen';
 
 export type PlayerKind = 'youtube' | 'video' | 'audio';
 /** `room`: the room player (state of the room, `room.joined.player`); `private`: shared with this peer only (no room state). */
@@ -16,6 +17,8 @@ export interface CaptionLine {
   final: boolean;
   lang: string | null;
   at: number;
+  /** The author's display name when the line arrived (P5-T13): the transcript keeps it after the peer has left. Absent for the local user. */
+  name?: string;
 }
 
 export interface TransferView {
@@ -30,6 +33,28 @@ export interface TransferView {
 
 /** State of the board model (P5-T05): `idle` until a join, `loading` while a snapshot is awaited, `error` after a failed request. */
 export type WhiteboardSyncState = 'idle' | 'loading' | 'ready' | 'error';
+
+/**
+ * The live captions slice (P5-T13). `running`/`lang` are the room's caption state; `engine`...`consents` mirror the
+ * controller (core/speech/captions.ts); `pinned`/`maximized`/`startOpen` are UI state of the caption box and its start dialog.
+ */
+export interface CaptionsSlice {
+  running: boolean;
+  lang: string | null;
+  lines: CaptionLine[];
+  engine: CaptionEngine | null;
+  requestedBy: string | null;
+  /** Answer of the local user to the room's request: `pending` shows the consent dialog. */
+  consent: CaptionConsent;
+  /** The local capture. */
+  capture: CaptionCapture;
+  captureLang: string | null;
+  /** Answers received by the requester, peer id -> accepted. */
+  consents: Readonly<Record<string, boolean>>;
+  pinned: boolean;
+  maximized: boolean;
+  startOpen: boolean;
+}
 
 export interface CollabState {
   whiteboard: {
@@ -57,7 +82,7 @@ export interface CollabState {
   };
   polls: PollView[];
   player: { open: boolean; url: string | null; kind: PlayerKind | null; openedBy: string | null; scope: PlayerScope };
-  captions: { running: boolean; lang: string | null; lines: CaptionLine[] };
+  captions: CaptionsSlice;
   files: { transfers: ReadonlyMap<string, TransferView> };
 
   applyWbMeta(meta: WbMeta): void;
@@ -80,11 +105,32 @@ export interface CollabState {
   setPlayer(url: string | null, openedBy?: string | null, scope?: PlayerScope): void;
   setCaptionsState(patch: Partial<CollabState['captions']>): void;
   addCaption(line: CaptionLine): void;
+  /** Empties the caption box (the lines only). */
+  clearCaptionLines(): void;
+  /** Back to the initial caption state (leaving the room, disposing the controller). */
+  resetCaptions(): void;
   updateTransfer(t: TransferView): void;
   removeTransfer(transferId: string): void;
   /** Drops transfers that involve a peer that left (their DataChannel is gone). */
   failTransfersOf(peerId: string): void;
   reset(): void;
+}
+
+function initialCaptions(): CaptionsSlice {
+  return {
+    running: false,
+    lang: null,
+    lines: [],
+    engine: null,
+    requestedBy: null,
+    consent: 'none',
+    capture: 'off',
+    captureLang: null,
+    consents: {},
+    pinned: false,
+    maximized: false,
+    startOpen: false,
+  };
 }
 
 const initial = () => ({
@@ -102,7 +148,7 @@ const initial = () => ({
   annotate: { active: false, disabledFor: [] as string[], ownerPeerId: null as string | null, pending: [] as readonly AnnotateInbound[], pendingLost: 0 },
   polls: [] as PollView[],
   player: { open: false, url: null as string | null, kind: null as PlayerKind | null, openedBy: null as string | null, scope: 'room' as PlayerScope },
-  captions: { running: false, lang: null as string | null, lines: [] as CaptionLine[] },
+  captions: initialCaptions(),
   files: { transfers: new Map<string, TransferView>() as ReadonlyMap<string, TransferView> },
 });
 
@@ -241,11 +287,24 @@ export const collabStore = createStore<CollabState>()((set, get) => ({
   },
   addCaption: (line) => {
     set((s) => {
-      // an interim line of a peer is replaced by that peer's next line
-      const last = s.captions.lines[s.captions.lines.length - 1];
-      const base = last && last.peerId === line.peerId && !last.final ? s.captions.lines.slice(0, -1) : s.captions.lines;
-      return { captions: { ...s.captions, lines: [...base, line].slice(-CAPTION_MAX_LINES) } };
+      // an interim line of a peer is replaced, in place, by that peer's next line: speakers interleave
+      let at = -1;
+      for (let i = s.captions.lines.length - 1; i >= 0; i--) {
+        const l = s.captions.lines[i];
+        if (l !== undefined && l.peerId === line.peerId && !l.final) {
+          at = i;
+          break;
+        }
+      }
+      const lines = at < 0 ? [...s.captions.lines, line] : s.captions.lines.map((l, i) => (i === at ? line : l));
+      return { captions: { ...s.captions, lines: lines.slice(-CAPTION_MAX_LINES) } };
     });
+  },
+  clearCaptionLines: () => {
+    set((s) => ({ captions: { ...s.captions, lines: [] } }));
+  },
+  resetCaptions: () => {
+    set({ captions: initialCaptions() });
   },
   updateTransfer: (t) => {
     set((s) => {
