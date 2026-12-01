@@ -1,0 +1,308 @@
+@import '../../ui/base.css';
+
+/* Polls: the panel, the form and the cards. Tokens only. Informational text is the secondary text token (the muted one is too faint for small text on a surface).
+   Verde Ossidiana marks the vote of the local user (active), as a border or a fill, never as small text; a closed poll is neutral;
+   Terracotta is only for errors (the delete button carries its own through the shared danger button). Never Ocra: that is the TURN relay. */
+.ae-polls {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-inline-size: 0;
+  font-family: var(--font-sans);
+}
+
+.ae-polls__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.ae-polls__count {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.ae-polls__hint,
+.ae-polls__empty {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.ae-polls__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ae-polls__item {
+  min-inline-size: 0;
+}
+
+/* Card: a surface with a hairline, no shadow. */
+.ae-poll {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-inline-size: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.ae-poll__question {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ae-poll__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  margin: 0.25rem 0 0;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.ae-poll__status {
+  padding-inline: 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+}
+
+.ae-poll__status[data-open='true'] {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+
+.ae-poll__total {
+  font-family: var(--font-mono);
+}
+
+.ae-poll__options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ae-poll__option {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.ae-poll__choice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: var(--ae-control-sm);
+  cursor: pointer;
+}
+
+.ae-poll__options:disabled .ae-poll__choice {
+  cursor: default;
+}
+
+.ae-poll__radio {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent-primary);
+}
+
+.ae-poll__radio:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+
+.ae-poll__text {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.ae-poll__option[data-mine='true'] .ae-poll__text {
+  font-weight: 600;
+}
+
+.ae-poll__option[data-leading='true'] .ae-poll__text {
+  font-weight: 600;
+}
+
+/* The leading option of a closed poll says so in words (colour alone is not a cue). */
+.ae-poll__badge {
+  flex: none;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--accent-primary);
+  border-radius: var(--radius-pill);
+  color: var(--text-primary);
+  font-size: 0.75rem;
+}
+
+.ae-poll__figures {
+  flex: none;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
+.ae-poll__bar {
+  display: block;
+  block-size: 0.375rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface-hover);
+  overflow: hidden;
+}
+
+.ae-poll__fill {
+  display: block;
+  inline-size: var(--ae-poll-share, 0%);
+  block-size: 100%;
+  border-radius: var(--radius-pill);
+  background-color: var(--border-strong);
+  transition: inline-size var(--ae-duration) var(--ae-ease);
+}
+
+.ae-poll__option[data-mine='true'] .ae-poll__fill,
+.ae-poll__option[data-leading='true'] .ae-poll__fill {
+  background-color: var(--accent-primary);
+}
+
+.ae-poll__voters {
+  margin: 0;
+  padding-inline-start: 1.5rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.ae-poll__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+.ae-poll__actions:empty {
+  display: none;
+}
+
+.ae-poll__confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+.ae-poll__confirm-text {
+  flex: 1 1 auto;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+/* Form */
+.ae-poll-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-inline-size: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface);
+}
+
+.ae-poll-form__field,
+.ae-poll-form__option {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-inline-size: 0;
+}
+
+.ae-poll-form__options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ae-poll-form__option-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.ae-poll-form__label {
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.ae-poll-form__input {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+}
+
+.ae-poll-form__input:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: 0;
+}
+
+.ae-poll-form__input[aria-invalid='true'] {
+  border-color: var(--accent-danger);
+}
+
+.ae-poll-form__hint {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.ae-poll-form__hint[data-kind='invalid'] {
+  color: var(--accent-danger);
+}
+
+.ae-poll-form__add {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.ae-poll-form__error {
+  color: var(--accent-danger);
+  font-size: 0.875rem;
+}
+
+.ae-poll-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}

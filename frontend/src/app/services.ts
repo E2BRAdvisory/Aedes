@@ -83,6 +83,8 @@ import type { CaptionEngine } from '../core/signaling/protocol.gen'; // P5-T13
 import type { SessionClock } from '../core/webrtc/PeerSession'; // P5-T13
 import { ChatController, type ChatSendInput, type ChatSendResult } from '../core/webrtc/ChatController'; // P5-T01
 import type { SignalingClient as ChatSignalingClient } from '../core/signaling/SignalingClient'; // P5-T01
+import { PollsController, type PollCreateOutcome, type PollDraft, type PollOutcome } from '../core/collab/polls/session'; // P5-T10
+import { analyzePollDraft, pollLimitsOf, type DraftAnalysis, type OptionAnalysis, type PollLimits } from '../core/collab/polls/rules'; // P5-T10
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -2320,6 +2322,8 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       setPlayer(player.api);
       const geo = buildGeo({ bus, client }); // P5-T25 (P5 life): after `bindStores`
       setGeo(geo.api);
+      const polls = buildPolls({ client }); // P5-T10 (P5 life)
+      setPolls(polls.api);
       const captions = buildCaptions({ bus, mux, client }); // P5-T13 (P5 life): after `bindStores` too (the speech lines reach the store as `dc.speech`)
       setCaptions(captions.api);
       const chat = buildChat({ bus, mux, client }); // P5-T01 (P5 life): after `bindStores` (the DataChannel frames reach the store as `dc.chat.*`)
@@ -2346,6 +2350,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             annotations.dispose(); // P5-T08
             player.dispose(); // P5-T09
             geo.dispose(); // P5-T25
+            polls.dispose(); // P5-T10
             captions.dispose(); // P5-T13: releases the tab's recogniser
             chat.dispose(); // P5-T01
             files.dispose();
@@ -2359,6 +2364,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             if (annotationsApi === annotations.api) setAnnotations(null); // P5-T08
             if (playerApi === player.api) setPlayer(null); // P5-T09
             if (geoApi === geo.api) setGeo(null); // P5-T25
+            if (pollsApi === polls.api) setPolls(null); // P5-T10
             if (captionsApi === captions.api) setCaptions(null); // P5-T13
             if (chatApi === chat.api) setChat(null); // P5-T01
             if (connectivityAuth === auth) setConnectivityAuthorization(null);
@@ -3378,3 +3384,91 @@ export function buildChat(wiring: ChatWiring): ChatHandle {
   };
 }
 // ---- end P5-T01 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T10: polls (the panel, the form and the cards are features/polls) ----------------------------------------------------
+
+export type { DraftAnalysis, OptionAnalysis, PollCreateOutcome, PollDraft, PollLimits, PollOutcome };
+
+/** The rules the hub applies to a draft (cleaning, duplicates, counts), for the form to show while the user types. Pure. */
+export { analyzePollDraft, pollLimitsOf };
+
+/** Poll limits of the room: from `session.welcome.limits`, the protocol constants until the welcome arrives. */
+export function getPollLimits(): PollLimits {
+  return pollLimitsOf(roomStore.getState().serverInfo?.limits);
+}
+
+/**
+ * What the polls UI calls (02 section 5.15). The default is inert: every command answers `client.disconnected`; `buildPolls` + `setPolls`
+ * make it real for one room visit. The room view of the polls is `collabStore.polls`, written by the push handlers of `bindStores`
+ * (`room.joined`, `poll.list`, `poll.update`, `poll.deleted`): a command only reports its outcome, it writes no state.
+ */
+export interface PollsApi {
+  /** False for the inert default. */
+  readonly active: boolean;
+  /** Cleans the draft like the hub does and creates the poll; a draft the hub would refuse is not sent (the outcome carries the analysis). */
+  create(draft: PollDraft): Promise<PollCreateOutcome>;
+  /** `option` is an option index, or -1 to retract the vote. */
+  vote(pollId: string, option: number): Promise<PollOutcome>;
+  /** Creator or presenter. */
+  close(pollId: string): Promise<PollOutcome>;
+  /** Creator or presenter. */
+  remove(pollId: string): Promise<PollOutcome>;
+}
+
+const POLLS_DISCONNECTED = { ok: false, code: 'client.disconnected' } as const;
+const INERT_POLLS: PollsApi = {
+  active: false,
+  create: () => Promise.resolve(POLLS_DISCONNECTED),
+  vote: () => Promise.resolve(POLLS_DISCONNECTED),
+  close: () => Promise.resolve(POLLS_DISCONNECTED),
+  remove: () => Promise.resolve(POLLS_DISCONNECTED),
+};
+
+let pollsApi: PollsApi = INERT_POLLS;
+
+export function getPolls(): PollsApi {
+  return pollsApi;
+}
+
+/** Injection point (room wiring and tests). Returns the previous API; `null` restores the inert one. */
+export function setPolls(api: PollsApi | null): PollsApi {
+  const previous = pollsApi;
+  pollsApi = api ?? INERT_POLLS;
+  return previous;
+}
+
+export interface PollsWiring {
+  /** The signaling client: every poll command is a request. */
+  client: Pick<RecordingSignalingClient, 'request'>;
+}
+
+export interface PollsHandle {
+  api: PollsApi;
+  /** Idempotent; also what the room exit does. Commands after it answer `client.disconnected`. */
+  dispose(): void;
+}
+
+/** Builds the poll commands for one room visit (after `bindStores`, like the other collaboration engines). */
+export function buildPolls(wiring: PollsWiring): PollsHandle {
+  const controller = new PollsController({
+    client: wiring.client,
+    env: {
+      poll: (id) => collabStore.getState().polls.find((p) => p.id === id),
+      count: () => collabStore.getState().polls.length,
+      limits: getPollLimits,
+    },
+  });
+  return {
+    api: {
+      active: true,
+      create: (draft) => controller.create(draft),
+      vote: (id, option) => controller.vote(id, option),
+      close: (id) => controller.close(id),
+      remove: (id) => controller.remove(id),
+    },
+    dispose: () => {
+      controller.dispose();
+    },
+  };
+}
+// ---- end P5-T10 ----------------------------------------------------------------------------------------------------

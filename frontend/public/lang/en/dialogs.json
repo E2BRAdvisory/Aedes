@@ -31,6 +31,7 @@
   "On macOS use Cmd instead of Ctrl. Keys do not work while you type in a field.": "On macOS use Cmd instead of Ctrl. Keys do not work while you type in a field.",
   "Other requests waiting: {{count}}": "Other requests waiting: {{count}}",
   "People who join need this password. Those already in the room stay.": "People who join need this password. Those already in the room stay.",
+  "Polls": "Polls",
   "Reason: {{reason}}": "Reason: {{reason}}",
   "Recording": "Recording",
   "Remove everyone?": "Remove everyone?",

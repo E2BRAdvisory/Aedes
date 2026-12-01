@@ -12,6 +12,7 @@ import { Spatium, composeTileMenuItems, useTileViewMenuItems } from '../../featu
 import { EditorPanel, LeaveSavePrompt, needsSavePrompt } from '../../features/editor';
 import { WhiteboardIcon, WhiteboardPanel, canControlWhiteboard, closeWhiteboardForAll, openWhiteboardForAll } from '../../features/whiteboard'; // P5-T06
 import { openShareVideoDialog, Player, ShareVideoDialog, usePlayerTileMenuItems } from '../../features/player'; // P5-T09
+import { PANEL_POLLS, PollsDialog, PollsIcon, PollsNotices } from '../../features/polls'; // P5-T10
 import { Tabularium } from '../../features/tabularium/Drawer';
 import { ChatTab, ChatToasts } from '../../features/tabularium/chat'; // P5-T01
 import { FilesTab } from '../../features/tabularium/files/FilesTab';
@@ -124,6 +125,7 @@ export function Room({ request }: RoomProps) {
       { id: 'whiteboard', feature: 'whiteboard', label: t('Whiteboard', { ns: 'labels' }), icon: <WhiteboardIcon size={16} />, pressed: whiteboardOpen, visible: canControlBoard, onSelect: toggleWhiteboard },
       { id: 'player', feature: 'player', label: t('Share a video', { ns: 'buttons' }), icon: <LinkIcon size={16} />, onSelect: () => { openShareVideoDialog(); } }, // P5-T09
       captionsSlot, // P5-T13
+      { id: 'polls', feature: 'polls', label: t('Polls', { ns: 'buttons' }), icon: <PollsIcon size={16} />, onSelect: open(PANEL_POLLS) }, // P5-T10
       // P5 more: annotations, geolocation
     ],
     [t, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard, captionsSlot],
@@ -251,6 +253,9 @@ export function Room({ request }: RoomProps) {
       <RoomPanels />
       {/* P5-T09 */}
       <ShareVideoDialog />
+      {/* P5-T10: the polls panel (a modal opened from the More menu) and the notice of a poll started by somebody else */}
+      <PollsDialog />
+      <PollsNotices />
       <LeaveSavePrompt
         open={askSave !== null}
         onCancel={stay}
