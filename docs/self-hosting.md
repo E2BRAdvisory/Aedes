@@ -555,9 +555,17 @@ value is ignored. Texts are shown as plain text.
 | `width`, `height` | pixels, 280-640 / 360-900 (`380` / `560`) | Size of the panel. |
 
 Limits to know: the status check and the brand read are requests to the Aedes origin made from the embedding page, so they work
-there only if the server answers cross-origin requests for that page (CORS is currently open for `/api/v1/*` only; without it
-the widget still works and simply shows no status). Expert images on the `/widget` page must be allowed by
+there only if the server answers cross-origin requests for that page (the server answers these two requests, GET `/brand` and
+POST `/isWidgetRoomActive`, cross-origin for the sites listed in `http.embed.origins` only; `http.cors.origins` does not apply to
+them. An embedding site that is not listed still gets a working widget, without brand defaults and without status). Expert images on the `/widget` page must be allowed by
 `http.csp.extra_img_src`; on the embedding page, by that page's own `img-src`.
+
+GET `/brand` also returns `embedOrigins`, the `http.embed.origins` list in canonical form (`scheme://host[:port]`). When a framed
+room sends the user to the redirect URL after leaving, it asks the embedding page first and posts that request only to a parent
+whose origin is on this list; with no list it uses the origin the browser reports for the parent.
+
+The `buttons:` section switches controls off by group and flag (`buttons.<group>.<flag>: false`). A flag name the UI does not
+know has no effect: the server logs a WARN at startup naming it, so a typo shows up in the log instead of silently doing nothing.
 
 ## Upgrades and restarts
 

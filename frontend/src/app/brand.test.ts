@@ -45,6 +45,13 @@ describe('brand', () => {
     expect(ready).toHaveBeenCalledTimes(3);
   });
 
+  it('keeps the canonical http(s) embedOrigins of /brand and drops the rest, with or without an app section', () => {
+    const brand = normalizeBrand({ app: { name: 'X' }, embedOrigins: ['https://host.test', 'https://host.test', 'http://a.test:8080', 'https://b.test/', 'javascript:x', 'ftp://c.test', 7, 'not a url'] });
+    expect(brand.embedOrigins).toEqual(['https://host.test', 'http://a.test:8080']);
+    expect(normalizeBrand({ embedOrigins: ['https://only.test'] })).toEqual({ ...DEFAULT_BRAND, embedOrigins: ['https://only.test'] });
+    expect(normalizeBrand({ app: { name: 'X' }, embedOrigins: 'https://host.test' }).embedOrigins).toEqual([]);
+  });
+
   it('ignores unknown fields such as a waiting-room tune', () => {
     expect(normalizeBrand({ app: { name: 'X', waitingMusic: '/a.ogg' } })).toEqual({ ...DEFAULT_BRAND, name: 'X' });
   });

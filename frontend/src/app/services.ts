@@ -11,6 +11,7 @@ import { createActiveRoomsApi, createPagesApi, type ActiveRoomsApi, type PagesAp
 import type { JoinParams } from './joinParams';
 import { isInternalPath, matchRoute, navigate } from './navigation';
 import { setLeaveRedirectHook } from './leaveFlow'; // W15 integration: the embed hook of the leave redirect
+import { getBrand } from './brand'; // W15 integration: embedOrigins of /brand for the redirect bridge
 import { setAutoJoin } from './recentRoom';
 import type { DenyReason } from '../core/signaling/protocol.gen';
 import type { EventBus } from '../core/events/EventBus';
@@ -4016,10 +4017,17 @@ export interface EmbedFacade {
   widgetJoinPath(view: WidgetPageView, name: string): string | null;
 }
 
+/** W15 integration: the `embedOrigins` of `GET /brand` are the bridge's allow-list when the server lists some and the caller gave none. */
+function withBrandEmbedOrigins(options: RedirectOptions = {}): RedirectOptions {
+  if (options.origins !== undefined) return options;
+  const origins = getBrand().embedOrigins;
+  return origins.length > 0 ? { ...options, origins } : options;
+}
+
 export const embed: EmbedFacade = {
   isFramed: () => isFramed(),
   blockedMedia: () => blockedMediaFeatures(),
-  redirect: (url, options) => requestRedirect(url, options),
+  redirect: (url, options) => requestRedirect(url, withBrandEmbedOrigins(options)),
   watchStatus: (room, listener, intervalMs) => subscribeStatus('', room, listener, intervalMs),
   loadWidgetPage: (search, signal) => loadWidgetPageView(search, undefined, signal),
   buildWidgetPage: (section, search) => buildWidgetPageView(section, search),

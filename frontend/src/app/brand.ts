@@ -9,15 +9,38 @@ export interface Brand {
   name: string;
   title: string;
   description: string;
+  /**
+   * `http.embed.origins` as the server canonicalised them (`scheme://host[:port]`): the allow-list of the redirect bridge when the room
+   * is framed (W15 integration). Empty when the server lists none.
+   */
+  embedOrigins: readonly string[];
 }
 
 export const DEFAULT_BRAND: Brand = {
   name: 'Aedes',
   title: 'Aedes Emmanuelis',
   description: 'Ephemeral peer-to-peer WebRTC rooms.',
+  embedOrigins: Object.freeze([]),
 };
 
 const FIELD_MAX = 300;
+const ORIGINS_MAX = 64;
+
+/** Only canonical http(s) origins (what `new URL(o).origin` gives back unchanged); anything else is dropped. */
+function embedOriginsOf(v: unknown): readonly string[] {
+  if (!Array.isArray(v)) return DEFAULT_BRAND.embedOrigins;
+  const out: string[] = [];
+  for (const item of v.slice(0, ORIGINS_MAX)) {
+    if (typeof item !== 'string' || item.length > FIELD_MAX) continue;
+    try {
+      const u = new URL(item);
+      if ((u.protocol === 'https:' || u.protocol === 'http:') && u.origin === item && !out.includes(item)) out.push(item);
+    } catch {
+      /* not a URL: dropped */
+    }
+  }
+  return out;
+}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -31,12 +54,15 @@ function text(v: unknown, fallback: string): string {
 
 /** Validates the `message` of the response; anything unexpected gives the defaults. */
 export function normalizeBrand(message: unknown): Brand {
-  if (!isRecord(message) || !isRecord(message['app'])) return DEFAULT_BRAND;
+  if (!isRecord(message)) return DEFAULT_BRAND;
+  const embedOrigins = embedOriginsOf(message['embedOrigins']);
+  if (!isRecord(message['app'])) return embedOrigins.length === 0 ? DEFAULT_BRAND : { ...DEFAULT_BRAND, embedOrigins };
   const app = message['app'];
   return {
     name: text(app['name'], DEFAULT_BRAND.name),
     title: text(app['title'], DEFAULT_BRAND.title),
     description: text(app['description'], DEFAULT_BRAND.description),
+    embedOrigins,
   };
 }
 
