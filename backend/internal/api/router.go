@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/E2BRAdvisory/aedes/backend/internal/ai"
 	"github.com/E2BRAdvisory/aedes/backend/internal/auth"
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 )
@@ -113,6 +114,7 @@ func NewRouter(opts Options) *Router {
 		mountDocs(rt.Public)
 	}
 	mux.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		dropAIBYOKHeaders(r)
 		if isAPIPath(r.URL.Path) {
 			WriteError(w, r, protocol.CodeAPINotFound, "Not found.", nil)
 			return
@@ -120,6 +122,7 @@ func NewRouter(opts Options) *Router {
 		fallback(opts.Fallback, w, r)
 	})
 	mux.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+		dropAIBYOKHeaders(r)
 		if isAPIPath(r.URL.Path) {
 			if allow := allowedMethods(rt.mux, r.URL.Path); allow != "" {
 				w.Header().Set("Allow", allow)
@@ -138,6 +141,15 @@ func fallback(h http.Handler, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.ServeHTTP(w, r)
+}
+
+// dropAIBYOKHeaders deletes the BYOK headers of a request for a path of the AI group that no route took (404, 405):
+// those never pass the AI middleware (BYOK.Hold), and a key must not outlive any answer ([03] 4.3).
+func dropAIBYOKHeaders(r *http.Request) {
+	if p := r.URL.Path; p == "/api/v1/ai" || strings.HasPrefix(p, "/api/v1/ai/") {
+		r.Header.Del(ai.HeaderBYOKBaseURL)
+		r.Header.Del(ai.HeaderBYOKKey)
+	}
 }
 
 // isAPIPath reports whether path is /api or under /api/.

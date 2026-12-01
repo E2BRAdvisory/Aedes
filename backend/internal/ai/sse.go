@@ -491,6 +491,8 @@ type EventStream struct {
 
 	closeOnce sync.Once
 	err       error // sticky terminal error of Next (consumer goroutine only)
+
+	clk StreamClock // the clock of the stream: the first-token time of StreamSummary is read from it
 }
 
 // NewEventStream starts reading body and takes ownership of it: Close (or the end of the
@@ -501,7 +503,7 @@ func NewEventStream(body io.ReadCloser, o StreamOptions) *EventStream {
 	if clk == nil {
 		clk = realStreamClock{}
 	}
-	s := &EventStream{body: body, ch: make(chan streamItem), stop: make(chan struct{}), done: make(chan struct{}), idleD: o.IdleTimeout, pingD: o.PingInterval}
+	s := &EventStream{body: body, ch: make(chan streamItem), stop: make(chan struct{}), done: make(chan struct{}), idleD: o.IdleTimeout, pingD: o.PingInterval, clk: clk}
 	if o.IdleTimeout > 0 {
 		s.idle = clk.NewTimer(o.IdleTimeout)
 	}
@@ -634,6 +636,8 @@ type StreamSummary struct {
 	OutputChars int
 	// Done is true when the stream ended with [DONE].
 	Done bool
+	// FirstTokenAt is when the first content was relayed or collected, on the clock of the stream; zero when none was.
+	FirstTokenAt time.Time
 }
 
 // OutputUsage is the accounting to give OutputHold.Settle / RateLimiter.Charge: the reported
@@ -657,7 +661,12 @@ func (s *StreamSummary) note(ev StreamEvent) {
 }
 
 // sent counts content that was relayed or collected.
-func (s *StreamSummary) sent(delta string) { s.OutputChars += utf8.RuneCountInString(delta) }
+func (s *StreamSummary) sent(delta string, now time.Time) {
+	s.OutputChars += utf8.RuneCountInString(delta)
+	if s.FirstTokenAt.IsZero() && delta != "" {
+		s.FirstTokenAt = now
+	}
+}
 
 // ContentCap is the downstream content cap of [03] 3.6 rule 8: 8 MiB or maxTokens*16 bytes,
 // whichever is smaller (8 MiB when maxTokens is not positive).
@@ -853,7 +862,7 @@ func RelaySSE(ctx context.Context, w http.ResponseWriter, es *EventStream, o Rel
 			if err := frame(mk(relayDelta{Content: &d}, nil, nil)); err != nil {
 				return wfail(err)
 			}
-			sum.sent(d)
+			sum.sent(d, clk.Now())
 		case StreamDone:
 			sum.Done = true
 			if sum.FinishReason == "" {
@@ -1052,7 +1061,7 @@ func DrainStream(ctx context.Context, es *EventStream, co *ChunkCoalescer, maxBy
 				return finish(tooLargeError())
 			}
 			text.WriteString(ev.Delta)
-			sum.sent(ev.Delta)
+			sum.sent(ev.Delta, es.clk.Now())
 			if co != nil {
 				if err := co.Add(ev.Delta); err != nil {
 					return finish(err)

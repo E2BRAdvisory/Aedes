@@ -130,6 +130,10 @@ type SummarizeInput struct {
 	Role string
 	// IP, RoomID, PeerID key the rate limits; RequestID goes to the upstream as X-Request-Id.
 	IP, RoomID, PeerID, RequestID string
+	// Admitted, when set, is the decision of the summarize bucket that the caller took BEFORE it decoded the body
+	// (up to 4 MiB of JSON): Start does not spend the bucket a second time and uses it for the RateLimit headers.
+	// It is the handler's own value, never a field of a client's body.
+	Admitted *RateDecision
 }
 
 // String, GoString and LogValue describe the input by counts only: never the meeting.
@@ -161,6 +165,9 @@ type SummaryResult struct {
 	// OutputChars is the content produced upstream (all calls); ChargedTokens what was settled.
 	OutputChars   int
 	ChargedTokens int
+	// FirstToken is the time from the start of the reduce call (after the map calls, when there were any) to the first
+	// token of its answer; zero when none came.
+	FirstToken time.Duration
 }
 
 // SummarizeServiceConfig wires a SummarizeService.
@@ -369,7 +376,11 @@ func (s *SummarizeService) Start(ctx context.Context, in SummarizeInput) (run *S
 	run.info = summaryInfoBlock(title, first, roster)
 
 	lim := s.c.Limiter
-	run.rate = lim.Allow(RateRequest{Capability: config.AICapSummarize, IP: in.IP, RoomID: in.RoomID, PeerID: in.PeerID})
+	if in.Admitted != nil {
+		run.rate = *in.Admitted
+	} else {
+		run.rate = lim.Allow(RateRequest{Capability: config.AICapSummarize, IP: in.IP, RoomID: in.RoomID, PeerID: in.PeerID})
+	}
 	if !run.rate.Allowed {
 		return nil, &RateLimitError{Decision: run.rate}
 	}
@@ -1082,6 +1093,7 @@ func (r *SummarizeRun) Run(ctx context.Context, emit func(string) error) (Summar
 		r.finish(ctx, &res, err)
 		return res, err
 	}
+	opened := r.now() // the origin of the time to first token: not the upload of the body, not the map calls
 	resp, err := r.client.Chat(ctx, ChatRequest{
 		Messages: []Message{{Role: "system", Content: summarizeReduceSystem}, {Role: "user", Content: turn}},
 		Params:   GenParams{Model: r.model, Temperature: &r.temp, MaxTokens: r.maxTokens},
@@ -1131,6 +1143,9 @@ func (r *SummarizeRun) Run(ctx context.Context, emit func(string) error) (Summar
 	}
 	r.tokens += sum.OutputUsage().Tokens()
 	r.chars += sum.OutputChars
+	if !sum.FirstTokenAt.IsZero() {
+		res.FirstToken = max(sum.FirstTokenAt.Sub(opened), time.Nanosecond)
+	}
 	r.emitted, res.FinishReason, res.Usage = 0, sum.FinishReason, sum.Usage
 	res.Conformant = flt.h2 == summarizeSections
 	res.OwnersReplaced, res.DueDatesDropped, res.RowsDropped = flt.ownersReplaced, flt.datesDropped, flt.rowsDropped
@@ -1210,12 +1225,24 @@ func (r *SummarizeRun) Complete(ctx context.Context) (SummaryResult, error) {
 	return res, nil
 }
 
+// now reads the clock the run's streams use.
+func (r *SummarizeRun) now() time.Time {
+	if r.s.c.Clock != nil {
+		return r.s.c.Clock.Now()
+	}
+	return time.Now()
+}
+
 func (r *SummarizeRun) finish(ctx context.Context, res *SummaryResult, err error) {
 	r.finished = true
 	r.settle()
 	res.OutputChars, res.ChargedTokens = r.chars, r.charged
-	attrs := []any{"provider", r.provider, "model", r.model, "chunks", res.Chunks, "output_chars", r.chars, "charged_tokens", r.charged,
-		"conformant", res.Conformant, "owners_replaced", res.OwnersReplaced, "rows_dropped", res.RowsDropped}
+	attrs := []any{"provider", providerForLog(r.provider)}
+	if r.provider != "" { // the model of a custom endpoint is the caller's own and is never logged
+		attrs = append(attrs, "model", r.model)
+	}
+	attrs = append(attrs, "chunks", res.Chunks, "output_chars", r.chars, "charged_tokens", r.charged,
+		"conformant", res.Conformant, "owners_replaced", res.OwnersReplaced, "rows_dropped", res.RowsDropped)
 	if err != nil {
 		attrs = append(attrs, "code", string(MapError(err).Code))
 	}

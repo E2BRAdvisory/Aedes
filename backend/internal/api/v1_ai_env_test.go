@@ -113,6 +113,11 @@ type ai11Opts struct {
 	// bodyDeadline and uploads set AIOptions.BodyDeadline and AIOptions.TranscribeMaxInFlight.
 	bodyDeadline time.Duration
 	uploads      int
+	// P3-T14: the metrics sink, the ticks of the membership watcher of a running stream, and a look at the request
+	// as the caller's own object after the router has run (headers are deleted in place).
+	metrics      ai.Metrics
+	memberTicker func(time.Duration) (<-chan time.Time, func())
+	inspect      func(*http.Request)
 }
 
 type ai11Env struct {
@@ -222,6 +227,7 @@ func ai11New(t *testing.T, o ai11Opts) *ai11Env {
 		Transcribe: ts, BYOK: b, Limiter: e.lim, Members: e.members, RateLimit: rl, ClientIP: clientIP, Logger: e.logger,
 		pingTicker: o.pingTicker, pingEvery: map[bool]time.Duration{true: time.Nanosecond}[o.pingTicker != nil],
 		BodyDeadline: o.bodyDeadline, TranscribeMaxInFlight: o.uploads,
+		Metrics: o.metrics, memberTicker: o.memberTicker,
 	}
 	RegisterAI(rt, e.opts)
 	// What the global chain does before the router: a request id in the context (and in the header).
@@ -234,6 +240,9 @@ func ai11New(t *testing.T, o ai11Opts) *ai11Env {
 			r.Body = &ai11CountingBody{ReadCloser: r.Body, n: &e.bodyRead}
 		}
 		h.ServeHTTP(w, r.WithContext(logging.WithRequestID(r.Context(), id)))
+		if o.inspect != nil {
+			o.inspect(r)
+		}
 	}))
 	t.Cleanup(e.ts.Close)
 	e.join(ai11Peer, ai11Session, protocol.RoleHost, "Host Hanna")

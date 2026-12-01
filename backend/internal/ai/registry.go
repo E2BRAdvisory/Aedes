@@ -347,6 +347,23 @@ func (r *Registry) PublicConfig() PublicConfig {
 	return pc
 }
 
+// ProviderIDFor is the id of the provider that a request for capability c naming providerID (or none) would use,
+// without any I/O: "" when it would be refused (AI off, capability off, a provider that is not configured or does
+// not offer c). It is for labels (metrics, logs): the answer is always a configured id, never the caller's text.
+func (r *Registry) ProviderIDFor(c Capability, providerID string) string {
+	s := r.snap.Load()
+	if !s.enabled {
+		return ""
+	}
+	if providerID == "" {
+		providerID = s.capProvider[c]
+	}
+	if p, ok := s.providers[providerID]; ok && p.caps[c] {
+		return providerID
+	}
+	return ""
+}
+
 // Resolve picks the provider and the model for a capability. providerID and model may be
 // empty: the capability's own provider (else ai.default_provider) and model (else the
 // provider's default) apply. The errors are *protocol.CodedError values: ai.disabled,
@@ -646,6 +663,11 @@ type Gateway struct {
 
 // NewGateway returns the facade over reg.
 func NewGateway(reg *Registry) *Gateway { return &Gateway{reg: reg} }
+
+// ProviderIDFor is Registry.ProviderIDFor: the configured provider a request would use, "" when none.
+func (g *Gateway) ProviderIDFor(c Capability, providerID string) string {
+	return g.reg.ProviderIDFor(c, providerID)
+}
 
 // Registry returns the registry behind the gateway.
 func (g *Gateway) Registry() *Registry { return g.reg }

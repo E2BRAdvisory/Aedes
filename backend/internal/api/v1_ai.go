@@ -84,6 +84,8 @@ const (
 	aiTranscribeBodyDeadline = 60 * time.Second
 	// aiMultipartOverhead is what a multipart body may carry besides the audio (boundaries, headers, fields).
 	aiMultipartOverhead = 256 << 10
+	// aiMembershipEvery is how often a running stream checks that its session is still a member of the room.
+	aiMembershipEvery = 5 * time.Second
 	// aiProbeTimeout bounds /test and the models of a custom endpoint, whatever the client's budget is.
 	aiProbeTimeout = 30 * time.Second
 	// aiMaxFormParts and aiMaxFieldBytes bound the multipart parsing of /transcribe.
@@ -154,6 +156,10 @@ type AIOptions struct {
 	// Logger receives the one line per request and the failures; nil is slog.Default().
 	Logger *slog.Logger
 
+	// Metrics receives the five metrics of [03] 3.11 (ai.Metrics; *observability.Metrics satisfies it). Optional: nil
+	// counts nothing. The request is logged first and counted after, by the same code.
+	Metrics ai.Metrics
+
 	// BodyDeadline replaces the per-route time a client has to deliver a body (15 s JSON, 30 s summarize, 60 s
 	// transcribe) when positive. cmd/server passes the hook that shortens the global deadline in its tests.
 	BodyDeadline time.Duration
@@ -162,11 +168,15 @@ type AIOptions struct {
 	// its ticks (nil is a time.Ticker); tests set both, so that no test waits for the clock.
 	pingEvery  time.Duration
 	pingTicker func(time.Duration) (<-chan time.Time, func())
+	// memberTicker is the source of the ticks of the membership check of a running stream (nil is a time.Ticker of
+	// aiMembershipEvery); tests set it, so that no test waits for the clock.
+	memberTicker func(time.Duration) (<-chan time.Time, func())
 }
 
 type aiAPI struct {
 	AIOptions
 	log *slog.Logger
+	obs *ai.Observer
 
 	mu           sync.Mutex
 	transcribing map[string]struct{} // room/peer with a transcription in flight
@@ -194,32 +204,35 @@ func RegisterAI(rt *Router, o AIOptions) {
 	if a.log == nil {
 		a.log = slog.Default()
 	}
+	a.obs = ai.NewObserver(o.Metrics)
 	if a.pingEvery <= 0 {
 		a.pingEvery = ai.DefaultStreamPing
 	}
 	if a.TranscribeMaxInFlight <= 0 {
 		a.TranscribeMaxInFlight = ai.DefaultTranscribeConcurrency
 	}
-	// Every chain starts with the body deadline, before any gate: a request that a gate refuses is answered
-	// only after net/http has discarded what is left of its body, and that discard must be bounded too (the global
-	// deadline skips /api/v1/ai: a stream must not be cut by it).
+	// Every chain starts with the BYOK headers (first: Hold takes them out of the request, and a request that a gate
+	// refuses never carries them either, [03] 4.3), then the body deadline, before any gate: a request that a gate
+	// refuses is answered only after net/http has discarded what is left of its body, and that discard must be
+	// bounded too (the global deadline skips /api/v1/ai: a stream must not be cut by it).
 	gates := []Middleware{o.RoomSession.Middleware(auth.ScopeAI), a.requireEnabled}
-	chain := func(deadline time.Duration, extra ...Middleware) chi.Router {
+	chain := func(first Middleware, deadline time.Duration, extra ...Middleware) chi.Router {
 		if o.BodyDeadline > 0 {
 			deadline = o.BodyDeadline
 		}
-		ms := append([]Middleware{bodyDeadline(deadline)}, gates...)
+		ms := append([]Middleware{first, bodyDeadline(deadline)}, gates...)
 		return rt.AI.With(append(ms, extra...)...)
 	}
+	hold := Middleware(o.BYOK.Hold)
 	byok := o.BYOK.Middleware(a.byokError)
 
-	chain(aiJSONBodyDeadline, dropBYOKHeaders, o.RateLimit).Get(AIProvidersPath, a.providers)
-	chain(aiJSONBodyDeadline, byok, o.RateLimit).Get(AIModelsPath, a.models)
-	chain(aiJSONBodyDeadline, byok).Post(AIChatPath, a.chat)
-	chain(aiJSONBodyDeadline, byok).Post(AITestPath, a.test)
-	chain(aiSummarizeBodyDeadline, byok).Post(AISummarizePath, a.summarize)
-	chain(aiJSONBodyDeadline, byok).Post(AITranslatePath, a.translate)
-	chain(aiTranscribeBodyDeadline, byok).Post(AITranscribePath, a.transcribe)
+	chain(dropBYOKHeaders, aiJSONBodyDeadline, o.RateLimit).Get(AIProvidersPath, a.providers)
+	chain(hold, aiJSONBodyDeadline, byok, o.RateLimit).Get(AIModelsPath, a.models)
+	chain(hold, aiJSONBodyDeadline, byok).Post(AIChatPath, a.chat)
+	chain(hold, aiJSONBodyDeadline, byok).Post(AITestPath, a.test)
+	chain(hold, aiSummarizeBodyDeadline, byok).Post(AISummarizePath, a.summarize)
+	chain(hold, aiJSONBodyDeadline, byok).Post(AITranslatePath, a.translate)
+	chain(hold, aiTranscribeBodyDeadline, byok).Post(AITranscribePath, a.transcribe)
 }
 
 // requireEnabled answers 503 ai.disabled when the master switch is off. It runs after RoomSession, so that
@@ -284,6 +297,7 @@ type aiCall struct {
 	provider, model string // set by the handler once resolved; the model of a custom endpoint is never kept
 	code            protocol.ErrorCode
 	attrs           []slog.Attr
+	call            *ai.Call // the metrics of the request; counted by finish, after the log line
 }
 
 // begin identifies the caller. It returns nil when the answer is already written.
@@ -297,10 +311,11 @@ func (a *aiAPI) begin(w http.ResponseWriter, r *http.Request, capability string)
 	if addr, ok := a.ClientIP(r); ok {
 		ip = auth.LimiterIPKey(addr)
 	}
-	c := &aiCall{a: a, w: w, r: r, claims: claims, ip: ip, capability: capability, start: time.Now()}
+	c := &aiCall{a: a, w: w, r: r, claims: claims, ip: ip, capability: capability, start: time.Now(), call: a.obs.Begin(capability, ai.TransportREST)}
 	_, c.byok = ai.BYOKFromContext(r.Context())
 	if c.byok {
 		c.provider = aiProviderBYOKLabel
+		c.call.SetBYOK()
 	}
 	return c
 }
@@ -310,7 +325,52 @@ func (c *aiCall) withIdentity(ctx context.Context) context.Context {
 	return logging.WithPeerID(logging.WithRoomID(ctx, c.claims.Room), c.claims.PeerID)
 }
 
-// finish writes the one INFO line of the request.
+// label sets the provider the metrics count the request under: the configured provider that a request for the
+// capability naming `requested` (or none) would use, "other" when there is none; a custom endpoint is "byok".
+// The id is never the caller's text.
+func (c *aiCall) label(capability ai.Capability, requested string) {
+	if !c.byok {
+		c.call.SetProvider(c.a.Gateway.ProviderIDFor(capability, requested))
+	}
+}
+
+// stayWhileMember returns ctx ending when the session stops being a member of the room (it left, was kicked or its
+// grace expired): the token and the membership are checked when a request starts, and a stream outlives that check
+// by minutes, so a peer that is gone must not keep an upstream call running for the room's budget. The check runs
+// every aiMembershipEvery. The returned stop ends the watcher and waits for it; call it when the handler ends.
+func (c *aiCall) stayWhileMember(ctx context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	newTicker := c.a.memberTicker
+	if newTicker == nil {
+		newTicker = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(d)
+			return t.C, t.Stop
+		}
+	}
+	tick, stopTick := newTicker(aiMembershipEvery)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick:
+				if m, ok := c.a.Members.LiveMember(c.claims.Room, c.claims.PeerID); !ok || m.Session != c.claims.SessionID {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return ctx, func() {
+		cancel()
+		stopTick()
+		<-done
+	}
+}
+
+// finish writes the one INFO line of the request, then counts it.
 func (c *aiCall) finish(ctx context.Context) {
 	attrs := []slog.Attr{slog.String("capability", c.capability), slog.String("transport", "rest"), logging.DurationMS(time.Since(c.start))}
 	if c.provider != "" {
@@ -322,8 +382,12 @@ func (c *aiCall) finish(ctx context.Context) {
 	if c.code != "" {
 		attrs = append(attrs, logging.ErrCode(c.code))
 	}
+	if a, ok := c.call.TTFTAttr(); ok {
+		attrs = append(attrs, a)
+	}
 	attrs = append(attrs, c.attrs...)
 	logging.FromContext(ctx, c.a.log).LogAttrs(ctx, slog.LevelInfo, "ai request", attrs...)
+	c.call.Record(c.code) // after the line: whoever waits for the counter finds it
 }
 
 // byokProvider refuses a body that names a server provider while the request carries a custom endpoint: the
@@ -679,6 +743,9 @@ func (a *aiAPI) models(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.provider = id
+	if _, known := a.Gateway.Registry().Get(id); known {
+		c.call.SetProvider(id)
+	}
 	// A server provider has no capability bucket of its own: only the address is limited.
 	d := a.Limiter.Allow(ai.RateRequest{Capability: config.AICapModels, NoCapabilityLimit: true, IP: c.ip, RoomID: c.claims.Room, PeerID: c.claims.PeerID})
 	if !d.Allowed {
@@ -825,6 +892,9 @@ func (a *aiAPI) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := c.withIdentity(r.Context())
 	defer c.finish(ctx)
+	c.label(ai.CapChat, "")             // what a refusal before the body is counted under: the default provider of the capability
+	ctx, stop := c.stayWhileMember(ctx) // a peer that leaves ends its stream
+	defer stop()
 	body, err := readJSON(w, c.r, ai.ChatRequestMaxBytes)
 	if err != nil {
 		c.reject(err)
@@ -835,6 +905,7 @@ func (a *aiAPI) chat(w http.ResponseWriter, r *http.Request) {
 		c.fail(ctx, err)
 		return
 	}
+	c.label(ai.CapChat, in.ProviderID)
 	if !c.byokProvider(in.ProviderID, "aedes.provider") {
 		return
 	}
@@ -853,7 +924,10 @@ func (a *aiAPI) chat(w http.ResponseWriter, r *http.Request) {
 	setRateHeaders(w, run.Rate())
 
 	if stream {
-		_, err := run.Relay(ctx, w, ai.RelayOptions{RequestID: logging.RequestID(ctx), KeepAlive: c.r.ProtoMajor == 1})
+		c.call.StreamStarted()
+		res, err := run.Relay(ctx, w, ai.RelayOptions{RequestID: logging.RequestID(ctx), KeepAlive: c.r.ProtoMajor == 1})
+		c.call.AddUsage(res.Usage)
+		c.call.FirstToken(res.FirstToken)
 		if errors.Is(err, ai.ErrStreamingUnsupported) { // nothing was committed
 			c.fail(ctx, err)
 			return
@@ -864,6 +938,8 @@ func (a *aiAPI) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := run.Drain(ctx, func(string) error { return nil })
+	c.call.AddUsage(res.Usage)
+	c.call.FirstToken(res.FirstToken)
 	if err != nil {
 		c.fail(ctx, err)
 		return
@@ -1109,11 +1185,13 @@ func (a *aiAPI) translate(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := c.withIdentity(r.Context())
 	defer c.finish(ctx)
+	c.label(ai.CapTranslate, "") // what a refusal before the body is counted under: the default provider of the capability
 	var body aiTranslateBody
 	if err := decodeAIBody(w, c.r, &body, aiJSONBodyMax, false); err != nil {
 		c.reject(err)
 		return
 	}
+	c.label(ai.CapTranslate, body.Provider)
 	if !c.byokProvider(body.Provider, "provider") {
 		return
 	}
@@ -1127,6 +1205,9 @@ func (a *aiAPI) translate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.provider, c.model = cmpProvider(c, res.Provider), res.Model
+	if u := res.Usage; u != (ai.Usage{}) { // nothing is counted that the upstream did not report
+		c.call.AddUsage(&u)
+	}
 	writeJSON(w, c.r, AITranslateResponse{Text: res.Text, TargetLanguage: res.TargetLanguage, Provider: c.provider, Model: res.Model})
 }
 
@@ -1184,6 +1265,9 @@ func (a *aiAPI) summarize(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := c.withIdentity(r.Context())
 	defer c.finish(ctx)
+	c.label(ai.CapSummarize, "")        // what a refusal before the body is counted under: the default provider of the capability
+	ctx, stop := c.stayWhileMember(ctx) // a peer that leaves ends its stream
+	defer stop()
 	// What can be refused without the body is refused before it is decoded (up to 4 MiB of JSON). The role and
 	// the names are the live ones of the hub, never those of the token or of the body.
 	me, ok := a.Members.LiveMember(c.claims.Room, c.claims.PeerID)
@@ -1200,11 +1284,20 @@ func (a *aiAPI) summarize(w http.ResponseWriter, r *http.Request) {
 		c.failSummarize(ctx, protocol.NewError(protocol.CodeAIRoleNotAllowed, "role", "only hosts and presenters may summarize"))
 		return
 	}
+	// The bucket of the capability is spent before the body is decoded (up to 4 MiB of JSON), like the transcription
+	// spends its own before it reads the audio: a refusal must not cost the decoding, and a client that cannot pass the
+	// bucket cannot make the server parse megabytes at the pace of the connection. Start takes the decision as it is.
+	admitted := a.Limiter.Allow(ai.RateRequest{Capability: config.AICapSummarize, IP: c.ip, RoomID: c.claims.Room, PeerID: c.claims.PeerID})
+	if !admitted.Allowed {
+		c.refuse(admitted)
+		return
+	}
 	var body aiSummarizeBody
 	if err := decodeAIBody(w, c.r, &body, aiSummarizeBodyMax, true); err != nil {
 		c.reject(err)
 		return
 	}
+	c.label(ai.CapSummarize, body.Provider)
 	if len(body.Captions) > aiSummarizeMaxCaptions {
 		c.reject(protocol.NewError(protocol.CodeAPIValidationFailed, "captions", "Too many caption lines."))
 		return
@@ -1219,7 +1312,7 @@ func (a *aiAPI) summarize(w http.ResponseWriter, r *http.Request) {
 	in := ai.SummarizeInput{
 		ProviderID: body.Provider, Model: body.Model, Language: body.Language, Title: body.Title,
 		Role: string(me.Role), Participants: map[string]string{c.claims.PeerID: me.Name},
-		IP: c.ip, RoomID: c.claims.Room, PeerID: c.claims.PeerID, RequestID: logging.RequestID(ctx),
+		IP: c.ip, RoomID: c.claims.Room, PeerID: c.claims.PeerID, RequestID: logging.RequestID(ctx), Admitted: &admitted,
 	}
 	asked := map[string]struct{}{c.claims.PeerID: {}} // the peers looked up: at most one lookup each, and a bounded number
 	look := func(id string) {
@@ -1254,6 +1347,8 @@ func (a *aiAPI) summarize(w http.ResponseWriter, r *http.Request) {
 			c.failSummarize(ctx, err)
 			return
 		}
+		c.call.AddUsage(res.Usage)
+		c.call.FirstToken(res.FirstToken)
 		writeJSON(w, c.r, AISummarizeResponse{Markdown: res.Markdown, Provider: c.provider, Model: res.Model, Usage: usageOf(res.Usage)})
 		return
 	}
@@ -1265,6 +1360,7 @@ func (a *aiAPI) summarize(w http.ResponseWriter, r *http.Request) {
 	defer sse.stop()
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	c.call.StreamStarted()
 	if run.Chunks() > 0 { // the map calls take a while: commit now so that the pings keep the connection alive
 		if err := sse.start(rctx); err != nil {
 			return
@@ -1277,6 +1373,8 @@ func (a *aiAPI) summarize(w http.ResponseWriter, r *http.Request) {
 		}
 		return err
 	})
+	c.call.AddUsage(res.Usage)
+	c.call.FirstToken(res.FirstToken) // from the start of the reduce call, not from the request
 	if err != nil {
 		m := ai.MapSummarizeError(err)
 		if !sse.started() { // still a plain JSON error
@@ -1677,6 +1775,7 @@ func (a *aiAPI) transcribe(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := c.withIdentity(r.Context())
 	defer c.finish(ctx)
+	c.label(ai.CapTranscribe, "") // what a refusal before the body is counted under: the default provider of the capability
 	if mt, _, err := mime.ParseMediaType(c.r.Header.Get("Content-Type")); err != nil || mt != "multipart/form-data" {
 		c.reject(protocol.NewError(protocol.CodeAPIUnsupportedMediaType, "", "Content-Type must be multipart/form-data."))
 		return
@@ -1726,6 +1825,7 @@ func (a *aiAPI) transcribe(w http.ResponseWriter, r *http.Request) {
 		c.reject(err) // the deadline stays armed
 		return
 	}
+	c.label(ai.CapTranscribe, up.provider)
 	if !c.byokProvider(up.provider, "provider") {
 		return
 	}

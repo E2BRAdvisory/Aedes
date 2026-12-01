@@ -400,8 +400,8 @@ func MapError(err error) ErrorMapping {
 		if code == protocol.CodeAIUpstreamRateLimited {
 			m.RetryAfter = clampRetryAfter(ue.RetryAfter)
 		}
-	case errors.Is(err, context.Canceled), errors.Is(err, ErrClientClosed):
-		code = protocol.CodeAICancelled
+	case errors.Is(err, context.Canceled), errors.Is(err, ErrClientClosed), errors.Is(err, errRelayWrite):
+		code = protocol.CodeAICancelled // errRelayWrite: the client of the relay went away or is too slow
 	case errors.Is(err, context.DeadlineExceeded):
 		code, m.Reason = protocol.CodeAIUpstreamTimeout, ReasonDeadline
 	case errors.Is(err, ErrURLRejected):
@@ -557,6 +557,22 @@ func (c *Client) secretLiterals() []string {
 	add(c.cfg.APIKey.Reveal())
 	for _, v := range c.cfg.ExtraHeaders {
 		add(v.Reveal())
+	}
+	// A base URL may carry a token (in a path segment, or as a query value: Azure-style keys): an upstream that
+	// echoes the address it was called on would hand it back, so the long path segments and the query values count.
+	if c.base != nil {
+		for _, seg := range strings.Split(c.base.Path, "/") {
+			if len(seg) >= 8 { // "v1", "openai" and the like are not tokens and must not be mangled
+				add(seg)
+			}
+		}
+		if q, err := url.ParseQuery(c.base.RawQuery); err == nil {
+			for _, vs := range q {
+				for _, v := range vs {
+					add(v)
+				}
+			}
+		}
 	}
 	return out
 }

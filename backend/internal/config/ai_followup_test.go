@@ -39,7 +39,7 @@ func TestAIConfigEnvHeaderOverrideKeepsTheFilesSpelling(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("extra_headers = %v, want %v", got, want)
 	}
-	if h := cfg.AI.BYOK.DefaultHeaders; fmt.Sprint(h) != fmt.Sprint(map[string]string{"x-title": "Other", "X-Added": "yes"}) {
+	if h := map[string]string(cfg.AI.BYOK.DefaultHeaders); fmt.Sprint(h) != fmt.Sprint(map[string]string{"x-title": "Other", "X-Added": "yes"}) {
 		t.Errorf("default_headers = %v", h)
 	}
 	// The spec's own example fixture, overridden with its canonical-cased name.

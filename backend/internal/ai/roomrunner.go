@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/E2BRAdvisory/aedes/backend/internal/config"
+	"github.com/E2BRAdvisory/aedes/backend/internal/logging"
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 	"github.com/E2BRAdvisory/aedes/backend/internal/room"
 )
@@ -44,12 +45,16 @@ type RoomRunnerConfig struct {
 	Logger *slog.Logger
 	// MaxStream bounds one answer; 0 is broadcastMaxStream. The smaller of it and ai.max_stream_seconds applies.
 	MaxStream time.Duration
+	// Metrics receives the metrics of the broadcast answers (transport "ws"); nil counts nothing. Each answer is
+	// logged (one INFO line) and then counted.
+	Metrics Metrics
 }
 
 // RoomRunner is the room.AIRunner over the chat capability. It is safe for concurrent use; Close cancels the
 // runs in flight and waits for their goroutines.
 type RoomRunner struct {
 	c      RoomRunnerConfig
+	obs    *Observer
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -71,7 +76,7 @@ func NewRoomRunner(c RoomRunnerConfig) (*RoomRunner, error) {
 	if c.MaxStream <= 0 {
 		c.MaxStream = broadcastMaxStream
 	}
-	r := &RoomRunner{c: c}
+	r := &RoomRunner{c: c, obs: NewObserver(c.Metrics, WithObserverLogger(c.Logger))}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	return r, nil
 }
@@ -88,7 +93,14 @@ func (r *RoomRunner) Close() {
 // Start implements room.AIRunner. Everything that can fail for a reason of the request (the provider, the
 // model, the limits, the size of the prompt) fails here, synchronously and without touching the network, as a
 // *protocol.CodedError that the hub puts in the ack. ctx ends with the room: the run stops with it.
-func (r *RoomRunner) Start(ctx context.Context, req room.AIRunRequest, emit func(room.AIEvent)) (func(), error) {
+func (r *RoomRunner) Start(ctx context.Context, req room.AIRunRequest, emit func(room.AIEvent)) (cancelRun func(), err error) {
+	call := r.obs.Begin("chat", TransportWS)
+	call.SetProvider(r.c.Chat.c.Registry.ProviderIDFor(CapChat, req.ProviderID))
+	defer func() {
+		if err != nil { // refused at admission: the answer never starts, so this is where it is counted
+			call.Finish(callContext(ctx, req), protocol.CodeOf(err))
+		}
+	}()
 	cfg := r.c.Config()
 	if cfg == nil {
 		return nil, protocol.NewError(protocol.CodeAIDisabled, "", "AI is disabled")
@@ -123,7 +135,7 @@ func (r *RoomRunner) Start(ctx context.Context, req room.AIRunRequest, emit func
 		defer cancel()
 		defer stop()
 		defer run.Close()
-		r.stream(rctx, run, req.RequestID, emit)
+		r.stream(rctx, run, req, call, emit)
 	}()
 	return cancel, nil
 }
@@ -151,30 +163,53 @@ func (r *RoomRunner) noNetwork(req room.AIRunRequest) error {
 
 // stream runs one answer to its end: deltas through emit (the coalescing is the chat run's: 50 ms or 1 KiB), then
 // exactly one terminal event.
-func (r *RoomRunner) stream(ctx context.Context, run *ChatRun, id string, emit func(room.AIEvent)) {
+//
+// The request is logged and counted (call.Finish) BEFORE the terminal event goes out: whoever sees the end of the
+// answer finds the counter.
+func (r *RoomRunner) stream(ctx context.Context, run *ChatRun, req room.AIRunRequest, call *Call, emit func(room.AIEvent)) {
+	id := req.RequestID
 	defer func() {
 		if p := recover(); p != nil { // a bug here must not take the process down: the room is told the run failed
 			r.c.Logger.Error("ai room runner panicked", "request", id, "panic_type", fmt.Sprintf("%T", p))
+			call.Finish(callContext(ctx, req), protocol.CodeInternal) // no-op when the answer was counted already
 			emit(room.AIEvent{RequestID: id, Err: &protocol.ErrorBody{Code: protocol.CodeInternal, Message: "Internal error."}})
 		}
 	}()
 	if err := run.Open(ctx); err != nil {
-		emit(room.AIEvent{RequestID: id, Err: failureBody(err)})
+		body := failureBody(err)
+		call.Finish(callContext(ctx, req), body.Code)
+		emit(room.AIEvent{RequestID: id, Err: body})
 		return
 	}
+	call.StreamStarted()
 	res, err := run.Drain(ctx, func(delta string) error {
 		emit(room.AIEvent{RequestID: id, Delta: delta})
 		return nil
 	})
+	call.AddUsage(res.Usage)
+	call.FirstToken(res.FirstToken)
 	if err != nil {
-		emit(room.AIEvent{RequestID: id, Err: failureBody(err)})
+		body := failureBody(err)
+		call.Finish(callContext(ctx, req), body.Code)
+		emit(room.AIEvent{RequestID: id, Err: body})
 		return
 	}
+	call.Finish(callContext(ctx, req), "")
 	ev := room.AIEvent{RequestID: id, Done: true, Text: res.Text, FinishReason: finishReasonOf(res.FinishReason)}
 	if u := res.Usage; u != nil {
 		ev.Usage = &protocol.AIUsage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens}
 	}
 	emit(ev)
+}
+
+// callContext carries the room and the peer of a request to the redacting log handler (room ids are hashed there).
+// The id of the broadcast request is the request_id of its line (translate and transcribe have none).
+func callContext(ctx context.Context, req room.AIRunRequest) context.Context {
+	ctx = logging.WithPeerID(logging.WithRoomID(context.WithoutCancel(ctx), string(req.RoomID)), string(req.RequestedBy))
+	if req.RequestID != "" {
+		ctx = logging.WithRequestID(ctx, req.RequestID)
+	}
+	return ctx
 }
 
 func finishReasonOf(s string) protocol.AIFinishReason {
@@ -331,38 +366,71 @@ func (r *RoomRunner) Policy() protocol.AIPolicy { return BroadcastPolicy(r.c.Con
 type RoomBackend struct {
 	translate  *TranslateService
 	transcribe *TranscribeService
+	obs        *Observer
+}
+
+// BackendOption customizes NewRoomBackend.
+type BackendOption func(*RoomBackend)
+
+// WithBackendMetrics makes the backend log and count its requests (capabilities translate and transcribe,
+// transport "ws"). A request is logged (one INFO line, no text, no audio) and then counted.
+func WithBackendMetrics(m Metrics, l *slog.Logger) BackendOption {
+	return func(b *RoomBackend) { b.obs = NewObserver(m, WithObserverLogger(l)) }
 }
 
 // NewRoomBackend wires the backend.
-func NewRoomBackend(translate *TranslateService, transcribe *TranscribeService) *RoomBackend {
-	return &RoomBackend{translate: translate, transcribe: transcribe}
+func NewRoomBackend(translate *TranslateService, transcribe *TranscribeService, opts ...BackendOption) *RoomBackend {
+	b := &RoomBackend{translate: translate, transcribe: transcribe}
+	for _, o := range opts {
+		o(b)
+	}
+	return b
+}
+
+func backendContext(ctx context.Context, roomID, peerID string) context.Context {
+	return logging.WithPeerID(logging.WithRoomID(context.WithoutCancel(ctx), roomID), peerID)
 }
 
 // Translate implements signaling.AIBackend. The per-peer bucket and the room are the limiter's; the text and the
 // language are validated again by the service (the router checked the shape and the length).
 func (b *RoomBackend) Translate(ctx context.Context, roomID, peerID string, req protocol.TranslateRequest) (protocol.TranslateResult, error) {
+	call := b.obs.Begin("translate", TransportWS)
 	if b.translate == nil {
+		call.Finish(backendContext(ctx, roomID, peerID), protocol.CodeTranslateDisabled)
 		return protocol.TranslateResult{}, protocol.NewError(protocol.CodeTranslateDisabled, "", "translation is not available")
 	}
+	call.SetProvider(b.translate.c.Registry.ProviderIDFor(CapTranslate, ""))
 	res, err := b.translate.Translate(ctx, TranslateInput{Text: req.Text, TargetLanguage: req.TargetLanguage, RoomID: roomID, PeerID: peerID})
 	if err != nil {
-		return protocol.TranslateResult{}, translateError(err)
+		cerr := translateError(err)
+		call.Finish(backendContext(ctx, roomID, peerID), protocol.CodeOf(cerr))
+		return protocol.TranslateResult{}, cerr
 	}
+	if u := res.Usage; u != (Usage{}) {
+		call.AddUsage(&u)
+	}
+	call.Finish(backendContext(ctx, roomID, peerID), "")
 	return protocol.TranslateResult{Text: res.Text, TargetLanguage: res.TargetLanguage}, nil
 }
 
 // Transcribe implements signaling.AIBackend. The audio is decoded, checked and sent by the service and never kept.
 func (b *RoomBackend) Transcribe(ctx context.Context, roomID, peerID string, req protocol.TranscribeRequest) (protocol.TranscribeResult, error) {
+	call := b.obs.Begin("transcribe", TransportWS)
 	if b.transcribe == nil {
+		call.Finish(backendContext(ctx, roomID, peerID), protocol.CodeTranscribeDisabled)
 		return protocol.TranscribeResult{}, protocol.NewError(protocol.CodeTranscribeDisabled, "", "transcription is not available")
 	}
+	call.SetProvider(b.transcribe.ProviderIDFor(""))
 	res, err := b.transcribe.Transcribe(ctx, TranscribeInput{
 		Base64: req.Audio, MIMEType: req.MimeType, Language: req.Language, DurationMs: req.DurationMs,
 		Meta: RequestMeta{RoomID: roomID, PeerID: peerID},
 	})
 	if err != nil {
-		return protocol.TranscribeResult{}, transcribeError(err)
+		cerr := transcribeError(err)
+		call.Finish(backendContext(ctx, roomID, peerID), protocol.CodeOf(cerr))
+		return protocol.TranscribeResult{}, cerr
 	}
+	call.Finish(backendContext(ctx, roomID, peerID), "")
 	return protocol.TranscribeResult{Text: res.Text, Language: res.Language}, nil
 }
 

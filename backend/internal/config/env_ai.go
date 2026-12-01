@@ -114,7 +114,7 @@ func (s *state) applyEnvAI(known map[string]bool) {
 				continue
 			}
 			if a.BYOK.DefaultHeaders == nil {
-				a.BYOK.DefaultHeaders = map[string]string{}
+				a.BYOK.DefaultHeaders = HeaderValues{}
 			}
 			putHeader(a.BYOK.DefaultHeaders, envHeaderName(seg), s.env[name])
 		}

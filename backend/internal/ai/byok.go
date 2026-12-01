@@ -87,6 +87,8 @@ type BYOK struct {
 	guard   *Guard
 	timeout time.Duration
 	log     *slog.Logger
+	clock   RetryClock
+	jitter  func() float64
 
 	once sync.Once
 	tr   interface{ CloseIdleConnections() }
@@ -101,6 +103,11 @@ func WithBYOKResolver(r Resolver) BYOKOption { return func(b *BYOK) { b.guard.re
 
 // WithBYOKTimeout sets the time-to-first-byte budget of BYOK clients (default 60 s).
 func WithBYOKTimeout(d time.Duration) BYOKOption { return func(b *BYOK) { b.timeout = d } }
+
+// WithBYOKRetryClock replaces the clock and the jitter of the retries of BYOK clients (tests: no real backoff).
+func WithBYOKRetryClock(c RetryClock, jitter func() float64) BYOKOption {
+	return func(b *BYOK) { b.clock, b.jitter = c, jitter }
+}
 
 // WithBYOKLogger sets the (redacting) logger of BYOK clients.
 func WithBYOKLogger(l *slog.Logger) BYOKOption { return func(b *BYOK) { b.log = l } }
@@ -139,6 +146,11 @@ func (b *BYOK) Consume(h http.Header) (*BYOKCredentials, error) {
 	urls, keys := h.Values(HeaderBYOKBaseURL), h.Values(HeaderBYOKKey)
 	h.Del(HeaderBYOKBaseURL)
 	h.Del(HeaderBYOKKey)
+	return b.check(urls, keys)
+}
+
+// check validates the values of the two headers.
+func (b *BYOK) check(urls, keys []string) (*BYOKCredentials, error) {
 	if len(urls) == 0 {
 		return nil, nil
 	}
@@ -186,13 +198,59 @@ func validBYOKKey(k string, limit int) bool {
 	return true
 }
 
-// Middleware is the first AI middleware: it consumes the BYOK headers, and on success stores
+// heldBYOK is what Hold took out of the headers of a request: the raw values, waiting for Middleware to check
+// them. It is in the request context only, redacts itself in every formatting path and is never logged.
+//
+//aedes:secret
+type heldBYOK struct{ urls, keys []string }
+
+// String implements fmt.Stringer (%s, %v).
+func (heldBYOK) String() string { return byokRedacted }
+
+// GoString implements fmt.GoStringer (%#v).
+func (heldBYOK) GoString() string { return "ai.heldBYOK(" + byokRedacted + ")" }
+
+// LogValue implements slog.LogValuer.
+func (heldBYOK) LogValue() slog.Value { return slog.StringValue(byokRedacted) }
+
+// MarshalJSON implements json.Marshaler.
+func (heldBYOK) MarshalJSON() ([]byte, error) { return []byte(`"` + byokRedacted + `"`), nil }
+
+type heldBYOKKey struct{}
+
+// Hold is the FIRST middleware of every AI route that may carry the BYOK headers ([03] 4.3): it moves the two
+// headers out of the request into its context and deletes them, before any gate (the session check, ai.disabled,
+// the body deadline), any error writer, any panic dump or any later reader of the headers can see them. A request
+// that a gate refuses therefore never carries the key either. Middleware, later, validates what Hold held.
+func (b *BYOK) Hold(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := r.Header
+		held := &heldBYOK{urls: h.Values(HeaderBYOKBaseURL), keys: h.Values(HeaderBYOKKey)}
+		h.Del(HeaderBYOKBaseURL)
+		h.Del(HeaderBYOKKey)
+		if len(held.urls) > 0 || len(held.keys) > 0 {
+			r = r.WithContext(context.WithValue(r.Context(), heldBYOKKey{}, held))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Middleware consumes the BYOK headers (or what Hold held of them), and on success stores
 // the credentials in the request context; on refusal it calls onError (which writes the REST
-// error from the *BYOKError) and does not call next.
+// error from the *BYOKError) and does not call next. Mounted without Hold before it, it is the
+// first reader of the headers and deletes them itself.
 func (b *BYOK) Middleware(onError func(w http.ResponseWriter, r *http.Request, err error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			creds, err := b.Consume(r.Header)
+			var (
+				creds *BYOKCredentials
+				err   error
+			)
+			if held, ok := r.Context().Value(heldBYOKKey{}).(*heldBYOK); ok {
+				creds, err = b.check(held.urls, held.keys)
+			} else {
+				creds, err = b.Consume(r.Header)
+			}
 			if err != nil {
 				onError(w, r, err)
 				return
@@ -223,5 +281,7 @@ func (b *BYOK) NewClient(creds *BYOKCredentials) (*Client, error) {
 		Timeout:      b.timeout,
 		Transport:    b.transport(),
 		Logger:       b.log,
+		Clock:        b.clock,
+		Jitter:       b.jitter,
 	})
 }

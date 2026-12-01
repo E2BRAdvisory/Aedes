@@ -37,7 +37,7 @@ func (s *state) normalizeAI() {
 	// wrote "[]" or left the key out, and encodes as [] / {} rather than null.
 	a.BYOK.AllowedBaseURLPatterns = nonNil(a.BYOK.AllowedBaseURLPatterns)
 	if a.BYOK.DefaultHeaders == nil {
-		a.BYOK.DefaultHeaders = map[string]string{}
+		a.BYOK.DefaultHeaders = HeaderValues{}
 	}
 	a.Capabilities.Translate.Languages = nonNil(a.Capabilities.Translate.Languages)
 	a.Capabilities.Transcribe.HallucinationFilter.Phrases = nonNil(a.Capabilities.Transcribe.HallucinationFilter.Phrases)

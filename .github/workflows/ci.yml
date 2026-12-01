@@ -575,6 +575,7 @@ jobs:
   # security-gates: Test(Redaction|SSRF) are required checks on their own (05 P6-T03). They also run inside `go`.
   # Guard: at least one such test exists in the source: SSRF is born in P3-T05 (internal/ai/ssrf_test.go), Redaction in
   # P3-T14 (internal/ai/redaction_test.go). The P1-T03 tests are named TestRedact* and do not activate the guard.
+  # Active since P3-T14 (the redaction tests exist). The first step is the AI gateway's own gate of [03] 7.4 (internal/ai).
   # Once active, EVERY `func TestRedaction*` / `func TestSSRF*` found in the source must report `--- PASS`: a rename,
   # a t.Skip or a build constraint that hides one fails the job instead of passing silently.
   # ---------------------------------------------------------------------------------------------------------------
@@ -597,6 +598,13 @@ jobs:
           cache-dependency-path: |
             backend/go.mod
             backend/go.sum
+
+      # [03] 7.4 (P3-T14): the AI gateway's own gate, as a step of its own with a stable name: the canary key of a
+      # provider and of a BYOK request is nowhere in errors, logs, frames, metrics, Status() or the formatting of the
+      # config (TestRedaction*), and the SSRF guard holds for BYOK, DNS rebinding and redirects (TestSSRF*). The step
+      # below then runs both families in every package (internal/api and cmd/server carry the REST/WebSocket side).
+      - name: AI redaction and SSRF gate
+        run: go -C backend test -race -count=1 -run 'Test(Redaction|SSRF)' ./internal/ai/...
 
       - name: Redaction and SSRF tests
         run: |

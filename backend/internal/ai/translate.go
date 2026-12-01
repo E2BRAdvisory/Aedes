@@ -362,7 +362,11 @@ func cleanTranslation(resp *ChatResponse, nonce string, outCap int) (string, err
 
 // log writes metadata only: never the text, never the translation.
 func (s *TranslateService) log(ctx context.Context, provider, model, in, out string, err error) {
-	attrs := []any{"provider", provider, "model", model, "input_chars", utf8.RuneCountInString(in), "output_chars", utf8.RuneCountInString(out)}
+	attrs := []any{"provider", providerForLog(provider)}
+	if provider != "" { // the model of a custom endpoint is the caller's own and is never logged
+		attrs = append(attrs, "model", model)
+	}
+	attrs = append(attrs, "input_chars", utf8.RuneCountInString(in), "output_chars", utf8.RuneCountInString(out))
 	if err != nil {
 		attrs = append(attrs, "code", string(MapError(err).Code))
 	}

@@ -256,6 +256,8 @@ type ChatResult struct {
 	// OutputChars is the content produced; ChargedTokens what was settled on the room budget.
 	OutputChars   int
 	ChargedTokens int
+	// FirstToken is the time from the call to the upstream to the first token of its answer; zero when no token came.
+	FirstToken time.Duration
 }
 
 // ChatRun is one admitted chat request. Use it from one goroutine; Close may be called late
@@ -279,6 +281,8 @@ type ChatRun struct {
 	sum       StreamSummary
 	// partial accounting, for a sink that panics before the stream summary exists
 	emitted, attempt int
+	// opened is when the upstream call began, on the clock of the stream (the origin of the time to first token)
+	opened time.Time
 }
 
 // Model is the resolved model name.
@@ -507,6 +511,7 @@ func (r *ChatRun) Open(ctx context.Context) error {
 	if r.es != nil {
 		return errors.New("ai: chat run already open")
 	}
+	r.opened = r.now()
 	resp, err := r.client.Chat(ctx, r.req)
 	if err != nil {
 		return err
@@ -520,6 +525,14 @@ func (r *ChatRun) Open(ctx context.Context) error {
 		Secrets: r.secrets, Clock: r.s.c.Clock,
 	})
 	return nil
+}
+
+// now reads the clock the stream runs on.
+func (r *ChatRun) now() time.Time {
+	if r.s.c.Clock != nil {
+		return r.s.c.Clock.Now()
+	}
+	return time.Now()
 }
 
 // Relay forwards the stream as OpenAI-compatible SSE (REST); see RelaySSE. Model, content cap
@@ -602,7 +615,15 @@ func (r *ChatRun) finish(ctx context.Context, sum StreamSummary, err error) Chat
 	if text, cut := TruncateDoneText(sum.Text); cut {
 		res.Text, res.Truncated, res.FinishReason = text, true, "length"
 	}
-	attrs := []any{"provider", r.provider, "model", r.model, "output_chars", sum.OutputChars, "charged_tokens", r.charged}
+	if !sum.FirstTokenAt.IsZero() && !r.opened.IsZero() {
+		res.FirstToken = max(sum.FirstTokenAt.Sub(r.opened), time.Nanosecond)
+	}
+	// the model of a custom endpoint is the caller's own and is never logged (a BYOK run has no provider id)
+	attrs := []any{"provider", providerForLog(r.provider)}
+	if r.provider != "" {
+		attrs = append(attrs, "model", r.model)
+	}
+	attrs = append(attrs, "output_chars", sum.OutputChars, "charged_tokens", r.charged)
 	if err != nil {
 		attrs = append(attrs, "code", string(MapError(err).Code))
 	}
@@ -677,7 +698,7 @@ type ChatErrorMapping struct {
 
 var codedStatus = map[protocol.ErrorCode]int{
 	protocol.CodeAIDisabled:           http.StatusServiceUnavailable,
-	protocol.CodeAICapabilityDisabled: http.StatusForbidden,
+	protocol.CodeAICapabilityDisabled: http.StatusServiceUnavailable, // as the registry of the REST errors and [04] ServiceUnavailable
 	protocol.CodeAIBYOKDisabled:       http.StatusForbidden,
 	protocol.CodeAIProviderUnknown:    http.StatusNotFound,
 	protocol.CodeAIModelNotAllowed:    http.StatusUnprocessableEntity,

@@ -3,9 +3,12 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/url"
 	"slices"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -112,8 +115,9 @@ type BYOKConfig struct {
 	AllowedPorts []int `yaml:"allowed_ports"`
 	// MaxKeyLength bounds the BYOK key.
 	MaxKeyLength int `yaml:"max_key_length"`
-	// DefaultHeaders are operator-defined headers added to every BYOK upstream request.
-	DefaultHeaders map[string]string `yaml:"default_headers"`
+	// DefaultHeaders are operator-defined headers added to every BYOK upstream request. Their values may carry a
+	// credential (a gateway token): every rendering, logging and encoding path shows the names only (HeaderValues).
+	DefaultHeaders HeaderValues `yaml:"default_headers"`
 	// ModelsProbe lets /test and the custom-models endpoint call GET {base_url}/models.
 	// Default true; nil means true.
 	ModelsProbe *bool `yaml:"models_probe"`
@@ -424,3 +428,56 @@ func defaultAI() AIConfig {
 		},
 	}
 }
+
+// HeaderValues are HTTP header values by name (ai.byok.default_headers). A value may be a credential, so, like
+// Secret, the type redacts itself in every formatting path (%v, %+v, %#v, %s), in JSON and YAML and as a log value:
+// the names stay (they tell an operator what is configured), the values never appear. Reading a value is an
+// ordinary map access, and the type decodes from YAML as the plain map it is.
+type HeaderValues map[string]string
+
+func (h HeaderValues) names() []string {
+	out := make([]string, 0, len(h))
+	for n := range h {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (h HeaderValues) redacted() map[string]string {
+	if h == nil {
+		return nil
+	}
+	out := make(map[string]string, len(h))
+	for n := range h {
+		out[n] = redacted
+	}
+	return out
+}
+
+// String implements fmt.Stringer (%v, %+v, %s).
+func (h HeaderValues) String() string {
+	parts := make([]string, 0, len(h))
+	for _, n := range h.names() {
+		parts = append(parts, n+":"+redacted)
+	}
+	return "map[" + strings.Join(parts, " ") + "]"
+}
+
+// GoString implements fmt.GoStringer (%#v).
+func (h HeaderValues) GoString() string { return fmt.Sprintf("config.HeaderValues(%#v)", h.redacted()) }
+
+// MarshalJSON implements json.Marshaler.
+func (h HeaderValues) MarshalJSON() ([]byte, error) {
+	b, err := json.Marshal(h.redacted())
+	if err != nil {
+		return nil, fmt.Errorf("marshal header values: %w", err)
+	}
+	return b, nil
+}
+
+// MarshalYAML implements yaml.Marshaler.
+func (h HeaderValues) MarshalYAML() (any, error) { return h.redacted(), nil }
+
+// LogValue implements slog.LogValuer.
+func (h HeaderValues) LogValue() slog.Value { return slog.StringValue(h.String()) }

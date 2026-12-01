@@ -546,6 +546,17 @@ func (s *TranscribeService) filter(cfg config.HallucinationFilter) *Hallucinatio
 	return c.h
 }
 
+// ProviderIDFor is the configured provider a segment naming providerID (or none) would go to, "" when the backend
+// cannot say (a test double) or there is none. It is a label, never the caller's text.
+func (s *TranscribeService) ProviderIDFor(providerID string) string {
+	if b, ok := s.backend.(interface {
+		ProviderIDFor(Capability, string) string
+	}); ok {
+		return b.ProviderIDFor(CapTranscribe, providerID)
+	}
+	return ""
+}
+
 // RateRefusal is returned when the limiter refuses; Decision carries the code and Retry-After.
 type RateRefusal struct{ Decision RateDecision }
 

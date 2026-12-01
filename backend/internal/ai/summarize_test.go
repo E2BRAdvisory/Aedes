@@ -408,7 +408,7 @@ func TestSummarizeStartValidation(t *testing.T) {
 		{"empty role refused", func(in *SummarizeInput) { in.Role = "" }, func(c *config.AIConfig) { c.Capabilities.Summarize.PresenterOnly = true }, protocol.CodeAIRoleNotAllowed, 403, "role"},
 		{"presenter allowed", func(in *SummarizeInput) { in.Role = "presenter" }, func(c *config.AIConfig) { c.Capabilities.Summarize.PresenterOnly = true }, "", 0, ""},
 		{"guest allowed when not presenter_only", func(in *SummarizeInput) { in.Role = "guest" }, nil, "", 0, ""},
-		{"capability disabled", nil, func(c *config.AIConfig) { c.Capabilities.Summarize.Enabled = false }, protocol.CodeAICapabilityDisabled, 403, ""},
+		{"capability disabled", nil, func(c *config.AIConfig) { c.Capabilities.Summarize.Enabled = false }, protocol.CodeAICapabilityDisabled, 503, ""},
 		{"ai disabled", nil, func(c *config.AIConfig) { c.Enabled = false }, protocol.CodeAIDisabled, 503, ""},
 		{"unknown provider", func(in *SummarizeInput) { in.ProviderID = "nope" }, nil, protocol.CodeAIProviderUnknown, 404, "provider"},
 		{"provider without the capability", func(in *SummarizeInput) { in.ProviderID = "cloud" }, nil, protocol.CodeAIProviderUnknown, 404, "provider"},

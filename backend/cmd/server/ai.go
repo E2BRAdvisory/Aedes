@@ -54,6 +54,9 @@ type aiStack struct {
 	// runner is the room.AIRunner of the hubs; backend the signaling.AIBackend of the router.
 	runner  *ai.RoomRunner
 	backend *ai.RoomBackend
+	// metrics receives the five metrics of [03] 3.11 (P3-T14) from the REST handlers, the runner and the backend: the
+	// registry of the process (*observability.Metrics satisfies ai.Metrics as it is). Nil when the app has none.
+	metrics ai.Metrics
 }
 
 // startAI builds the gateway. The registry follows the configuration (hot reload when ai.hot_reload is on); its
@@ -67,6 +70,16 @@ func (a *app) startAI(rctx context.Context, live *config.Live, logger *slog.Logg
 		return fmt.Errorf("ai: providers: %w", err)
 	}
 	s := &aiStack{registry: reg, gateway: ai.NewGateway(reg), limiter: ai.NewRateLimiter(ai.RateSettingsFromConfig(cfg()))}
+	var filtered []ai.TranscribeOption
+	if a.metrics != nil { // an interface holding a nil pointer is not nil: decide here
+		s.metrics = a.metrics
+		a.metrics.SetProviders(providerIDs(&live.Config().AI))
+		a.metrics.ObserveAIRateStats(func() (buckets, budgets, streams int) {
+			st := s.limiter.Stats()
+			return st.Buckets, st.Budgets, st.Streams
+		})
+		filtered = append(filtered, ai.WithFilteredHook(a.metrics.AIFilteredHook()))
+	}
 	// The configuration is read at every request (a reload applies at once); the clients of a custom endpoint
 	// are built per request and the transport only keeps idle connections, closed by the closer below.
 	s.byok = ai.NewBYOK(func() config.BYOKConfig { return live.Config().AI.BYOK }, ai.WithBYOKLogger(logger))
@@ -84,15 +97,15 @@ func (a *app) startAI(rctx context.Context, live *config.Live, logger *slog.Logg
 		return fmt.Errorf("ai: summarize: %w", err)
 	}
 	s.transcribe = ai.NewTranscribeService(s.gateway, func() config.TranscribeCapability { return live.Config().AI.Capabilities.Transcribe },
-		ai.WithTranscribeLimiter(s.limiter))
+		append([]ai.TranscribeOption{ai.WithTranscribeLimiter(s.limiter)}, filtered...)...)
 	// the slots are shared: the two paths together never exceed the one cap of transcriptions towards the upstream
 	s.transcribeREST = ai.NewTranscribeService(s.gateway, func() config.TranscribeCapability { return live.Config().AI.Capabilities.Transcribe },
-		ai.WithTranscribeSlotsOf(s.transcribe))
-	if s.runner, err = ai.NewRoomRunner(ai.RoomRunnerConfig{Chat: s.chat, Config: cfg, Logger: logger}); err != nil {
+		append([]ai.TranscribeOption{ai.WithTranscribeSlotsOf(s.transcribe)}, filtered...)...)
+	if s.runner, err = ai.NewRoomRunner(ai.RoomRunnerConfig{Chat: s.chat, Config: cfg, Logger: logger, Metrics: s.metrics}); err != nil {
 		reg.Close()
 		return fmt.Errorf("ai: room runner: %w", err)
 	}
-	s.backend = ai.NewRoomBackend(s.translate, s.transcribe)
+	s.backend = ai.NewRoomBackend(s.translate, s.transcribe, ai.WithBackendMetrics(s.metrics, logger))
 	a.ai = s
 	a.closers = append(a.closers, s.runner.Close, reg.Close, s.byok.Close)
 	a.probeProviders(rctx, logger)
@@ -156,8 +169,11 @@ func (a *app) watchAI(rctx context.Context, live *config.Live, logger *slog.Logg
 					return
 				}
 				// A subscriber that falls behind sees only the latest snapshot, so AIChanged cannot be trusted
-				// here: both steps are cheap and idempotent.
+				// here: the steps are cheap and idempotent.
 				a.ai.limiter.Reconfigure(ai.RateSettingsFromConfig(&snap.Config.AI))
+				if a.metrics != nil { // the provider label admits only the configured ids, whatever a reload brings
+					a.metrics.SetProviders(providerIDs(&snap.Config.AI))
+				}
 				cur := a.ai.runner.Policy()
 				if reflect.DeepEqual(cur, last) {
 					continue
@@ -170,4 +186,14 @@ func (a *app) watchAI(rctx context.Context, live *config.Live, logger *slog.Logg
 		}
 	}()
 	a.closers = append(a.closers, func() { cancel(); <-done })
+}
+
+// providerIDs lists the configured provider ids: the only values of the `provider` label of the AI metrics (besides
+// "byok" and "other"), so a client can never make a series of its own.
+func providerIDs(cfg *config.AIConfig) []string {
+	ids := make([]string, 0, len(cfg.Providers))
+	for i := range cfg.Providers {
+		ids = append(ids, cfg.Providers[i].ID)
+	}
+	return ids
 }

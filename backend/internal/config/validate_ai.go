@@ -119,7 +119,7 @@ func (v *validator) aiBYOK(a *AIConfig) {
 	v.aiHeaders("ai.byok.default_headers", names, func(n string) string { return b.DefaultHeaders[n] })
 	for _, n := range names {
 		if looksLikeCredentialHeader(n) && !slices.Contains(aiForbiddenHeaders, strings.ToLower(n)) {
-			v.warnf(joinPath("ai.byok.default_headers", n), "the name looks like a credential: default_headers are plain text, not redacted, and shown in configuration dumps; keep secrets out of them")
+			v.warnf(joinPath("ai.byok.default_headers", n), "the name looks like a credential: default_headers go to every custom endpoint a user names (their values are redacted in dumps and logs, but a credential for one upstream belongs in that provider's extra_headers)")
 		}
 	}
 	// V14
