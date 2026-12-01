@@ -85,6 +85,7 @@ import { ChatController, type ChatSendInput, type ChatSendResult } from '../core
 import type { SignalingClient as ChatSignalingClient } from '../core/signaling/SignalingClient'; // P5-T01
 import { PollsController, type PollCreateOutcome, type PollDraft, type PollOutcome } from '../core/collab/polls/session'; // P5-T10
 import { analyzePollDraft, pollLimitsOf, type DraftAnalysis, type OptionAnalysis, type PollLimits } from '../core/collab/polls/rules'; // P5-T10
+import type { LobbyChangedResult, LobbyCountResult } from '../core/signaling/protocol.gen'; // P5-T12
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -2575,6 +2576,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
     own(setViewCommands, () => viewServices.commands, view);
     own(setModerationMedia, () => moderationMedia, moderationMediaImpl);
     own(setModerationService, () => moderationService, moderationImpl);
+    own(setLobbyService, () => lobbyService, makeLobbyService(client)); // P5-T12
     own((value) => { mediaUnlockRegistry = value; }, () => mediaUnlockRegistry, unlockRegistry);
     if (effectsService !== null) own(setEffects, () => effects, effectsService.api);
     if (noise !== null) own(registerNoiseSuppression, () => noiseSuppressionService, noise);
@@ -3472,3 +3474,78 @@ export function buildPolls(wiring: PollsWiring): PollsHandle {
   };
 }
 // ---- end P5-T10 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T12: lobby (the waiting screen and the presenter panel are features/lobby) --------------------------------------------
+
+/**
+ * Outcome of a lobby command: `ok` only once the server confirmed (ack). `changed` (accept, reject): `false` when the server re-ran the
+ * join steps for the waiter and refused it (ban, lock, room full), so it is NOT a member now. `count` (accept_all, reject_all): how many.
+ */
+export type LobbyOutcome = { ok: true; changed?: boolean; count?: number } | { ok: false; code: string };
+
+/** Presenter-level commands of 02 section 5.4. The hub decides; a refusal is a stable error-registry code. */
+export interface LobbyService {
+  accept(peerId: string): Promise<LobbyOutcome>;
+  reject(peerId: string): Promise<LobbyOutcome>;
+  acceptAll(): Promise<LobbyOutcome>;
+  rejectAll(): Promise<LobbyOutcome>;
+  /** `lobby.set`: turning the lobby off admits everyone who is waiting (the server does it). */
+  setEnabled(enabled: boolean): Promise<LobbyOutcome>;
+}
+
+const lobbyUnavailable = (): Promise<LobbyOutcome> => Promise.resolve({ ok: false, code: 'client.disconnected' });
+
+/** Inert default: every command answers "not available" until the room runtime registers the real one. */
+export const inertLobbyService: LobbyService = {
+  accept: lobbyUnavailable,
+  reject: lobbyUnavailable,
+  acceptAll: lobbyUnavailable,
+  rejectAll: lobbyUnavailable,
+  setEnabled: lobbyUnavailable,
+};
+
+let lobbyService: LobbyService = inertLobbyService;
+
+export const lobby: LobbyService = {
+  accept: (id) => lobbyService.accept(id),
+  reject: (id) => lobbyService.reject(id),
+  acceptAll: () => lobbyService.acceptAll(),
+  rejectAll: () => lobbyService.rejectAll(),
+  setEnabled: (e) => lobbyService.setEnabled(e),
+};
+
+/** Injection point (room runtime, tests). Returns the previous implementation; `null` restores the inert one. */
+export function setLobbyService(service: LobbyService | null): LobbyService {
+  const previous = lobbyService;
+  lobbyService = service ?? inertLobbyService;
+  return previous;
+}
+
+/** The lobby requests as the `LobbyService` facade. Never throws: failures are `{ok:false, code}`. */
+function makeLobbyService(client: Pick<SignalingClient, 'request'>): LobbyService {
+  type Answer = Promise<{ readonly kind: string; readonly result?: unknown }>;
+  const changed = (answer: Answer): Promise<LobbyOutcome> =>
+    answer.then(
+      (r): LobbyOutcome => {
+        const value = r.kind === 'ack' ? (r.result as Partial<LobbyChangedResult> | undefined)?.changed : undefined;
+        return typeof value === 'boolean' ? { ok: true, changed: value } : { ok: true };
+      },
+      (error: unknown): LobbyOutcome => ({ ok: false, code: codeOf(error) }),
+    );
+  const counted = (answer: Answer): Promise<LobbyOutcome> =>
+    answer.then(
+      (r): LobbyOutcome => {
+        const value = r.kind === 'ack' ? (r.result as Partial<LobbyCountResult> | undefined)?.count : undefined;
+        return typeof value === 'number' && Number.isFinite(value) ? { ok: true, count: value } : { ok: true };
+      },
+      (error: unknown): LobbyOutcome => ({ ok: false, code: codeOf(error) }),
+    );
+  return {
+    accept: (peerId) => changed(client.request('lobby.accept', {}, { targetPeerId: peerId })),
+    reject: (peerId) => changed(client.request('lobby.reject', {}, { targetPeerId: peerId })),
+    acceptAll: () => counted(client.request('lobby.accept_all', {})),
+    rejectAll: () => counted(client.request('lobby.reject_all', {})),
+    setEnabled: (enabled) => changed(client.request('lobby.set', { enabled })),
+  };
+}
+// ---- end P5-T12 ----------------------------------------------------------------------------------------------------

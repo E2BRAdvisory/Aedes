@@ -226,35 +226,6 @@
   min-inline-size: 0;
   min-block-size: 0;
 }
-/* The lobby: waiting for the host to let the participant in. */
-.ae-room-wait {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  box-sizing: border-box;
-  min-block-size: 100dvh;
-  max-inline-size: 32rem;
-  margin-inline: auto;
-  padding: 3rem 1.5rem;
-  color: var(--text-primary);
-}
-.ae-room-wait__title {
-  margin: 0;
-  font-size: 1.5rem;
-  font-weight: 600;
-  outline: none;
-}
-.ae-room-wait__body {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-  margin: 0;
-  color: var(--text-secondary);
-}
-.ae-room-wait__actions {
-  display: flex;
-  gap: 0.5rem;
-}
 @media (max-width: 720px) {
   .ae-room {
     grid-template-columns: 1fr;

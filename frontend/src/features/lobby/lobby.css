@@ -1,0 +1,198 @@
+@import '../../ui/base.css';
+
+/* Lobby: the waiting screen and the presenter panel. Colours, radii and fonts come from tokens only; state is also written out, never colour alone. */
+
+/* ---- waiting screen ---- */
+.ae-lobby-wait {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  box-sizing: border-box;
+  min-block-size: 100dvh;
+  max-inline-size: 32rem;
+  margin-inline: auto;
+  padding: 3rem 1.5rem;
+  color: var(--text-primary);
+}
+.ae-lobby-wait__title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+  outline: none;
+}
+.ae-lobby-wait__slug {
+  margin: 0;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.ae-lobby-wait__body {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0;
+  color: var(--text-secondary);
+}
+.ae-lobby-wait__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2rem;
+  margin: 0;
+}
+.ae-lobby-wait__facts dt {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.ae-lobby-wait__facts dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 1.125rem;
+}
+.ae-lobby-wait__preview .pj-preview {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  inline-size: 100%;
+  overflow: hidden;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.ae-lobby-wait__preview .pj-preview__video {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  transform: scaleX(-1); /* a mirror, as in the prejoin; the video that is sent is not mirrored */
+  background-color: var(--bg-canvas);
+}
+.ae-lobby-wait__preview .pj-preview__fallback {
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  block-size: 100%;
+}
+.ae-lobby-wait__nocam {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.ae-lobby-wait__actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* ---- header button ---- */
+.ae-lobby-button[data-waiting='true'] {
+  border-color: var(--accent-primary);
+}
+.ae-lobby-button__badge {
+  min-inline-size: 1.25rem;
+  margin-inline-start: 0.375rem;
+  padding-inline: 0.25rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-primary-bg);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  text-align: center;
+}
+
+/* ---- panel ---- */
+.ae-lobby {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.ae-lobby__switch {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+.ae-lobby__hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.ae-lobby__heading {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.ae-lobby__count {
+  min-inline-size: 1.25rem;
+  padding-inline: 0.25rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface-hover);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  text-align: center;
+}
+.ae-lobby__empty {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.ae-lobby__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ae-lobby__row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.ae-lobby__avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface-hover);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+.ae-lobby__avatar-image {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+.ae-lobby__who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+.ae-lobby__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ae-lobby__meta {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.ae-lobby__time {
+  font-family: var(--font-mono);
+}
+.ae-lobby__buttons {
+  display: flex;
+  flex: none;
+  gap: 0.375rem;
+}
+.ae-lobby__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}

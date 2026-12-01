@@ -198,8 +198,8 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
   on('room.denied', ({ payload: p }) => {
     room.getState().setDenied(p.reason);
   });
-  on('lobby.waiting', () => {
-    room.getState().setConnection('lobby');
+  on('lobby.waiting', ({ payload: p }) => {
+    room.getState().setLobbyWait({ position: p.position, since: p.since }); // P5-T12: the waiting screen shows both; connection = 'lobby'
   });
   on('lobby.rejected', ({ payload: p }) => {
     room.getState().setDenied(p.reason);
@@ -239,6 +239,7 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
     peers.getState().applyChanges(p.peerId, p.changes);
     if (p.changes.role !== undefined && p.peerId === room.getState().selfPeerId) {
       room.getState().setRole(p.changes.role);
+      if (p.changes.role === 'guest') room.getState().setLobbyList([]); // P5-T12: the server stops sending the lobby list to a guest, so the old one must not linger
     }
   });
   on('peer.connection', (p) => {

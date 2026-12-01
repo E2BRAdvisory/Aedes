@@ -45,6 +45,13 @@ export interface JoinedSnapshot {
   lobbyWaiting: LobbyEntry[];
 }
 
+export interface LobbyWait {
+  /** 1-based place in line when the server last said it (at the join and after a resume): it is not pushed on every change. */
+  position: number;
+  /** Server time (unix ms) at which the wait started. */
+  since: number;
+}
+
 export interface BreakoutView {
   state: BreakoutState | null;
   /** serverNow - localNow, from `breakout.state.now` */
@@ -70,6 +77,8 @@ export interface RoomState {
   hostId: string | null;
   maxParticipants: number | null;
   lobbyWaiting: LobbyEntry[];
+  /** P5-T12: the local user's own wait in the lobby (`lobby.waiting`): place in line and the server time the wait started. Null outside the lobby. */
+  lobbyWait: LobbyWait | null;
   timeLimit: { endsAt: number; graceUntil: number | null } | null;
   breakout: BreakoutView;
   clavis: { enabled: boolean; fingerprint: string | null };
@@ -87,6 +96,8 @@ export interface RoomState {
   applyRoomFlags(flags: RoomFlags): void;
   setRole(role: Role): void;
   setLobbyList(entries: LobbyEntry[]): void;
+  /** P5-T12: records `lobby.waiting` (position and start of the wait) and puts the connection in `lobby`. */
+  setLobbyWait(wait: LobbyWait): void;
   setTimeLimit(timeLimit: RoomState['timeLimit']): void;
   setBreakoutState(state: BreakoutState | null, clockOffset?: number): void;
   setClavis(clavis: RoomState['clavis']): void;
@@ -113,6 +124,7 @@ const roomInitial = () => ({
   hostId: null,
   maxParticipants: null,
   lobbyWaiting: [] as LobbyEntry[],
+  lobbyWait: null as LobbyWait | null,
   timeLimit: null,
   breakout: emptyBreakout(),
 });
@@ -153,13 +165,14 @@ export const roomStore = createStore<RoomState>()((set) => ({
       timeLimit: s.timeLimit,
       breakout: s.breakout ?? emptyBreakout(),
       lobbyWaiting: s.lobbyWaiting,
+      lobbyWait: null,
     });
   },
   setDenied: (reason, connection = 'denied') => {
-    set({ deniedReason: reason, connection });
+    set({ deniedReason: reason, connection, lobbyWait: null });
   },
   setEnded: (reason) => {
-    set({ endedReason: reason, connection: 'ended' });
+    set({ endedReason: reason, connection: 'ended', lobbyWait: null });
   },
   applyRoomFlags: (f) => {
     set((s) => ({
@@ -174,6 +187,9 @@ export const roomStore = createStore<RoomState>()((set) => ({
   },
   setLobbyList: (lobbyWaiting) => {
     set({ lobbyWaiting });
+  },
+  setLobbyWait: (lobbyWait) => {
+    set({ lobbyWait, connection: 'lobby', resumeCause: null, reconnectAfterMs: null });
   },
   setTimeLimit: (timeLimit) => {
     set({ timeLimit });

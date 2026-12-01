@@ -4,6 +4,7 @@ import { useStore } from 'zustand';
 import { AnnotateTileOverlay, useAnnotateTileMenuItems } from '../../features/annotate'; // P5-T08
 import { CaptionsConsentDialog, CaptionsPanel, CaptionsStartDialog, useCaptionsMoreSlot } from '../../features/captions'; // P5-T13
 import { GeoConsentDialog, GeoLocationCards, useGeoTileMenuItems } from '../../features/geo'; // P5-T25
+import { LobbyButton, LobbyPanel, WaitingScreen, useAdmissionNotice } from '../../features/lobby'; // P5-T12
 import { DockVisibility, Dock, PushToTalk, type MoreMenuSlot } from '../../features/instrumenta';
 import { LimenHeader } from '../../features/limen';
 import { EndState, ModerationControls, ModerationDialogs, Notices, renderParticipantActions, useHasEndState, useTileMenuItems } from '../../features/moderation';
@@ -24,7 +25,6 @@ import { uiStore } from '../../store/uiStore';
 import { Button } from '../../ui/Button';
 import { announce } from '../../ui/announcer';
 import { LinkIcon, MessageSquareIcon, PencilIcon, RecordIcon, SettingsIcon, WifiIcon, XIcon } from '../../ui/icons';
-import { Spinner } from '../../ui/Spinner';
 import type { JoinParams } from '../joinParams';
 import { navigate } from '../navigation';
 import { getMediaUnlock, getRecording, getRoomSession, loadEditorSession, services, setLeaveGuard } from '../services';
@@ -85,6 +85,8 @@ export function Room({ request }: RoomProps) {
     main.current?.focus();
     announce(t('You joined the room', { ns: 'toasts' }));
   }, [connection, t]);
+
+  useAdmissionNotice(request.roomId); // P5-T12: a sound and the tab title when a waiting participant is let in while the tab is in the background
 
   const moderationItems = useTileMenuItems();
   const viewItems = useTileViewMenuItems();
@@ -193,11 +195,13 @@ export function Room({ request }: RoomProps) {
 
   // P4-T17: denial / kick / room-closed screens replace the room
   if (hasEndState) return <EndState />;
-  if (connection === 'lobby') return <LobbyWait />;
+  if (connection === 'lobby') return <WaitingScreen slug={request.roomId} />; // P5-T12
 
   return (
     <div className="ae-room" data-connection={connection}>
       <LimenHeader slug={request.roomId}>
+        {/* P5-T12: the lobby panel and the count of who waits (presenter level) */}
+        <LobbyButton />
         <ModerationControls />
       </LimenHeader>
       <main id="main" ref={main} tabIndex={-1} className="ae-room__spatium" aria-label={t('Participants')}>
@@ -251,6 +255,8 @@ export function Room({ request }: RoomProps) {
       <CaptionsStartDialog />
       <CaptionsConsentDialog />
       <RoomPanels />
+      {/* P5-T12 */}
+      <LobbyPanel />
       {/* P5-T09 */}
       <ShareVideoDialog />
       {/* P5-T10: the polls panel (a modal opened from the More menu) and the notice of a poll started by somebody else */}
@@ -267,35 +273,5 @@ export function Room({ request }: RoomProps) {
         }}
       />
     </div>
-  );
-}
-
-/** The lobby: the host has to let the participant in. Leaving is always possible. */
-function LobbyWait() {
-  const { t } = useI18n();
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
-  return (
-    <main id="main" className="ae-room-wait">
-      <h1 ref={heading} tabIndex={-1} className="ae-room-wait__title">
-        {t('Waiting for the host', { ns: 'dialogs' })}
-      </h1>
-      <p className="ae-room-wait__body" role="status">
-        <Spinner /> {t('The host will let you in shortly. Keep this page open.', { ns: 'dialogs' })}
-      </p>
-      <div className="ae-room-wait__actions">
-        <Button
-          variant="secondary"
-          onClick={() => {
-            services.room.leave();
-            navigate('/');
-          }}
-        >
-          {t('Leave', { ns: 'buttons' })}
-        </Button>
-      </div>
-    </main>
   );
 }
