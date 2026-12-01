@@ -6,8 +6,9 @@
 // This file is the only place where concrete types are wired together ([01] 2.5). The start
 // order is the contract of P1-T21: config -> logger -> keyring -> auth -> turn -> api -> web
 // -> http. The room manager is built in newApp (P2-T27, rooms.go) and REST reads it through
-// roomDirectory; the WebSocket signaling is wired by P2-T26, until then /ws is not registered
-// (a plain 404) and nobody can join, so the manager stays empty.
+// roomDirectory; the WebSocket signaling (GET /ws, P2-T26, ws.go) runs on the same manager and the shutdown
+// order (shutdown.go) is: signaling stops accepting, the hubs close their peers, the remaining connections and the
+// dispatcher are closed, then the HTTP drain, the webhook flush and the closers.
 package main
 
 import (
@@ -152,6 +153,22 @@ type hooks struct {
 	// GIFTransport replaces the transport of the KLIPY client (P3-T13); tests route it to a fake
 	// upstream. main() never sets it: the host of KLIPY is fixed in internal/gif.
 	GIFTransport http.RoundTripper
+	// Clock is the clock of the rooms and of the signaling: the hub timers, the reaper, the session grace and heartbeat,
+	// the limiter of password guesses (P2-T26). nil (production) is the real clock; tests inject a room.FakeClock to
+	// step through the shutdown flush and the resume grace.
+	Clock room.Clock
+	// Now replaces time.Now where the shutdown measures its own elapsed time (the budget left to the HTTP drain and to the
+	// webhook flush); nil is the real clock. AfterRealtime runs in the shutdown goroutine once the hubs, the signaling
+	// handler and the dispatcher have stopped and before the HTTP drain; tests hold the window open there. main() sets neither.
+	Now           func() time.Time
+	AfterRealtime func()
+}
+
+func (h hooks) now() time.Time {
+	if h.Now != nil {
+		return h.Now()
+	}
+	return time.Now()
 }
 
 func (h hooks) after(d time.Duration) <-chan time.Time {
@@ -307,15 +324,23 @@ run:
 		if h.OnDraining != nil {
 			h.OnDraining()
 		}
-		shutdownStart := time.Now()
-		// P2-T26: the room manager is told to shut down here (hubs notify their peers
-		// and close the sockets) before the HTTP drain, with its own 6 s budget. The
-		// webhook flush below must stay AFTER the hubs: they publish the last PeerLeft
-		// (server_shutdown) events while they close.
+		shutdownStart := h.now()
+		// [01] 3.9 / shutdown.go: the hubs tell their peers and close the sockets (4010) and publish the last PeerLeft
+		// (server_shutdown), then the handler closes the connections that are in no room and the dispatcher stops,
+		// all within hubDrainBudget (6 s of 10). The webhook flush below stays AFTER the hubs: they publish the last
+		// events while they close. A hub that does not finish is abandoned and logged, never waited for.
+		a.stopRealtime(context.WithoutCancel(ctx), hubDrainBudget(total), logger)
+		if h.AfterRealtime != nil {
+			h.AfterRealtime()
+		}
 		// The metrics listener stops in parallel with the HTTP drain, so that the two
 		// budgets do not add up beyond server.shutdown_timeout.
 		mcancel()
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), httpDrainBudget(total))
+		// The drain has what is left of the 9/10 mark (the hubs came first): never more than the 9 s of [01] 3.9
+		// in all, so that the flush and the closers fit before the hard exit.
+		drain := httpDrainLeft(total, h.now().Sub(shutdownStart))
+		logger.Info("http drain", slog.Duration("budget", drain))
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drain)
 		defer cancel()
 		if err := a.server.Shutdown(sctx); err != nil {
 			logger.Warn("http drain incomplete: connections were closed", slog.String("error", err.Error()))
@@ -332,7 +357,7 @@ run:
 		// last, bounded chance (3 s, ending by the 9/10 mark of the shutdown); what is left is
 		// dropped and counted. The dispatcher itself is closed by the closers.
 		if a.webhook != nil {
-			fctx, fcancel := flushContext(context.WithoutCancel(ctx), total, time.Since(shutdownStart))
+			fctx, fcancel := flushContext(context.WithoutCancel(ctx), total, h.now().Sub(shutdownStart))
 			if err := a.webhook.Flush(fctx); err != nil {
 				logger.Warn("webhook flush incomplete: the remaining deliveries are dropped")
 			}
@@ -386,8 +411,8 @@ func reloadConfig(ctx context.Context, live *config.Live, logger *slog.Logger) {
 // app is the wired application.
 type app struct {
 	server *httpserver.Server
-	// draining is raised when the shutdown starts. It is read by /readyz and by the
-	// connect-token mint, and will be by the /ws upgrade (P2-T26).
+	// draining is raised when the shutdown starts. It is read by /readyz, by the connect-token mint and by the
+	// /ws upgrade (503 with Retry-After: 2).
 	draining atomic.Bool
 
 	metrics     *observability.Metrics
@@ -417,6 +442,25 @@ type app struct {
 	// during the shutdown and closed by the closers.
 	webhook *webhook.Dispatcher
 
+	// clock is the clock of the rooms and of the signaling (hooks.Clock); nil is the real clock.
+	clock room.Clock
+	// ice issues the ICE servers with ephemeral TURN credentials: REST, session.welcome, room.joined, session.ice_refresh.
+	ice *turn.Issuer
+	// roomPool is the bcrypt pool of the room lock and of the passwords of joins; roomAttempts the limiter of
+	// password guesses by address and room. Both feed room.Deps (rooms.go); nil would make the rooms refuse.
+	roomPool     *auth.BcryptWorkerPool
+	roomAttempts *auth.AttemptLimiter
+	// access is the compiled access policy (access.*), read at start-up.
+	access *auth.AccessPolicy
+	// facts holds the profile of the peer whose PeerJoined event is being delivered (facts.go).
+	facts *joinFacts
+	// ws is the WebSocket signaling (ws.go); nil only while newApp is failing.
+	ws *wsStack
+	// stopOnce makes stopRealtime (shutdown.go) run once; realtimeStarted is raised as it starts, so that the closers
+	// (which run when run() returns, on a second signal or at the hard exit too) never wait for a shutdown that is in progress.
+	stopOnce        sync.Once
+	realtimeStarted atomic.Bool
+
 	closers []func()
 	once    sync.Once
 }
@@ -435,7 +479,7 @@ func (a *app) close() {
 func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.Logger, roomKey []byte, h hooks) (_ *app, err error) {
 	passwordCost := h.PasswordCost
 	cfg := live.Config()
-	a := &app{metrics: observability.New()}
+	a := &app{metrics: observability.New(), clock: h.Clock, facts: newJoinFacts()}
 	a.closers = append(a.closers, h.Closers...)
 	defer func() {
 		if err != nil {
@@ -484,6 +528,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		a.metrics.EventSinkDropped(name)
 		logger.Error("event sink panicked: event dropped", slog.String("sink", name), slog.Any("panic", recovered))
 	}, sinks...)
+	a.events.held = a.facts // the consumers read the profile of a joining peer from the event being delivered
 
 	// 3. keyring.
 	kr, err := auth.NewKeyring(cfg.Auth.Secret)
@@ -520,12 +565,34 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	if err != nil {
 		return nil, fmt.Errorf("auth: service tokens: %w", err)
 	}
+	// 5. turn. Built before the manager: room.joined carries the ICE servers.
+	a.ice = turn.NewIssuer(turn.LiveSource(live), turn.WithOnIssued(a.metrics.TURNCredentialsIssued))
+	ice := a.ice
+
+	// The collaborators of the hubs (P2-T26): the compiled access policy, the bcrypt pool of the room lock (its own
+	// pool: a burst of host logins must not starve the joins) and the limiter of password guesses by address and room,
+	// on the clock of the rooms. Created before the manager, so that they are closed after it (closers run in reverse).
+	if a.access, err = auth.NewAccessPolicy(cfg.Access); err != nil {
+		return nil, fmt.Errorf("auth: access policy: %w", err)
+	}
+	roomCost := roomPasswordCost
+	if passwordCost > 0 {
+		roomCost = passwordCost
+	}
+	a.roomPool = auth.NewBcryptWorkerPool(rctx, auth.WithPoolCost(roomCost))
+	a.closers = append(a.closers, a.roomPool.Close)
+	var limiterOpts []auth.LimiterOption
+	if a.clock != nil {
+		limiterOpts = append(limiterOpts, auth.WithLimiterClock(a.clock))
+	}
+	a.roomAttempts = auth.NewAttemptLimiter(limiterOpts...)
+
 	// The room manager (P2-T27). Built here, after its collaborators, and closed before
 	// them (closers run in reverse): the hubs publish their last events while they stop.
 	if err = a.startAI(rctx, live, logger); err != nil { // P3-T12: before the manager, whose hubs call the runner
 		return nil, err
 	}
-	a.startRooms(rctx, logger, svcTokens)
+	a.startRooms(rctx, logger, cfg, svcTokens)
 	a.watchAI(rctx, live, logger)
 	dir := roomDirectory{m: a.rooms}
 	a.roomSession = api.NewRoomSession(svcTokens, dir)
@@ -533,9 +600,6 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	// doors to the same host accounts share the budget of an address and user name.
 	attempts := auth.NewAttemptLimiter()
 	icetestAllow := newIcetestAllow(kr)
-
-	// 5. turn.
-	ice := turn.NewIssuer(turn.LiveSource(live), turn.WithOnIssued(a.metrics.TURNCredentialsIssued))
 
 	// 6. web. Built before the router: it is the catch-all and the shell of the pages.
 	webHandler := web.New(web.Options{FS: h.WebFS, Config: live.Config, DevDir: web.DevDirFromEnv(envLookup(env))})
@@ -554,6 +618,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 		serviceMW = limiter.Class("service_tokens", rates.ServiceTokens)
 		apiMW     = limiter.Class("api", rates.API, middleware.WithKeyName(api.KeyNameOf))
 		gifMW     = limiter.Class("gif", rates.GIF)
+		wsMW      = limiter.Class("ws_upgrade", rates.WSUpgrade)
 		// Slack/Mattermost: one shared per-IP table. Slack calls from a handful of addresses, so
 		// the bucket is in effect shared by all the Slack traffic: to be revisited with a key
 		// per team (P2-T25) when it matters.
@@ -682,8 +747,18 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	}); err != nil {
 		return nil, fmt.Errorf("api: page helpers: %w", err)
 	}
-	// /ws (P2-T26): the signaling handler is mounted here, outside the rate classes of
-	// the REST groups and behind the same draining flag.
+	// /ws (P2-T26): the signaling handler is mounted here, outside the rate classes of the REST groups, with its own
+	// `ws_upgrade` class, and behind the same draining flag. A failure aborts the start: a server without signaling
+	// that still answers /healthz is worse than a crash.
+	if err = a.mountWS(rctx, live, logger, rt, tickets, wsMW); err != nil {
+		return nil, err
+	}
+	a.closers = append(a.closers, func() { // for the failure paths: stopRealtime orders manager, handler and dispatcher itself
+		if a.realtimeStarted.Load() {
+			return // the shutdown is already running (or done): a forced exit must not wait for it
+		}
+		a.stopRealtime(context.WithoutCancel(rctx), roomsCloseBudget, logger)
+	})
 
 	// 8. http: the global chain ([01] 4.5, 4.6). RequestID, RealIP, AccessLog and Recover are
 	// built by httpserver.New; these come inside them, IP allow-list first.
@@ -710,7 +785,7 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	if err != nil {
 		return nil, fmt.Errorf("http: cors: %w", err)
 	}
-	chain := append([]func(http.Handler) http.Handler{ipAllow, secHeaders, embedHeaders, cors},
+	chain := append([]func(http.Handler) http.Handler{ipAllow, secHeaders, embedHeaders, cors, a.drainingStatus},
 		maintenanceChain(cfg, logger, webHandler.ServeMaintenance)...) // P6-T11: server.maintenance
 	opts := []httpserver.Option{httpserver.WithMiddleware(chain...)}
 	if h.BodyReadTimeout > 0 {
