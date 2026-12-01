@@ -90,6 +90,11 @@ export interface DocumentPipOptions {
   embedded?: () => boolean;
   width?: number;
   height?: number;
+  /**
+   * Makes the root of the floating window follow the theme of the page and returns the function that stops following (called when the window
+   * closes). Without it only `data-theme` is copied once, which loses the colours a theme sets.
+   */
+  followTheme?: (root: HTMLElement) => () => void;
 }
 
 export type DocumentPipFailure = 'unsupported' | 'embedded' | 'denied' | 'failed' | 'cancelled';
@@ -106,6 +111,7 @@ export class DocumentPip {
   private readonly isEmbedded: () => boolean;
   private pip: Window | null = null;
   private container: HTMLElement | null = null;
+  private stopTheme: (() => void) | null = null;
   private pending: Promise<DocumentPipResult> | null = null;
   private generation = 0;
   private readonly listeners = new Set<() => void>();
@@ -171,14 +177,18 @@ export class DocumentPip {
         return { ok: false, reason: 'cancelled' };
       }
       this.copyStyles(pip);
-      const theme = this.win.document.documentElement.getAttribute('data-theme');
-      if (theme !== null) pip.document.documentElement.setAttribute('data-theme', theme);
       const container = pip.document.createElement('div');
       container.setAttribute('data-doc-pip', '');
       pip.document.body.appendChild(container);
       pip.addEventListener('pagehide', this.onPageHide);
       this.pip = pip;
       this.container = container;
+      if (this.opts.followTheme !== undefined) {
+        this.stopTheme = this.opts.followTheme(pip.document.documentElement);
+      } else {
+        const theme = this.win.document.documentElement.getAttribute('data-theme');
+        if (theme !== null) pip.document.documentElement.setAttribute('data-theme', theme);
+      }
       this.emit();
       return { ok: true };
     } catch (error: unknown) {
@@ -213,6 +223,8 @@ export class DocumentPip {
     pip.removeEventListener('pagehide', this.onPageHide);
     this.pip = null;
     this.container = null;
+    this.stopTheme?.();
+    this.stopTheme = null;
     this.emit();
     return pip;
   }

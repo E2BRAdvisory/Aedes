@@ -90,6 +90,8 @@ import { analyzePollDraft, pollLimitsOf, type DraftAnalysis, type OptionAnalysis
 import type { LobbyChangedResult, LobbyCountResult } from '../core/signaling/protocol.gen'; // P5-T12
 import type { VideoFps as CoreVideoFps, VideoQuality as CoreVideoQuality } from '../core/media/constraints'; // P5-T22
 import type { VideoQuality as SettingsVideoQuality } from '../store/settingsStore'; // P5-T22
+import { followTheme } from './themes'; // P5-T24
+import { presetOf, presetUrl, presetId, ROOM_BACKGROUND_PRESETS, RoomBackgroundStore, type AddResult as RoomBackgroundAddResult, type ImageSummary as RoomBackgroundUpload } from '../core/media/roomBackground'; // P5-T24
 
 // ---- P4-T06: entry pages -------------------------------------------------------------------------------------------
 
@@ -480,7 +482,7 @@ function defaultMediaTools(): MediaTools {
       isActive: (v) => isVideoInPip(v),
       toggle: (v) => toggleVideoPip(v),
     },
-    documentPip: new DocumentPip(),
+    documentPip: new DocumentPip({ followTheme: (root) => followTheme(root) }), // P5-T24: the floating window keeps the theme of the page
     wakeLock: new WakeLockController(),
     fullscreen: {
       isSupported: (el) => isFullscreenSupported(el),
@@ -3878,3 +3880,112 @@ function makeSettingsCommands(client: Pick<SignalingClient, 'request'>, media: P
   };
 }
 // ---- end P5-T22 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T24: room background (features/settings/RoomBackground draws the picker, features/settings/RoomBackgroundLayer the wallpaper) ------
+
+export type { RoomBackgroundAddResult, RoomBackgroundUpload };
+
+/** A picture the page can show: `release` frees the object URL of an upload (a preset has nothing to free). */
+export interface RoomBackgroundPicture {
+  url: string;
+  release(): void;
+}
+
+/** What the room background UI needs. Ids: `preset-<name>` for the six presets, `bg-<uuid>` for an upload of this browser. */
+export interface RoomBackgroundApi {
+  /** Ids of the presets, in the order they are offered. */
+  readonly presets: readonly string[];
+  /** The browser has IndexedDB: uploads and the per-room choice can work. Presets and the global choice never need it. */
+  readonly canStore: boolean;
+  /** The uploads, newest first; empty when storage is unavailable. Never rejects. */
+  list(): Promise<RoomBackgroundUpload[]>;
+  /** Validates, resizes (1920 px) and stores a file of up to 25 MB. Never rejects. */
+  add(file: File): Promise<RoomBackgroundAddResult>;
+  /** Deletes an upload and the per-room choices that name it. */
+  remove(id: string): Promise<void>;
+  /** The picture of an id, or `null` (unknown id, an upload that is gone or corrupt). */
+  open(id: string): Promise<RoomBackgroundPicture | null>;
+  /** The id remembered for a room, or `null`. */
+  roomImage(roomId: string): Promise<string | null>;
+  /** Remembers an id for a room (`null` forgets it). False when it could not be saved. */
+  setRoomImage(roomId: string, id: string | null): Promise<boolean>;
+  /** Called after an upload, a removal or a per-room change (also from another part of the page). */
+  subscribe(listener: () => void): () => void;
+}
+
+export interface RoomBackgroundDeps {
+  store: Pick<RoomBackgroundStore, 'available' | 'add' | 'list' | 'load' | 'remove' | 'getRoomImage' | 'setRoomImage'>;
+  /** Test seams (default: the object URL API of the browser). */
+  createObjectURL?: (blob: Blob) => string;
+  revokeObjectURL?: (url: string) => void;
+}
+
+export function createRoomBackground(deps: RoomBackgroundDeps): RoomBackgroundApi {
+  const { store } = deps;
+  const listeners = new Set<() => void>();
+  const changed = (): void => {
+    for (const l of [...listeners]) l();
+  };
+  const makeUrl = deps.createObjectURL ?? ((blob: Blob) => URL.createObjectURL(blob));
+  const freeUrl = deps.revokeObjectURL ?? ((url: string) => { URL.revokeObjectURL(url); });
+  return {
+    presets: ROOM_BACKGROUND_PRESETS.map(presetId),
+    canStore: store.available,
+    list: () => store.list().catch(() => []),
+    async add(file) {
+      const result = await store.add(file);
+      if (result.ok) changed();
+      return result;
+    },
+    async remove(id) {
+      await store.remove(id);
+      changed();
+    },
+    async open(id) {
+      const preset = presetOf(id);
+      if (preset !== null) return { url: presetUrl(preset), release: () => undefined };
+      const blob = await store.load(id);
+      if (blob === null) return null;
+      const url = makeUrl(blob);
+      let released = false;
+      return {
+        url,
+        release: () => {
+          if (released) return;
+          released = true;
+          freeUrl(url);
+        },
+      };
+    },
+    roomImage: (roomId) => store.getRoomImage(roomId),
+    async setRoomImage(roomId, id) {
+      const saved = await store.setRoomImage(roomId, id);
+      if (saved) changed();
+      return saved;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+let roomBackgroundApi: RoomBackgroundApi | null = null;
+
+/** The room background of this browser; built on first use (IndexedDB is not touched until an upload, a removal or a per-room read). */
+export function getRoomBackground(): RoomBackgroundApi {
+  roomBackgroundApi ??= createRoomBackground({
+    store: new RoomBackgroundStore({ idb: typeof indexedDB === 'undefined' ? undefined : indexedDB, codec: createBrowserImageCodec(), newId: () => crypto.randomUUID(), now: () => Date.now() }),
+  });
+  return roomBackgroundApi;
+}
+
+/** Injection point (and test seam). Returns the previous API (or `null` when none was built yet); `null` makes the next `getRoomBackground` build the real one. */
+export function setRoomBackground(api: RoomBackgroundApi | null): RoomBackgroundApi | null {
+  const previous = roomBackgroundApi;
+  roomBackgroundApi = api;
+  return previous;
+}
+// ---- end P5-T24 ----------------------------------------------------------------------------------------------------

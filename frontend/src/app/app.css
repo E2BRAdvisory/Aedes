@@ -141,6 +141,8 @@
 
 /* Room page: Limen / Spatium / Instrumenta / Tabularium */
 .ae-room {
+  position: relative;
+  isolation: isolate; /* P5-T24: the wallpaper (z-index -1) stays inside the room, behind its zones */
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: var(--header-height) 1fr var(--dock-height);

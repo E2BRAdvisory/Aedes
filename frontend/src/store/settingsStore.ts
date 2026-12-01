@@ -68,7 +68,8 @@ export function isRecord(v: unknown): v is Record<string, unknown> {
 // Schema
 // ---------------------------------------------------------------------------------------------------------------
 
-export type Theme = 'dark' | 'light' | 'custom';
+/** `preset`: a theme the server offers (`GET /themes`), named by `themePreset`. */
+export type Theme = 'dark' | 'light' | 'custom' | 'preset';
 export type ParticipantView = 'auto' | 'grid' | 'speaker' | 'sidebar';
 export type AspectRatio = '16:9' | '4:3' | '1:1' | '9:16';
 export type BarPosition = 'bottom' | 'top';
@@ -90,6 +91,10 @@ export interface DeviceSelection {
 export interface Settings {
   theme: Theme;
   customAccent: string | null; // #rgb or #rrggbb, only meaningful with theme 'custom'
+  /** P5-T24: name of the server theme, only meaningful with theme 'preset' (`[A-Za-z0-9_-]{1,32}`). */
+  themePreset: string | null;
+  /** P5-T24: the user picked a theme once; until then the server's default theme (`themes.default`) applies. */
+  themeChosen: boolean;
   language: string | null; // per-browser override; null = auto-detect
   displayName: string; // prejoin profile name (the server validates again)
   participantView: ParticipantView;
@@ -177,6 +182,8 @@ const deviceSelection: Validator<DeviceSelection> = (v) => {
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   theme: 'dark',
   customAccent: null,
+  themePreset: null,
+  themeChosen: false,
   language: null,
   displayName: '',
   participantView: 'auto',
@@ -207,8 +214,10 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
 });
 
 const VALIDATORS: { [K in SettingKey]: Validator<Settings[K]> } = {
-  theme: oneOf('dark', 'light', 'custom'),
+  theme: oneOf('dark', 'light', 'custom', 'preset'),
   customAccent: nullableString(7, /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/),
+  themePreset: nullableString(32, /^[A-Za-z0-9_-]{1,32}$/),
+  themeChosen: bool,
   language: nullableString(35, /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/),
   displayName: plainString(64),
   participantView: oneOf('auto', 'grid', 'speaker', 'sidebar'),

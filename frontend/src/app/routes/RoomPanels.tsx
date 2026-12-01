@@ -1,6 +1,8 @@
+import { useMemo } from 'react';
 import { useStore } from 'zustand';
 
 import { SettingsDialog } from '../../features/settings'; // P5-T22
+import { useStylingTab } from '../../features/settings/stylingTab'; // P5-T24
 import { NetworkPanel } from '../../features/network/NetworkPanel';
 import { RecordingControls } from '../../features/recording';
 import { useI18n } from '../../i18n/react';
@@ -24,10 +26,12 @@ export function RoomPanels() {
   const { t } = useI18n();
   const panels = useStore(uiStore, (s) => s.panels);
   const closeLabel = t('Close', { ns: 'buttons' });
+  const stylingTab = useStylingTab(); // P5-T24
+  const extraTabs = useMemo(() => [stylingTab], [stylingTab]); // P5-T24
   return (
     <>
-      {/* P5-T22: the settings are tabs; P5-T24 passes its Styling tab as `extraTabs` */}
-      <SettingsDialog open={panels.includes(PANEL_SETTINGS)} onClose={close(PANEL_SETTINGS)} />
+      {/* P5-T22: the settings are tabs; P5-T24 passes its Styling tab (themes and the room background) as `extraTabs` */}
+      <SettingsDialog open={panels.includes(PANEL_SETTINGS)} onClose={close(PANEL_SETTINGS)} extraTabs={extraTabs} />
       <Dialog open={panels.includes(PANEL_NETWORK)} onClose={close(PANEL_NETWORK)} title={t('Network', { ns: 'dialogs' })} closeLabel={closeLabel} size="lg">
         <NetworkPanel open />
       </Dialog>

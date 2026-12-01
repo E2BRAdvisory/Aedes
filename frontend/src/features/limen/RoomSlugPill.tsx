@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
+import { useButtonFlag } from '../../app/features'; // P5-T24
 import { clavisService } from '../../app/services';
 import { useI18n } from '../../i18n/react';
 import { announce } from '../../ui/announcer';
@@ -31,6 +32,8 @@ export function RoomSlugPill({ slug, inviteSlug }: RoomSlugPillProps) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(true);
   const panelId = useId();
+  // P5-T24: `buttons.main.share_room: false` leaves the slug as plain text, without the copy control
+  const shareAllowed = useButtonFlag('main', 'share_room');
 
   useEffect(() => {
     alive.current = true;
@@ -90,6 +93,15 @@ export function RoomSlugPill({ slug, inviteSlug }: RoomSlugPillProps) {
       setCopied(false);
     }, COPIED_MS);
   };
+
+  if (!shareAllowed)
+    return (
+      <span className="ae-limen__slugwrap">
+        <span className="ae-limen__slug ae-limen__slug--static">
+          <span className="ae-limen__slugtext">{slug}</span>
+        </span>
+      </span>
+    );
 
   return (
     <span

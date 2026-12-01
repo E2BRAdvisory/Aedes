@@ -1,0 +1,27 @@
+/*
+ * Wallpaper of the room. Tokens only. The layer fills the room element, which isolates its stacking context, and sits at the very back:
+ * below the zones, above the canvas colour. The dimming is the canvas colour over the picture, so text on the zones keeps its contrast
+ * whatever the picture shows.
+ */
+.rbg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.rbg__image {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+
+.rbg__dim {
+  position: absolute;
+  inset: 0;
+  background-color: var(--bg-canvas);
+  opacity: var(--rbg-dim, 0.4);
+}

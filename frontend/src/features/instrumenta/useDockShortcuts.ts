@@ -52,6 +52,7 @@ export function useDockShortcuts({ buttons = {}, extra, askLeave }: DockShortcut
   const camOn = buttons['cam'] !== false;
   const screenOn = buttons['screen'] !== false && support.screen;
   const handOn = buttons['hand'] !== false;
+  const chatOn = buttons['chat'] !== false;
 
   return useMemo<ShortcutHandlers>(() => {
     const out: Record<string, ShortcutHandlers[string]> = { ...extra };
@@ -90,11 +91,13 @@ export function useDockShortcuts({ buttons = {}, extra, askLeave }: DockShortcut
         });
       };
     }
-    out['chat'] = () => {
-      const ui = uiStore.getState();
-      if (ui.tabularium.open && ui.tabularium.tab === 'chat') ui.closeTabularium();
-      else ui.openTabularium('chat');
-    };
+    // P5-T24: the chat button flag also switches the shortcut off
+    if (chatOn)
+      out['chat'] = () => {
+        const ui = uiStore.getState();
+        if (ui.tabularium.open && ui.tabularium.tab === 'chat') ui.closeTabularium();
+        else ui.openTabularium('chat');
+      };
     return out;
-  }, [extra, askLeave, micOn, camOn, screenOn, handOn]);
+  }, [extra, askLeave, micOn, camOn, screenOn, handOn, chatOn]);
 }

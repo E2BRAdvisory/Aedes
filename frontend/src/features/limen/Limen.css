@@ -192,6 +192,13 @@
   background-color: var(--bg-surface-hover);
 }
 
+/* the slug without the copy control (the operator switched `main.share_room` off): text, not a button */
+.ae-limen__slug--static,
+.ae-limen__slug--static:hover {
+  background-color: var(--bg-canvas);
+  cursor: default;
+}
+
 .ae-limen__slug:focus-visible,
 .ae-ice__chip:focus-visible,
 .ae-ice__retry:focus-visible,

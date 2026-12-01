@@ -1,0 +1,178 @@
+@import '../../ui/base.css';
+
+/* Theme settings: tokens only. The swatches preview a theme's palette through custom properties set from data. */
+.sty {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+.sty__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.sty__hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.sty__group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.sty__legend {
+  padding: 0;
+  margin-block-end: 0.5rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.sty__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  gap: 0.5rem;
+}
+
+.sty__card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-inline-size: 0;
+  padding: 0.375rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  cursor: pointer;
+}
+
+.sty__card[data-active='true'] {
+  border-color: var(--border-active);
+  background-color: var(--accent-primary-bg);
+}
+
+.sty__card:has(input:focus-visible) {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+
+.sty__card input {
+  position: absolute;
+  inset-block-start: 0.5rem;
+  inset-inline-start: 0.5rem;
+  margin: 0;
+  accent-color: var(--accent-primary);
+}
+
+.sty__swatch {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--sty-canvas, var(--bg-canvas));
+}
+
+.sty__swatch-surface {
+  position: absolute;
+  inset-block: 30% 12%;
+  inset-inline: 12% 40%;
+  border-radius: var(--radius-sm);
+  background-color: var(--sty-surface, var(--bg-surface));
+}
+
+.sty__swatch-text {
+  position: absolute;
+  inset-block: 14% auto;
+  inset-inline: 12% 55%;
+  block-size: 8%;
+  border-radius: var(--radius-pill);
+  background-color: var(--sty-text, var(--text-primary));
+}
+
+.sty__swatch-accent {
+  position: absolute;
+  inset-block: auto 12%;
+  inset-inline: auto 12%;
+  inline-size: 22%;
+  block-size: 22%;
+  border-radius: var(--radius-pill);
+  background-color: var(--sty-accent, var(--accent-primary));
+}
+
+.sty__name {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sty__custom {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.sty__field {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.sty__inputs {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.sty__picker {
+  inline-size: var(--ae-control-md, 2.5rem);
+  block-size: var(--ae-control-md, 2.5rem);
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  cursor: pointer;
+}
+
+.sty__text {
+  inline-size: 9ch;
+  padding-block: 0.5rem;
+  padding-inline: 0.625rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+}
+
+.sty__text[aria-invalid='true'] {
+  border-color: var(--accent-danger);
+}
+
+.sty__picker:focus-visible,
+.sty__text:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: var(--ae-focus-offset);
+}
+
+.sty__error {
+  margin: 0;
+  color: var(--accent-danger);
+  font-size: 0.8125rem;
+}
+
+.sty__actions {
+  display: flex;
+}
+

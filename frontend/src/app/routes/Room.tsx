@@ -10,6 +10,7 @@ import { DockVisibility, Dock, PushToTalk, type MoreMenuSlot } from '../../featu
 import { LimenHeader } from '../../features/limen';
 import { EndState, ModerationControls, ModerationDialogs, Notices, renderParticipantActions, useHasEndState, useTileMenuItems } from '../../features/moderation';
 import { RecordingNotice } from '../../features/recording';
+import { RoomBackgroundLayer } from '../../features/settings/RoomBackgroundLayer'; // P5-T24
 import { Spatium, composeTileMenuItems, useTileViewMenuItems } from '../../features/spatium';
 import { EditorPanel, LeaveSavePrompt, needsSavePrompt } from '../../features/editor';
 import { WhiteboardIcon, WhiteboardPanel, canControlWhiteboard, closeWhiteboardForAll, openWhiteboardForAll } from '../../features/whiteboard'; // P5-T06
@@ -27,6 +28,7 @@ import { Button } from '../../ui/Button';
 import { announce } from '../../ui/announcer';
 import { LinkIcon, MessageSquareIcon, PencilIcon, RecordIcon, SettingsIcon, WifiIcon, XIcon } from '../../ui/icons';
 import type { JoinParams } from '../joinParams';
+import { controlMap, filterHandlers, gateTileMenu, useButtonFlags } from '../features'; // P5-T24
 import { navigate } from '../navigation';
 import { getMediaUnlock, getRecording, getRoomSession, loadEditorSession, services, setLeaveGuard } from '../services';
 import { PANEL_NETWORK, PANEL_RECORDING, PANEL_SETTINGS, RoomPanels } from './RoomPanels';
@@ -94,9 +96,12 @@ export function Room({ request }: RoomProps) {
   const annotateItems = useAnnotateTileMenuItems(); // P5-T08 (P5 tiles): "Annotate this screen" on a shared-screen tile
   const playerItems = usePlayerTileMenuItems(); // P5-T09 (P5 tiles): "Share a video with {{name}}…" on a camera tile
   const geoItems = useGeoTileMenuItems(); // P5-T25 (P5 tiles): "Request location" on the camera tile of another participant, presenter-level only
+  // P5-T24: the operator's button flags (`GET /buttons`) switch controls off; the dock, its shortcuts, the More menu and the tile menus read the same table
+  const buttonFlags = useButtonFlags();
+  const buttons = useMemo(() => controlMap(buttonFlags), [buttonFlags]);
   const tileMenuItems = useMemo(
-    () => composeTileMenuItems(moderationItems, viewItems, annotateItems, playerItems, geoItems /* P5 tiles: compose the new providers here */),
-    [moderationItems, viewItems, annotateItems, playerItems, geoItems],
+    () => gateTileMenu(composeTileMenuItems(moderationItems, viewItems, annotateItems, playerItems, geoItems /* P5 tiles: compose the new providers here */), buttonFlags),
+    [moderationItems, viewItems, annotateItems, playerItems, geoItems, buttonFlags],
   );
 
   const editorOpen = useStore(collabStore, (s) => s.editor.open);
@@ -137,7 +142,7 @@ export function Room({ request }: RoomProps) {
   );
 
   const shortcutExtra = useMemo(
-    () => ({
+    () => filterHandlers({
       settings: () => {
         open(PANEL_SETTINGS)();
       },
@@ -148,8 +153,8 @@ export function Room({ request }: RoomProps) {
         services.room.leave();
         if (!savePending.current) navigate('/');
       },
-    }),
-    [toggleEditor, canControlBoard, toggleWhiteboard],
+    }, buttonFlags),
+    [toggleEditor, canControlBoard, toggleWhiteboard, buttonFlags],
   );
 
   // the last holder of the shared document is asked to save it before leaving (`services.room.leave` asks the guard first)
@@ -208,6 +213,8 @@ export function Room({ request }: RoomProps) {
 
   return (
     <div className="ae-room" data-connection={connection}>
+      {/* P5-T24: the wallpaper, at the very back of the room (the room element isolates its stacking context) */}
+      <RoomBackgroundLayer roomId={request.roomId} />
       <LimenHeader slug={request.roomId}>
         {/* P5-T12: the lobby panel and the count of who waits (presenter level) */}
         <LobbyButton />
@@ -249,9 +256,9 @@ export function Room({ request }: RoomProps) {
         {/* P5 overlay: the other overlays mount here */}
       </main>
       <div className="ae-room__instrumenta">
-        <PushToTalk extra={shortcutExtra}>
+        <PushToTalk buttons={buttons} extra={shortcutExtra}>
           <DockVisibility>
-            <Dock slots={moreSlots} onLeft={onLeft} />
+            <Dock buttons={buttons} slots={moreSlots} onLeft={onLeft} />
           </DockVisibility>
         </PushToTalk>
       </div>

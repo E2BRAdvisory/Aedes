@@ -9,11 +9,14 @@ import { LiveAnnouncer } from '../ui/LiveRegion';
 import { ToastViewport } from '../ui/Toast';
 import { loadBrand } from './brand';
 import { Router } from './router';
+import { ThemeSync } from './ThemeSync'; // P5-T24
+import { buttonFlagsStore } from './features'; // P5-T24
 
 export function App() {
   const { t } = useI18n();
   useEffect(() => {
     void loadBrand();
+    void buttonFlagsStore.load(); // P5-T24: the operator's button flags (`GET /buttons`), before the room needs them
   }, []);
   return (
     <>
@@ -28,6 +31,7 @@ export function App() {
       >
         {t('Skip to content')}
       </a>
+      <ThemeSync /> {/* P5-T24 */}
       <Router />
       <LiveAnnouncer />
       <ToastViewport label={t('Notifications')} dismissLabel={t('Dismiss', { ns: 'buttons' })} />
