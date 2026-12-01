@@ -79,6 +79,7 @@ import { createLocate, type Locate } from '../core/collab/geo/locate'; // P5-T25
 import { CaptionsController, type CaptionsResult, type CaptionsView } from '../core/speech/captions'; // P5-T13
 import { captionLanguageOptions, matchCaptionLanguage, type CaptionLanguageOption } from '../core/speech/languages'; // P5-T13
 import { getSpeechEngine, resolveRecognizerCtor, type SpeechEngine } from '../core/speech/SpeechEngine'; // P5-T13
+import { VOICE_GROUPS, VOICE_LANGUAGES, VoiceCommandController, voiceLangOfTag, voicePhrases, type VoiceCommandId, type VoiceGroup, type VoiceLangId } from '../core/speech/voiceCommands'; // P5-T14
 import type { CaptionEngine } from '../core/signaling/protocol.gen'; // P5-T13
 import type { SessionClock } from '../core/webrtc/PeerSession'; // P5-T13
 import { ChatController, type ChatSendInput, type ChatSendResult } from '../core/webrtc/ChatController'; // P5-T01
@@ -2329,6 +2330,8 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       setCaptions(captions.api);
       const chat = buildChat({ bus, mux, client }); // P5-T01 (P5 life): after `bindStores` (the DataChannel frames reach the store as `dc.chat.*`)
       setChat(chat.api);
+      const voice = buildVoice(); // P5-T14 (P5 life): the voice commands share the tab's speech engine with the captions
+      setVoice(voice.api);
       const recording = buildRecording({ bus, client, ...(env.recording === undefined ? {} : { options: env.recording }) });
       setRecording(recording.api);
       for (const [role, track] of published) recording.api.onLocalTrack(role, track);
@@ -2354,6 +2357,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             polls.dispose(); // P5-T10
             captions.dispose(); // P5-T13: releases the tab's recogniser
             chat.dispose(); // P5-T01
+            voice.dispose(); // P5-T14: releases the commands' subscription of the recogniser
             files.dispose();
             stats.dispose();
             if (networkPanelSink === panel) registerNetworkPanel(null);
@@ -2368,6 +2372,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             if (pollsApi === polls.api) setPolls(null); // P5-T10
             if (captionsApi === captions.api) setCaptions(null); // P5-T13
             if (chatApi === chat.api) setChat(null); // P5-T01
+            if (voiceApi === voice.api) setVoice(null); // P5-T14
             if (connectivityAuth === auth) setConnectivityAuthorization(null);
             if (connectivityIce === ice) setConnectivityIceConfig(null);
             await saved;
@@ -3549,3 +3554,177 @@ function makeLobbyService(client: Pick<SignalingClient, 'request'>): LobbyServic
   };
 }
 // ---- end P5-T12 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T14: voice commands (the words and the matching are core/speech/voiceCommands.ts; the panel and the banner are features/voice) ------
+
+export type { VoiceBanner, VoiceBannerTone, VoiceCommandId, VoiceGroup, VoiceLangId, VoiceStatus, VoiceView } from '../core/speech/voiceCommands';
+
+export interface VoiceLanguageInfo {
+  id: VoiceLangId;
+  /** BCP-47 tag the recogniser is given. */
+  tag: string;
+  /** The language's own name (not translated: a person looks for it by how it is written in it). */
+  name: string;
+}
+
+export interface VoiceCommandHelp {
+  group: VoiceGroup;
+  commands: { id: VoiceCommandId; phrases: readonly string[] }[];
+}
+
+/**
+ * What the voice commands need from the user interface of the room: whether a command is offered now (button flags, server features,
+ * role, the state of what it acts on) and doing it. The room page registers it with `setVoiceActions` (features/voice `useVoiceActions`);
+ * without it nothing is offered and the commands are heard but never run.
+ */
+export interface VoiceActions {
+  available(id: VoiceCommandId): boolean;
+  run(id: VoiceCommandId): Promise<void> | void;
+}
+
+let voiceActions: VoiceActions | null = null;
+
+/** Injection point of the room page. Returns the previous actions; `null` removes them. */
+export function setVoiceActions(actions: VoiceActions | null): VoiceActions | null {
+  const previous = voiceActions;
+  voiceActions = actions;
+  return previous;
+}
+
+/** What the panel, the banner and the leave question call. The state is read from `collabStore.voice`. */
+export interface VoiceApi {
+  /** False for the inert default (outside a room visit). */
+  readonly active: boolean;
+  /** The browser has a speech recogniser. */
+  supported(): boolean;
+  /** Turns the listening on: call it from the user's click. */
+  enable(): void;
+  disable(): void;
+  setLanguage(lang: VoiceLangId): void;
+  confirmLeave(): void;
+  cancelLeave(): void;
+  dismissBanner(): void;
+}
+
+const INERT_VOICE: VoiceApi = {
+  active: false,
+  supported: () => false,
+  enable: () => undefined,
+  disable: () => undefined,
+  setLanguage: () => undefined,
+  confirmLeave: () => undefined,
+  cancelLeave: () => undefined,
+  dismissBanner: () => undefined,
+};
+
+let voiceApi: VoiceApi = INERT_VOICE;
+const voiceListeners = new Set<() => void>();
+
+export function getVoice(): VoiceApi {
+  return voiceApi;
+}
+
+/** Injection point (and test seam). Returns the previous API; `null` restores the inert one. */
+export function setVoice(api: VoiceApi | null): VoiceApi {
+  const previous = voiceApi;
+  voiceApi = api ?? INERT_VOICE;
+  if (voiceApi !== previous) for (const l of [...voiceListeners]) l();
+  return previous;
+}
+
+/** Calls `listener` when the engine is replaced (a visit starts or ends). For `useSyncExternalStore(subscribeVoiceEngine, getVoice)`. */
+export function subscribeVoiceEngine(listener: () => void): () => void {
+  voiceListeners.add(listener);
+  return () => {
+    voiceListeners.delete(listener);
+  };
+}
+
+/** The ten command languages. */
+export function voiceLanguages(): readonly VoiceLanguageInfo[] {
+  return VOICE_LANGUAGES;
+}
+
+/** The command language to start with for an interface language tag (`it-IT`...): the same one when it is among the ten, else English. */
+export function voiceLanguageFor(tag: string | null | undefined): VoiceLangId {
+  return voiceLangOfTag(tag) ?? 'en';
+}
+
+/** The phrases of one language by group, for the help list. */
+export function voiceHelp(lang: VoiceLangId): VoiceCommandHelp[] {
+  const table = voicePhrases(lang);
+  return VOICE_GROUPS.map((g) => ({ group: g.group, commands: g.ids.map((id) => ({ id, phrases: table[id] })) }));
+}
+
+export interface VoiceWiring {
+  /** Test seams. */
+  engine?: SpeechEngine;
+  clock?: SessionClock;
+}
+
+export interface VoiceHandle {
+  api: VoiceApi;
+  controller: VoiceCommandController;
+  /** Idempotent: releases the tab's recogniser, the timers and the listener of the microphone, and clears the state. */
+  dispose(): void;
+}
+
+/**
+ * Builds the voice commands for one room visit: the controller over the tab's shared speech engine, the microphone listener (the
+ * recogniser listens only while the microphone is on the air) and the state in `collabStore.voice`. The room wiring registers it
+ * with `setVoice(handle.api)` and calls `handle.dispose()` when the visit ends.
+ */
+export function buildVoice(wiring: VoiceWiring = {}): VoiceHandle {
+  const controller = new VoiceCommandController({
+    engine: wiring.engine ?? getSpeechEngine(),
+    ...(wiring.clock ? { clock: wiring.clock } : {}),
+    env: {
+      micOnAir: () => mediaStore.getState().local.mic.enabled,
+      // read at call time: the room page mounts and unmounts its actions on its own
+      available: (id) => voiceActions?.available(id) ?? false,
+      run: (id) => (voiceActions === null ? Promise.reject(new Error('voice actions are not mounted')) : voiceActions.run(id)),
+      defaultTag: () => settingsStore.getState().language ?? (typeof navigator === 'undefined' ? null : navigator.language),
+    },
+    sink: (view) => {
+      collabStore.getState().setVoiceView(view);
+    },
+  });
+  const offMic = mediaStore.subscribe((s, prev) => {
+    if (s.local.mic.enabled !== prev.local.mic.enabled) controller.micChanged();
+  });
+  const api: VoiceApi = {
+    active: true,
+    supported: () => controller.supported,
+    enable: () => {
+      controller.enable();
+    },
+    disable: () => {
+      controller.disable();
+    },
+    setLanguage: (lang) => {
+      controller.setLanguage(lang);
+    },
+    confirmLeave: () => {
+      controller.confirmLeave();
+    },
+    cancelLeave: () => {
+      controller.cancelLeave();
+    },
+    dismissBanner: () => {
+      controller.dismissBanner();
+    },
+  };
+  let disposed = false;
+  return {
+    api,
+    controller,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      offMic();
+      controller.dispose();
+      collabStore.getState().resetVoice();
+    },
+  };
+}
+// ---- end P5-T14 ----------------------------------------------------------------------------------------------------

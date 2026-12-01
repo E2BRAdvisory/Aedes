@@ -4,6 +4,7 @@ import type { TransferDirection, TransferState } from '../core/events/EventBus';
 import type { AnnotateInbound } from '../core/collab/annotations/types'; // P5-T08
 import { EPHEMERAL_TYPES } from './annotateTypes'; // P5-T08
 import type { CaptionCapture, CaptionConsent } from '../core/speech/captions'; // P5-T13
+import type { VoiceView } from '../core/speech/voiceCommands'; // P5-T14
 import type { CaptionEngine, PollView, WbMeta } from '../core/signaling/protocol.gen';
 
 export type PlayerKind = 'youtube' | 'video' | 'audio';
@@ -83,6 +84,8 @@ export interface CollabState {
   polls: PollView[];
   player: { open: boolean; url: string | null; kind: PlayerKind | null; openedBy: string | null; scope: PlayerScope };
   captions: CaptionsSlice;
+  /** P5-T14: the voice commands of this user (core/speech/voiceCommands.ts mirrors its view here). */
+  voice: VoiceView;
   files: { transfers: ReadonlyMap<string, TransferView> };
 
   applyWbMeta(meta: WbMeta): void;
@@ -109,6 +112,10 @@ export interface CollabState {
   clearCaptionLines(): void;
   /** Back to the initial caption state (leaving the room, disposing the controller). */
   resetCaptions(): void;
+  /** P5-T14: the controller publishes its whole view. */
+  setVoiceView(view: VoiceView): void;
+  /** P5-T14: back to the initial (off) voice state: leaving the room, disposing the controller. */
+  resetVoice(): void;
   updateTransfer(t: TransferView): void;
   removeTransfer(transferId: string): void;
   /** Drops transfers that involve a peer that left (their DataChannel is gone). */
@@ -133,6 +140,10 @@ function initialCaptions(): CaptionsSlice {
   };
 }
 
+function initialVoice(): VoiceView {
+  return { enabled: false, lang: 'en', status: 'off', error: null, engineLang: null, overridden: false, errorLang: null, banner: null, leavePending: false };
+}
+
 const initial = () => ({
   whiteboard: {
     open: false,
@@ -149,6 +160,7 @@ const initial = () => ({
   polls: [] as PollView[],
   player: { open: false, url: null as string | null, kind: null as PlayerKind | null, openedBy: null as string | null, scope: 'room' as PlayerScope },
   captions: initialCaptions(),
+  voice: initialVoice(),
   files: { transfers: new Map<string, TransferView>() as ReadonlyMap<string, TransferView> },
 });
 
@@ -305,6 +317,12 @@ export const collabStore = createStore<CollabState>()((set, get) => ({
   },
   resetCaptions: () => {
     set({ captions: initialCaptions() });
+  },
+  setVoiceView: (view) => {
+    set({ voice: view });
+  },
+  resetVoice: () => {
+    set({ voice: initialVoice() });
   },
   updateTransfer: (t) => {
     set((s) => {

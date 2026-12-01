@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 
 import { AnnotateTileOverlay, useAnnotateTileMenuItems } from '../../features/annotate'; // P5-T08
 import { CaptionsConsentDialog, CaptionsPanel, CaptionsStartDialog, useCaptionsMoreSlot } from '../../features/captions'; // P5-T13
+import { VoiceLeaveQuestion, VoicePanel, YouSay, useVoiceActions, useVoiceMoreSlot } from '../../features/voice'; // P5-T14
 import { GeoConsentDialog, GeoLocationCards, useGeoTileMenuItems } from '../../features/geo'; // P5-T25
 import { LobbyButton, LobbyPanel, WaitingScreen, useAdmissionNotice } from '../../features/lobby'; // P5-T12
 import { DockVisibility, Dock, PushToTalk, type MoreMenuSlot } from '../../features/instrumenta';
@@ -116,6 +117,7 @@ export function Room({ request }: RoomProps) {
   }, []);
 
   const captionsSlot = useCaptionsMoreSlot(); // P5-T13
+  const voiceSlot = useVoiceMoreSlot(); // P5-T14
   const moreSlots = useMemo<MoreMenuSlot[]>(
     () => [
       { id: 'chat', label: t('Chat and files', { ns: 'buttons' }), icon: <MessageSquareIcon size={16} />, onSelect: () => { uiStore.getState().openTabularium(); } },
@@ -128,9 +130,10 @@ export function Room({ request }: RoomProps) {
       { id: 'player', feature: 'player', label: t('Share a video', { ns: 'buttons' }), icon: <LinkIcon size={16} />, onSelect: () => { openShareVideoDialog(); } }, // P5-T09
       captionsSlot, // P5-T13
       { id: 'polls', feature: 'polls', label: t('Polls', { ns: 'buttons' }), icon: <PollsIcon size={16} />, onSelect: open(PANEL_POLLS) }, // P5-T10
+      voiceSlot, // P5-T14
       // P5 more: annotations, geolocation
     ],
-    [t, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard, captionsSlot],
+    [t, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard, captionsSlot, voiceSlot],
   );
 
   const shortcutExtra = useMemo(
@@ -175,6 +178,12 @@ export function Room({ request }: RoomProps) {
   const onLeft = useCallback(() => {
     if (!savePending.current) navigate('/'); // the save prompt is open: the exit continues from its buttons
   }, []);
+  // P5-T14: the voice commands act through the same paths as the dock (flags, features, roles and the leave guard included)
+  const voiceLeave = useCallback(() => {
+    services.room.leave();
+    if (!savePending.current) navigate('/');
+  }, []);
+  useVoiceActions({ panels: { settings: PANEL_SETTINGS, network: PANEL_NETWORK, recording: PANEL_RECORDING }, leave: voiceLeave });
   // P5-T08 (P5 tile): the overlay of the annotations on a shared screen. `VideoTile` is memoised on `overlay`, so the element of a tile is
   // made once and kept (a new element at every render of the grid would re-render every screen tile); the cache is bounded.
   const overlays = useRef(new Map<string, ReactNode>());
@@ -235,6 +244,8 @@ export function Room({ request }: RoomProps) {
         {/* P5-T25: the cards with the answers to the location requests of this user; the consent prompt is a modal of its own */}
         <GeoLocationCards />
         <GeoConsentDialog />
+        {/* P5-T14: the "You say" banner (and the alert of a stopped recogniser) */}
+        <YouSay />
         {/* P5 overlay: the other overlays mount here */}
       </main>
       <div className="ae-room__instrumenta">
@@ -254,6 +265,9 @@ export function Room({ request }: RoomProps) {
       {/* P5-T13: the start dialog (More menu) and the consent dialog (a presenter asked the room to caption) */}
       <CaptionsStartDialog />
       <CaptionsConsentDialog />
+      {/* P5-T14: the help panel (More menu or "help" by voice) and the question after "leave" */}
+      <VoicePanel />
+      <VoiceLeaveQuestion />
       <RoomPanels />
       {/* P5-T12 */}
       <LobbyPanel />
