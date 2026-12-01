@@ -791,10 +791,11 @@ func TestJoinLockRefusesGuestsAndSparesPresentersTicketsAndTheAdmitted(t *testin
 	}
 
 	tk := x.client("Ticketed")
-	tok, _, err := x.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: "room-a", Main: "room-a", SessionID: "s", UUID: tk.uuid})
+	tok, cl, err := x.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: "room-a", Main: "room-a", SessionID: "s", UUID: tk.uuid})
 	if err != nil {
 		t.Fatal(err)
 	}
+	room.BreakoutAllowTicket(hub, cl)
 	tk.join.BreakoutTicket = tok
 	acWantJoined(t, x.join(hub, tk))
 
@@ -847,10 +848,11 @@ func TestMaxParticipants(t *testing.T) {
 		x := newAC(t, acOpts{max: 1})
 		hub, _ := x.acRoom("room-a")
 		c := x.client("T")
-		tok, _, err := x.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: "room-a", Main: "room-a", SessionID: "s", UUID: c.uuid})
+		tok, cl, err := x.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: "room-a", Main: "room-a", SessionID: "s", UUID: c.uuid})
 		if err != nil {
 			t.Fatal(err)
 		}
+		room.BreakoutAllowTicket(hub, cl)
 		c.join.BreakoutTicket = tok
 		acWantDenied(t, x.join(hub, c), protocol.DenyFull, "")
 	})
@@ -1487,10 +1489,11 @@ func TestPasswordParkingTicketSkipsBothGates(t *testing.T) {
 	acWantJoined(t, o)
 	x.mustAck(x.lock(hub, host, "host-pass"))
 	c := x.client("Ticketed")
-	tok, _, err := x.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: "room-a", Main: "room-a", SessionID: "s", UUID: c.uuid})
+	tok, cl, err := x.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: "room-a", Main: "room-a", SessionID: "s", UUID: c.uuid})
 	if err != nil {
 		t.Fatal(err)
 	}
+	room.BreakoutAllowTicket(hub, cl)
 	c.join.BreakoutTicket = tok
 	before := x.pool.verifies.Load()
 	acWantJoined(t, x.join(hub, c))
@@ -1656,10 +1659,11 @@ func TestPasswordCheck(t *testing.T) {
 		const bo = "room-c~b1-0123456789ab"
 		breakout := x.hub(bo)
 		tk := x.client("Ticketed")
-		tok, _, err := x.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: bo, Main: "room-c", SessionID: "s", UUID: tk.uuid})
+		tok, cl, err := x.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: bo, Main: "room-c", SessionID: "s", UUID: tk.uuid})
 		if err != nil {
 			t.Fatal(err)
 		}
+		room.BreakoutAllowTicket(breakout, cl)
 		tk.join.BreakoutTicket = tok
 		acWantJoined(t, x.join(breakout, tk))
 		before := x.pool.verifies.Load()

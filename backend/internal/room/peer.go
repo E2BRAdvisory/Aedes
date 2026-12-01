@@ -115,6 +115,9 @@ func (p *peer) memberInfo() MemberInfo {
 type memberSnapshot struct {
 	sessions map[SessionID]PeerID
 	members  map[PeerID]MemberInfo
+	// inChildren is the number of members of the breakout sub-rooms of a main room (breakout.go): they are members of
+	// the room for RoomManager.MemberCount, not for IsMember or Member.
+	inChildren int
 }
 
 func newMemberSnapshot(peers map[PeerID]*peer) *memberSnapshot {
@@ -166,4 +169,6 @@ type roomSeed struct {
 	// captions and player are immutable once set (a change replaces the pointer), so the seed shares them (P2-T22).
 	captions *captionsState
 	player   *playerState
+	// bo is the deep copy of the breakout session of a main hub, or of the link of a sub-hub (breakout.go, P2-T19).
+	bo *boSeed
 }

@@ -92,6 +92,12 @@ func (h *hub) banRecord(p *peer) {
 		h.log.Debug("ban_without_key", "target", string(p.id))
 		return
 	}
+	h.banAdd(e)
+	h.boShareBan(e) // breakout.go: a ban holds for the whole family of rooms of a breakout session
+}
+
+// banAdd puts e in the list unless it is there already or the list is full (copy-on-write, see the head of the file).
+func (h *hub) banAdd(e banEntry) {
 	m := h.modS()
 	if slices.Contains(m.bans, e) || len(m.bans) >= h.bansMax() {
 		return

@@ -319,8 +319,18 @@ func (h *hub) accessJoinLock(jc *joinState) *joinStop {
 // accessFull is step 13: room.max_participants over the MEMBERS (the lobby and the parked joins are not members).
 // Presenters are not exempt (fix #10). The check and the commit are one command, so len(members) <= max holds
 // after every command (R3).
-func (h *hub) accessFull(*joinState) *joinStop {
-	if m := h.opts.Limits.MaxParticipants; m > 0 && len(h.st.peers) >= m {
+//
+// A breakout family is capped by the same number (R5 of the review of P2-T19: the manager view of room.joined lists every member
+// of every room, so a family of 21 rooms of max_participants each would have outgrown the budget of the snapshot). A sub-room is
+// entered only with a ticket, that is by a member that was in the family already, so the family grows only through the main
+// room: a join without a ticket to a main room counts the members of its sub-rooms too, and the ones that come with a ticket
+// (a return, a reload) are not additions. Every room still holds at most max_participants members by itself.
+func (h *hub) accessFull(jc *joinState) *joinStop {
+	m := h.opts.Limits.MaxParticipants
+	if m <= 0 {
+		return nil
+	}
+	if len(h.st.peers) >= m || (jc.ticket == nil && h.opts.Parent == nil && len(h.st.peers)+h.boChildMembers() >= m) {
 		return denyWith(protocol.DenyFull, "")
 	}
 	return nil

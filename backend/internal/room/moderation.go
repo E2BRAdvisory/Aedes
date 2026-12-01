@@ -37,7 +37,7 @@ import (
 //   - modClose: the end of the session of a removed member: hub.endSession (grace.go, S3), whose contract is that
 //     the session cannot be resumed afterwards, whatever the state of the connection (live, already closing with
 //     4008, dead and not yet known to the hub, in its resume grace);
-//   - modRevokeBreakoutTickets and modEjectFamily: the breakout task (P2-T19, S7);
+//   - modRevokeBreakoutTickets and modEjectFamily: the breakout task (P2-T19, S7), see breakout.go;
 //   - modEjectWaiters: P2-T16 owns the lobby; here the waiters get the same session.kicked + 4004 as the
 //     members (the room is being emptied: nobody is left to admit them), and the list the presenters see is
 //     emptied.
@@ -270,7 +270,7 @@ func (c EjectAllCmd) exec(h *hub) {
 		h.modEvict(p, kicked, protocol.LeaveEjected, protocol.CloseKicked)
 	}
 	waiters := h.modEjectWaiters(kicked)
-	h.modEjectFamily(from)
+	h.modEjectFamily(from, c.Reason)
 	h.log.Info("moderation", "action", "eject_all", "actor", string(from.id), "members", len(affected), "waiters", waiters)
 	h.respond(&c.MemberCmd, from, protocol.ModerationResult{Affected: affected})
 }
@@ -298,13 +298,13 @@ func (h *hub) modClose(p *peer, code protocol.CloseCode) {
 	h.endSession(p, code, code.Name())
 }
 
-// modRevokeBreakoutTickets is the hook of the breakout task (P2-T19, S7): the tickets the removed member holds
-// are revoked, so that a kick cannot be undone by a rejoin through a ticket. Empty until that task lands.
-func (h *hub) modRevokeBreakoutTickets(*peer) {}
+// modRevokeBreakoutTickets: the tickets the removed member holds are revoked, so that a kick cannot be undone by a
+// rejoin through a ticket (breakout.go, P2-T19).
+func (h *hub) modRevokeBreakoutTickets(p *peer) { h.boRevokeTickets(p.clientUUID) }
 
-// modEjectFamily is the hook of the breakout task (P2-T19, S7): an eject_all during a breakout session also
-// closes the members of the child rooms. Empty until that task lands.
-func (h *hub) modEjectFamily(*peer) {}
+// modEjectFamily: an eject_all in the main room during a breakout session also ejects the members of the child
+// rooms (breakout.go, P2-T19). by is the presenter that ejects, reason the reason it gave.
+func (h *hub) modEjectFamily(by *peer, reason string) { h.boEjectFamily(by, reason) }
 
 // modEjectWaiters sends session.kicked to every waiter of the lobby, closes their connections with 4004 and
 // empties the lobby (the presenters are sent the empty list). It returns how many were closed. P2-T16 owns the

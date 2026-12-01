@@ -82,6 +82,7 @@ func (e *jtEnv) hub(id room.RoomID) room.RoomHub {
 	if main, ok := protocol.MainRoomOf(string(id)); ok && main != string(id) {
 		opts.Parent = &room.BreakoutLink{ParentID: room.RoomID(main)}
 		opts.Policy = e.policy(room.RoomID(main))
+		e.hub(room.RoomID(main)) // a sub-room whose parent is not there closes itself (breakout_link.go): the fixtures have one
 	}
 	h, _, err := e.h.Manager.GetOrCreate(context.Background(), id, true, opts)
 	if err != nil {

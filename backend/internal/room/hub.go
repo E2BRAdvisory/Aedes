@@ -24,8 +24,8 @@ type RoomLimits struct {
 	MaxParticipants int // 0: unlimited (enforced by the join pipeline, P2-T09/T11)
 }
 
-// BreakoutLink marks a hub as a breakout sub-room of ParentID (P2-T2x). Sub-hubs
-// are not reaped by the manager's reaper: their parent closes them.
+// BreakoutLink marks a hub as a breakout sub-room of ParentID (P2-T2x). The reaper
+// never closes a sub-hub: its parent does (an idle one only asks the parent, breakout_link.go).
 type BreakoutLink struct{ ParentID RoomID }
 
 // CreateOptions configure a new hub.
@@ -66,6 +66,14 @@ const (
 	timerLobbyWait               // lobby.go: the nearest end of a lobby wait (lobby.max_wait)
 	timerTimeLimit               // timelimit.go: deadline of the room time limit, then the end of its grace
 	timerGeoExpiry               // geo.go: expiry of the oldest pending geolocation request
+	timerBoEnd                   // breakout*.go: end of the session (durationMin)
+	timerBoWarn                  // breakout*.go: 60 s before the end
+	timerBoIdle                  // breakout*.go: every room of the session empty for 60 s
+	timerBoOrphan                // breakout*.go: main room empty for 10 min, the saved main-room state is dropped
+	timerBoWindow                // breakout*.go: end of the 10 min return window after the close
+	timerBoFlush                 // breakout*.go: end of the 100 ms throttle of breakout.state
+	timerBoRetry                 // breakout*.go: retry of a command to the other hub of the family (50 ms x 5, then 1 s)
+	timerBoForward               // breakout*.go: watchdog of a request that a sub-room forwarded to its parent
 	// timerUserBase is the first kind reserved for tests of this package: every kind above stays below it.
 	timerUserBase TimerKind = 1000
 )
@@ -139,6 +147,8 @@ type roomState struct {
 	player *playerState
 	// geo is the geolocation requests waiting for an answer (P2-T22, geo.go); nil until the first one.
 	geo *geoState
+	// bo is the breakout state (P2-T19, breakout.go): the session of a main hub, or the link of a sub-hub to its parent; nil until used.
+	bo *boState
 
 	// replied and deferring are the bookkeeping of execMember for the member command being executed;
 	// deferred holds the replies of the member commands whose answer was deferred (deferReply).
@@ -181,6 +191,8 @@ type hub struct {
 	successor atomic.Pointer[hub]
 	// reannounce: this hub is a rebuilt successor; its first act is a fresh room.joined to every member.
 	reannounce bool
+	// mgr is the manager that owns this hub: the only calls a hub makes into it are registerChild and Get (breakout.go).
+	mgr *manager
 }
 
 func (h *hub) next() RoomHub {
@@ -212,6 +224,7 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 		newID:      m.deps.NewID,
 		onDone:     m.hubDone,
 		canRebuild: func() bool { return !m.closing.Load() && m.ctx.Err() == nil },
+		mgr:        m,
 	}
 	now := h.clock.Now()
 	h.st = &roomState{
@@ -244,6 +257,7 @@ func newHub(ctx context.Context, id RoomID, opts CreateOptions, cmds chan Comman
 		h.restoreMod(seed.mod)
 		h.st.ann = adoptAnn(seed.ann)
 		h.restoreTimeLimit(seed.timeLimit)
+		h.restoreBo(seed.bo) // breakout.go (P2-T19)
 	}
 	h.publishMembers()
 	h.updateIdle()
@@ -481,7 +495,10 @@ func (h *hub) removePeer(id PeerID, reason protocol.LeaveReason) bool {
 // publishMembers republishes the immutable member snapshot (R10) and the rebuild seed. Call it
 // after every change of a member, of the lobby, of the host or of the lobby switch.
 func (h *hub) publishMembers() {
-	h.members.Store(newMemberSnapshot(h.st.peers))
+	h.boMembersChanged() // breakout.go: a sub-room reports to its parent, a main room marks its state dirty (it never sends a frame)
+	ms := newMemberSnapshot(h.st.peers)
+	ms.inChildren = h.boChildMembers() // breakout.go: the members of the sub-rooms count for the main room
+	h.members.Store(ms)
 	seeds := make([]peer, 0, len(h.st.peers))
 	for _, p := range h.st.peers {
 		seeds = append(seeds, *p)
@@ -497,6 +514,7 @@ func (h *hub) publishMembers() {
 	h.st.lastGood.ann = h.st.ann                                              // a REFERENCE, like the whiteboard (annotate.go)
 	h.st.lastGood.timeLimit = h.st.timeLimit.seed()                           // timelimit.go
 	h.st.lastGood.captions, h.st.lastGood.player = h.st.captions, h.st.player // captions.go, player.go (P2-T22)
+	h.st.lastGood.bo = h.st.bo.seed()                                         // breakout.go (P2-T19)
 }
 
 // ---- sending ----
@@ -579,6 +597,13 @@ func (h *hub) closeIfIdle(c CloseIfIdle) {
 	h.updateIdle()
 	// queued commands (a join behind this one) mean the room is not idle
 	if h.busy() || h.st.shuttingDown || len(h.cmds) > 0 || h.clock.Now().Sub(h.st.idleSince) < ttl {
+		send(c.Reply, Reply[bool]{Value: false})
+		return
+	}
+	if h.opts.Parent != nil {
+		// A sub-room is closed by its parent, never by the reaper; one that has been empty for the idle TTL asks the parent whether
+		// it is still wanted (breakout_link.go), so that a close order that was lost does not leave it running for good.
+		h.boProbeParent()
 		send(c.Reply, Reply[bool]{Value: false})
 		return
 	}

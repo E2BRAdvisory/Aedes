@@ -67,13 +67,17 @@ type ICEIssuer interface {
 
 // TokenService is the slice of *auth.ServiceTokens the hub needs: both calls are pure CPU (an
 // HMAC), so they may run on the hub goroutine. A nil TokenService means: no breakout ticket can
-// be verified (a join with a ticket is denied) and room.joined carries an empty apiToken.
+// be verified or issued (a join with a ticket is denied, breakout.open is server.unavailable) and
+// room.joined carries an empty apiToken.
 type TokenService interface {
 	// IssueAPIToken mints the room-scoped REST token of a member (15 min).
 	IssueAPIToken(c auth.APIClaims) (token string, issued auth.APIClaims, err error)
 	// VerifyBreakoutTicket checks signature, expiry and claims of a breakout ticket; the
 	// bindings (room, client uuid, identity) are the hub's.
 	VerifyBreakoutTicket(token string, returnWindow time.Duration) (auth.BreakoutClaims, error)
+	// IssueBreakoutTicket mints a ticket (12 h) and returns it with the claims as issued (the jti, the expiry). The parent
+	// of a breakout session registers the jti (breakout.go). The token is a secret.
+	IssueBreakoutTicket(c auth.BreakoutClaims) (token string, issued auth.BreakoutClaims, err error)
 }
 
 // EventSink receives domain events (webhooks, metrics, email).

@@ -37,8 +37,11 @@ const LeaveServerShutdown protocol.LeaveReason = "server_shutdown"
 const (
 	CloseReasonIdle     = "idle"     // reaper: empty for longer than the idle TTL
 	CloseReasonShutdown = "shutdown" // ShutdownCmd or manager context cancelled
-	// CloseReasonTimeLimit: the reaper closed a room whose time limit was reached (timelimit.go); the webhook maps it to "time_limit".
+	// CloseReasonTimeLimit: the reaper closed a room whose time limit was reached (timelimit.go), or a breakout sub-room that
+	// was closed with its main room at the end of the grace of that limit; the webhook maps it to "time_limit".
 	CloseReasonTimeLimit = "time_limit"
+	// CloseReasonBreakout: a breakout sub-room that its main room closed (the session ended); the webhook maps it to "breakout_closed".
+	CloseReasonBreakout = "breakout_closed"
 )
 
 // RoomCreated: the manager created a hub.
@@ -54,7 +57,7 @@ func (RoomCreated) EventName() string { return "room.created" }
 // RoomClosed: a hub terminated for good.
 type RoomClosed struct {
 	eventBase
-	Reason string // CloseReasonIdle | CloseReasonShutdown | CloseReasonTimeLimit
+	Reason string // CloseReasonIdle | CloseReasonShutdown | CloseReasonTimeLimit | CloseReasonBreakout
 }
 
 // EventName implements Event.

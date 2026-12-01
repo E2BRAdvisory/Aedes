@@ -190,10 +190,11 @@ func TestJoinBreakoutTicket(t *testing.T) {
 			case tc.garbage:
 				c.join.BreakoutTicket = "aaaa.bbbb.cccc"
 			case tc.claims != nil:
-				tok, _, err := e.tokens.IssueBreakoutTicket(tc.claims(c))
+				tok, cl, err := e.tokens.IssueBreakoutTicket(tc.claims(c))
 				if err != nil {
 					t.Fatal(err)
 				}
+				room.BreakoutAllowTicket(hub, cl)
 				c.join.BreakoutTicket = tok
 			}
 			e.h.Clock.Advance(tc.advance)
@@ -234,27 +235,29 @@ func TestJoinBreakoutTicketBypassesPasswordLobbyAndHostProtection(t *testing.T) 
 	hub := e.hub(bo)
 	e.mustJoin(hub, func() *jtClient {
 		c := e.client("First")
-		tok, _, err := e.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: bo, Main: "room-a", SessionID: "s", UUID: c.uuid})
+		tok, cl, err := e.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: bo, Main: "room-a", SessionID: "s", UUID: c.uuid})
 		if err != nil {
 			t.Fatal(err)
 		}
+		room.BreakoutAllowTicket(hub, cl)
 		c.join.BreakoutTicket = tok
 		return c
 	}())
 	// the second one has a ticket too: not held in the lobby although the room has one and it is a guest
 	c := e.client("Second")
-	tok, _, err := e.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: bo, Main: "room-a", SessionID: "s", UUID: c.uuid})
+	tok, cl, err := e.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: bo, Main: "room-a", SessionID: "s", UUID: c.uuid})
 	if err != nil {
 		t.Fatal(err)
 	}
+	room.BreakoutAllowTicket(hub, cl)
 	c.join.BreakoutTicket = tok
 	if j := e.mustJoin(hub, c); j.Self.Role != protocol.RoleGuest {
 		t.Fatalf("role = %s", j.Self.Role)
 	}
-	// without the ticket the same room still wants its password
+	// without the ticket a sub-room is closed to everybody, whatever the policy of the main room says (R1 of the review)
 	d := e.client("Third")
 	o := e.join(hub, d)
-	if o.Res.Type != "room.denied" || o.Res.Denied.Reason != protocol.DenyLocked {
+	if o.Res.Type != "room.denied" || o.Res.Denied.Reason != protocol.DenyUnauthorized || o.Res.Denied.Detail != "breakout_ticket" {
 		t.Fatalf("outcome = %+v", o)
 	}
 }

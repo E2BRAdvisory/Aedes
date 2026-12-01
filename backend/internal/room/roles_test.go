@@ -204,10 +204,11 @@ func TestRolesBreakoutTicketAndSubRoom(t *testing.T) {
 	e := newJT(t, room.Config{IdleTTL: 48 * time.Hour})
 	hub := e.hub(bo)
 	ticket := func(c *jtClient, presenter bool) {
-		tok, _, err := e.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: bo, Main: "room-a", SessionID: "s", UUID: c.uuid, Presenter: presenter})
+		tok, cl, err := e.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: bo, Main: "room-a", SessionID: "s", UUID: c.uuid, Presenter: presenter})
 		if err != nil {
 			t.Fatal(err)
 		}
+		room.BreakoutAllowTicket(hub, cl)
 		c.join.BreakoutTicket = tok
 	}
 	role := func(c *jtClient) protocol.Role {
@@ -215,7 +216,8 @@ func TestRolesBreakoutTicketAndSubRoom(t *testing.T) {
 		return mi.Role
 	}
 	first := e.client("Nobody")
-	e.mustJoin(hub, first) // no ticket, an empty sub-room: not a fresh room, so not the first joiner
+	ticket(first, false)
+	e.mustJoin(hub, first) // an empty sub-room is not a fresh room, so its first joiner is not the first joiner
 	if got := role(first); got != protocol.RoleGuest {
 		t.Fatalf("first joiner of a sub-room = %s, want guest", got)
 	}

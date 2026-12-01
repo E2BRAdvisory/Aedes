@@ -131,12 +131,12 @@ func (fs *fileState) add(sender PeerID, id string, to []PeerID, private bool, no
 
 // relaysMemberLeft is the cleanup of the relay domains of P2-T22 when a member has left: its file records, the
 // geolocation requests that involve it, and captions that nobody is left to stop.
-func (h *hub) relaysMemberLeft(gone *peer) {
+func (h *hub) relaysMemberLeft(gone *peer, reason protocol.LeaveReason) {
 	if fs := h.st.files; fs != nil {
 		fs.list = slices.DeleteFunc(fs.list, func(t *fileTransfer) bool { return t.sender == gone.id })
 	}
 	h.geoMemberLeft(gone)
-	h.captionsMemberLeft(gone)
+	h.captionsMemberLeft(gone, reason)
 }
 
 // FileMetaCmd is file.meta: a request of a member. Target is "" for every other member.

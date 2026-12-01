@@ -611,10 +611,11 @@ func TestBanPresenterLevelTargetFallsBackToKick(t *testing.T) {
 // A banned browser that is a presenter by configuration is let in (02 5.3.1 step 7), whichever way it is.
 func TestBanExemptionsOfPresenters(t *testing.T) {
 	ticket := func(r *mtRoom, c *jtClient) {
-		tok, _, err := r.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: "room-a", Main: "room-a", SessionID: "s", UUID: c.uuid, Presenter: true})
+		tok, cl, err := r.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: "room-a", Main: "room-a", SessionID: "s", UUID: c.uuid, Presenter: true})
 		if err != nil {
 			t.Fatal(err)
 		}
+		room.BreakoutAllowTicket(r.hub, cl)
 		c.join.BreakoutTicket = tok
 	}
 	for _, tc := range []struct {

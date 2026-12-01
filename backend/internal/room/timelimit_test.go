@@ -267,6 +267,12 @@ func TestTimeLimitSubRoomDoesNotStartOne(t *testing.T) {
 	sub := e.hub("room-a~b1-0123456789ab")
 	c := e.client("Pia")
 	c.ident, c.join.DurationSec = tlPresenter(), 600
+	tok, cl, err := e.tokens.IssueBreakoutTicket(auth.BreakoutClaims{Room: string(sub.ID()), Main: "room-a", SessionID: "s", UUID: c.uuid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room.BreakoutAllowTicket(sub, cl)
+	c.join.BreakoutTicket = tok
 	j := e.mustJoin(sub, c)
 	if j.Room.TimeLimit != nil || len(tlStarted(t, c, 0)) != 0 || tlInfo(t, sub).Active {
 		t.Fatalf("the sub-room started a limit: %+v", j.Room.TimeLimit)

@@ -64,8 +64,8 @@ func (h *hub) captionLanguageAllowed(lang string) bool {
 
 // captionsMemberLeft ends captions that nobody is left to stop: see the comment at the top of the file. It runs after a
 // member has left (hub.afterMemberLeft, after the re-election), so the peers are the ones who remain.
-func (h *hub) captionsMemberLeft(gone *peer) {
-	if h.st.captions == nil {
+func (h *hub) captionsMemberLeft(gone *peer, reason protocol.LeaveReason) {
+	if h.st.captions == nil || h.boKeepsCaptions(reason) {
 		return
 	}
 	for _, p := range h.st.peers {

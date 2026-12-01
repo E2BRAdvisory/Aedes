@@ -175,6 +175,8 @@ func (d *HubDispatcher) Dispatch(submit context.Context, in Inbound, reply *Repl
 		return d.dispatchGeo(submit, in, reply) // dispatch_geo.go (P2-T22)
 	case "session.token.refresh":
 		return d.dispatchSession(submit, in, reply) // dispatch_session.go (P2-T14)
+	case "breakout.state", "breakout.open", "breakout.close", "breakout.move", "breakout.join", "breakout.return", "breakout.broadcast", "breakout.help":
+		return d.dispatchBreakout(submit, in, reply) // dispatch_breakout.go (P2-T19)
 	}
 	return ErrUnhandledType
 }

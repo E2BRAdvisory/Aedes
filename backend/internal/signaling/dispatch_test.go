@@ -425,14 +425,13 @@ func TestJoinMembershipIsSetBeforeTheClientSeesTheAnswer(t *testing.T) {
 }
 
 func TestDispatchRefusesTypesThatHaveNoHubHandlerYet(t *testing.T) {
+	// Every C2S type that reaches the dispatcher has a case since P2-T19; a type that has none is refused with
+	// server.unavailable (the router never routes the session.* types here, so this calls the dispatcher itself).
 	x := newT10(t, t10Open())
-	a := x.dial()
-	a.join("room-a", "Alice")
-	a.recvType("room.joined")
-	id := a.send("breakout.state", "room-a", "", map[string]any{})
-	body := a.wantFailure(id, protocol.CodeServerUnavailable)
-	if body.Message == "" || strings.Contains(body.Message, "breakout") {
-		t.Fatalf("message = %q", body.Message)
+	err := x.disp.Dispatch(context.Background(), Inbound{Env: protocol.Envelope{Type: "session.ping"}}, nil)
+	var ce *protocol.CodedError
+	if !errors.As(err, &ce) || ce.Code != protocol.CodeServerUnavailable || ce.Message == "" || strings.Contains(ce.Message, "session.ping") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

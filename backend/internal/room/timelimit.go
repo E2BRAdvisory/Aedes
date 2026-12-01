@@ -217,6 +217,7 @@ func (h *hub) timeLimitAfterCommit(id PeerID) {
 	}
 	h.log.Debug("timelimit_started", "duration_ms", d.Milliseconds())
 	h.broadcast(OutboundFrame{Bytes: b}, "")
+	h.boFamilyLimitStarted() // breakout.go: the sub-rooms report the limit of their main room
 }
 
 // ---- the expiry ----
@@ -323,7 +324,10 @@ func (h *hub) timeLimitIsReached() bool {
 // idleCloseReason is the reason of the RoomClosed of a room the reaper closes: time_limit when the room had reached
 // its limit (it ended by it, nobody could join after the grace), idle otherwise.
 func (h *hub) idleCloseReason() string {
-	if h.timeLimitIsReached() {
+	if h.boClosedByParent() {
+		return CloseReasonBreakout
+	}
+	if h.boClosedByLimit() || h.timeLimitIsReached() {
 		return CloseReasonTimeLimit
 	}
 	return CloseReasonIdle
@@ -360,18 +364,18 @@ func (l *timeLimit) state(now time.Time) protocol.TimeLimitState {
 
 // ---- the breakout family (P2-T19, seam S7) ----
 
-// timeLimitFamilyEnded hands the room.timelimit.ended frame of the main room to the breakout family: the sub-rooms'
-// members must receive it too. Empty until the breakout task (P2-T19) gives the main hub its sub-hubs; frame is the
-// encoded envelope as the members of this room received it (the sub-hubs re-encode it with their own room id).
-func (h *hub) timeLimitFamilyEnded(frame []byte) {}
+// timeLimitFamilyEnded hands the room.timelimit.ended of the main room to the breakout family: the sub-rooms'
+// members must receive it too (breakout.go). The frame is the encoded envelope as the members of this room received
+// it; the sub-hubs do not reuse it, they send their own with their own room id, from the limit they are given.
+func (h *hub) timeLimitFamilyEnded(frame []byte) { h.boFamilyLimitEnded() }
 
 // timeLimitFamilyClose closes the breakout family with 4006 together with the main room, at the end of the grace
-// (timeLimitEnd calls it with the members of the main room already closed). Empty until P2-T19.
-func (h *hub) timeLimitFamilyClose() {}
+// (timeLimitEnd calls it with the members of the main room already closed): breakout.go.
+func (h *hub) timeLimitFamilyClose() { h.boFamilyClose() }
 
 // timeLimitInherited is the limit of the MAIN room as a sub-room reports it (02 section 5.3.2: "breakout rooms report the
-// main room limit"): ok is false when there is none, or until P2-T19 wires the sub-hubs to their parent. The
-// sub-hub reads it from its parent through whatever channel P2-T19 chooses (never by sharing the parent's state).
+// main room limit"): ok is false when there is none. The main hub pushes its limit to the sub-hubs (breakout.go), which keep
+// an immutable copy: a sub-hub never reads the state of its parent.
 func (h *hub) timeLimitInherited(now time.Time) (s protocol.TimeLimitState, ok bool) {
-	return protocol.TimeLimitState{}, false
+	return h.boInheritedLimit(now)
 }

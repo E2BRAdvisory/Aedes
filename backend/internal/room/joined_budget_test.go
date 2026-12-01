@@ -115,6 +115,18 @@ func jbWorst(t *testing.T, members int) {
 	}); o.Err != nil {
 		t.Fatalf("captions: %+v", o.Err)
 	}
+	// a breakout session at its limits (P2-T19, R5 of the review): 20 rooms with names of 40 code points that escape to six bytes
+	// each, a main room whose members all appear in the manager view of the host (the family is capped by max_participants: a
+	// member that is in a sub-room is listed there instead, in a shorter entry than its PeerInfo)
+	rooms := make([]string, protocol.BreakoutRoomsMax)
+	for i := range rooms {
+		rooms[i] = strings.Repeat("<", protocol.BreakoutRoomNameMaxLen-4) + fmt.Sprintf("%04d", i)
+	}
+	if o := e.rlSubmit(hub, host, func(b room.MemberCmd) room.Command {
+		return room.BreakoutOpenCmd{MemberCmd: b, Rooms: rooms, DurationMin: 60, AllowReturn: true}
+	}); o.Err != nil {
+		t.Fatalf("breakout.open: %+v", o.Err)
+	}
 	// the lobby at its limit: 64 waiters with avatars and names that escape
 	if o := e.rlSubmit(hub, host, func(b room.MemberCmd) room.Command { return room.LobbySetCmd{MemberCmd: b, Enabled: true} }); o.Err != nil {
 		t.Fatalf("lobby: %+v", o.Err)
@@ -128,6 +140,22 @@ func jbWorst(t *testing.T, members int) {
 		}
 	}
 	limit := protocol.OutboundEnvelopeMaxBytes
+	// the weight of the manager lists of the breakout view, as the host is sent them (a breakout.state request)
+	viewListsBytes := 0
+	if o := e.rlSubmit(hub, host, func(b room.MemberCmd) room.Command { return room.BreakoutStateCmd{MemberCmd: b} }); o.Err != nil {
+		t.Fatalf("breakout.state: %+v", o.Err)
+	} else if st := boResult[protocol.BreakoutState](t, o); len(st.Rooms) != protocol.BreakoutRoomsMax || len(st.MainMembers) < members {
+		t.Fatalf("the manager view of the session lacks its lists: %d rooms, %d members", len(st.Rooms), len(st.MainMembers))
+	} else {
+		raw, err := json.Marshal(struct {
+			M []protocol.BreakoutMember   `json:"mainMembers"`
+			R []protocol.BreakoutRoomView `json:"rooms"`
+		}{st.MainMembers, st.Rooms})
+		if err != nil {
+			t.Fatal(err)
+		}
+		viewListsBytes = len(raw)
+	}
 	var held room.AnnStats
 	run(t, hub, func(h room.HubAccess) { held = h.AnnStats() })
 	check := func(view string, frame []byte) {
@@ -168,7 +196,12 @@ func jbWorst(t *testing.T, members int) {
 					view, len(j.Annotations.Shapes), len(j.Annotations.Texts), held.Shapes, held.Texts)
 			}
 		}
-		t.Logf("margin without avatars and annotations: %d bytes", margin)
+		// The lists of the manager view are the last thing the snapshot gives up before the annotations (encodeJoined): the bare frame
+		// above may have lost them, so what they weigh is counted here. They belong to the margin of the host.
+		if members == 64 && margin-viewListsBytes < 128<<10 {
+			t.Fatalf("%s: with the %d bytes of the lists of the breakout view the frame leaves %d bytes under the cap, want at least 128 KiB", view, viewListsBytes, margin-viewListsBytes)
+		}
+		t.Logf("margin without avatars and annotations: %d bytes (%d of them are the manager lists of the breakout view, kept=%v)", margin, viewListsBytes, j.Breakout != nil && len(j.Breakout.MainMembers) > 0)
 		t.Logf("%d members, %s: %d bytes (cap %d), peers=%d lobby=%d polls=%d annotations shapes=%d texts=%d (stored %d), own avatar kept=%v",
 			members, view, len(frame), limit, len(j.Peers), len(j.Lobby), len(j.Polls), len(j.Annotations.Shapes), len(j.Annotations.Texts), stored, j.Self.Avatar != "")
 	}

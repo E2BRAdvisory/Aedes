@@ -114,6 +114,9 @@ func (h *hub) reelectAfter(gone *peer, wasHost bool, reason protocol.LeaveReason
 		return
 	}
 	next := h.electHost()
+	if next != nil && h.boKeepHostSeat(next, reason) {
+		next = nil // a presenter that moved to a breakout room keeps its seat: no guest takes it meanwhile (breakout.go)
+	}
 	if next == nil {
 		h.log.Debug("host_not_reelected", "reason", string(reason), "gone", string(gone.id))
 		return

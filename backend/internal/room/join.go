@@ -167,15 +167,21 @@ func (h *hub) stepNotMember(jc *joinState) *joinStop {
 	return nil
 }
 
-// stepTicket is step 3: the breakout ticket, when the join carries one. Everything the ticket is
+// stepTicket is step 3: the breakout ticket, when the join carries one (a sub-room takes only joins that carry one). Everything the ticket is
 // bound to is checked here except the revocation list and the open-session check, which are
 // breakout state (P2-T19, see ticketStillValid).
 func (h *hub) stepTicket(jc *joinState) *joinStop {
 	c := &jc.cmd
+	deny := denyWith(protocol.DenyUnauthorized, "breakout_ticket")
 	if c.Join.BreakoutTicket == "" {
+		// A sub-room is entered with a ticket and only with a ticket (02 section 5.16: the id of a sub-room is a capability that
+		// the move order hands to its owner; whoever learned it otherwise, a banned member that remembers it, a member of a
+		// closed session, must not get in without the ticket the parent minted).
+		if h.opts.Parent != nil {
+			return deny
+		}
 		return nil
 	}
-	deny := denyWith(protocol.DenyUnauthorized, "breakout_ticket")
 	if h.tokens == nil {
 		return deny // cannot verify: fail closed
 	}
@@ -199,10 +205,9 @@ func (h *hub) stepTicket(jc *joinState) *joinStop {
 	return nil
 }
 
-// ticketStillValid is the hook of the breakout task for the state-dependent checks of step 3:
-// the jti is not revoked and the sid is an open session (or the ended session of the main room
-// inside the return window).
-func (h *hub) ticketStillValid(auth.BreakoutClaims) bool { return true }
+// ticketStillValid is the state-dependent half of step 3 (breakout.go): the jti is not revoked and the
+// sid is an open session (or the ended session of the main room inside the return window).
+func (h *hub) ticketStillValid(c auth.BreakoutClaims) bool { return h.boTicketValid(c) }
 
 // stepPolicy is steps 4 and 5: the identity of the connect ticket against the room policy. A
 // valid breakout ticket stands in for the static password; nothing else is waived (the
@@ -239,8 +244,11 @@ func (h *hub) stepTimeLimit(jc *joinState) *joinStop { return h.timeLimitJoinGat
 func (h *hub) stepBan(jc *joinState) *joinStop { return h.banJoin(jc) }
 
 // stepStructures is step 8: the room structures. The hub of the room exists already (the manager
-// created it); restoring the main-room state saved during a breakout session is P2-T19.
-func (h *hub) stepStructures(*joinState) *joinStop { return nil }
+// created it); what is left is restoring the main-room state saved during a breakout session (breakout.go).
+func (h *hub) stepStructures(jc *joinState) *joinStop {
+	h.boRestoreMainState(jc)
+	return nil
+}
 
 // stepName is step 9: the verified name of the identity wins, otherwise the requested one;
 // with room.unique_names a requested name must be new among the members AND the lobby (verified
@@ -374,6 +382,7 @@ func (h *hub) commitJoin(jc *joinState) {
 		h.broadcast(OutboundFrame{Bytes: pushHost}, p.id)
 	}
 	h.timeLimitAfterCommit(p.id) // P2-T17: a limit started by this join is announced after the room.joined and the peer.joined
+	h.boAfterCommit(p.id)        // P2-T19: breakout.state of the others, the saved main-room state is spent
 	send(c.Reply, Reply[JoinResult]{Value: JoinResult{Type: "room.joined", Frame: frame, Peer: p.id}})
 }
 
@@ -445,6 +454,7 @@ func (h *hub) buildJoined(p *peer, hostID PeerID, now time.Time, resumed bool) (
 		APIToken:    grant,
 		Player:      h.playerView(),   // player.go (P2-T22)
 		Captions:    h.captionsView(), // captions.go (P2-T22)
+		Breakout:    h.boView(p),      // breakout.go (P2-T19): the state of the session as this member sees it
 	}
 	j.RecordingNotice = h.modRecordingNotice() // moderation.go (P2-T15): at most ~1.2 KiB
 	if p.role.PresenterLevel() {
@@ -456,8 +466,8 @@ func (h *hub) buildJoined(p *peer, hostID PeerID, now time.Time, resumed bool) (
 // encodeJoined encodes the snapshot (ackOf "" for a push). The members' avatars are what can make
 // it large (up to 48 KiB each): when the frame would exceed the outbound cap the avatars of the
 // other peers and of the waiters are left out (they are decoration, and a peer can still be
-// told its own), and only when that is not enough is the snapshot refused. A frame over the cap is
-// never sent.
+// told its own), then the lists of the breakout manager view, then the annotations (annFallback), and only when
+// that is not enough is the snapshot refused. A frame over the cap is never sent.
 func (h *hub) encodeJoined(ackOf string, j protocol.RoomJoined) ([]byte, error) {
 	b, err := h.encodeAck("room.joined", ackOf, j)
 	if err != nil || len(b) <= protocol.OutboundEnvelopeMaxBytes {
@@ -474,6 +484,16 @@ func (h *hub) encodeJoined(ackOf string, j protocol.RoomJoined) ([]byte, error) 
 	}
 	if b, err = h.encodeAck("room.joined", ackOf, j); err != nil {
 		return nil, err
+	}
+	if len(b) > protocol.OutboundEnvelopeMaxBytes && j.Breakout != nil && (len(j.Breakout.Rooms) > 0 || len(j.Breakout.MainMembers) > 0) {
+		// the lists of the manager view of a breakout session: the manager asks for them with breakout.state (it is a snapshot
+		// of what the pushes keep up to date, the family is capped by max_participants: this is a net, not a stage that is expected)
+		bo := *j.Breakout
+		bo.Rooms, bo.MainMembers = nil, nil
+		j.Breakout = &bo
+		if b, err = h.encodeAck("room.joined", ackOf, j); err != nil {
+			return nil, err
+		}
 	}
 	if len(b) > protocol.OutboundEnvelopeMaxBytes { // third stage: never fail a join because of the annotations
 		if b, err = h.annFallback(ackOf, j, b); err != nil {
@@ -585,6 +605,9 @@ func (h *hub) pushLobbyList() {
 // room.joined (a push, no ackOf) and every waiter lobby.waiting, so that clients converge on the
 // restored state.
 func (h *hub) reannounceAll() {
+	// First of all: the hold of a restored breakout hub ends here, whatever happens below (a panic in the snapshot of one member
+	// must not leave the family without its parent for good).
+	h.boResync() // breakout.go (P2-T19): the family is told the state of this hub again
 	now := h.clock.Now()
 	for _, p := range h.sortedPeers() {
 		j, err := h.buildJoined(p, h.st.hostID, now, false)
@@ -666,7 +689,8 @@ func (h *hub) afterMemberLeft(gone *peer, wasHost bool, reason protocol.LeaveRea
 	h.reelectAfter(gone, wasHost, reason) // roles.go (P2-T12)
 	h.modAfterLeft(gone)                  // moderation.go (P2-T15): the recording notice ends with who set it
 	h.annAfterLeft(gone)                  // annotate.go (P2-T21)
-	h.relaysMemberLeft(gone)              // captions.go, files.go, geo.go (P2-T22)
+	h.relaysMemberLeft(gone, reason)      // captions.go, files.go, geo.go (P2-T22)
+	h.boAfterLeft(gone, reason)           // breakout.go (P2-T19): the saved main-room state, breakout.state
 }
 
 // ---- lookups and helpers ----
