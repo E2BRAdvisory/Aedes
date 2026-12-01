@@ -10,6 +10,7 @@ import { startIceProbe, type IceProbeHandle } from '../core/webrtc/iceProbe';
 import { createActiveRoomsApi, createPagesApi, type ActiveRoomsApi, type PagesApi } from './pagesApi';
 import type { JoinParams } from './joinParams';
 import { isInternalPath, matchRoute, navigate } from './navigation';
+import { setLeaveRedirectHook } from './leaveFlow'; // W15 integration: the embed hook of the leave redirect
 import { setAutoJoin } from './recentRoom';
 import type { DenyReason } from '../core/signaling/protocol.gen';
 import type { EventBus } from '../core/events/EventBus';
@@ -2691,6 +2692,7 @@ export function installRoomRuntime(env?: RoomRuntimeEnv): RoomRuntime {
   setRoomSession(runtime.session);
   setPrejoinMedia(runtime.prejoinMedia);
   setPrejoinJoin(runtime.prejoinJoin);
+  setLeaveRedirectHook(embedLeaveRedirect); // W15 integration (P5-T30 ↔ P5-T27): a framed room hands the leave redirect to the host page
   return runtime;
 }
 
@@ -2701,6 +2703,7 @@ export async function uninstallRoomRuntime(): Promise<void> {
   setRoomSession(null);
   setPrejoinMedia(null);
   setPrejoinJoin(null);
+  setLeaveRedirectHook(null);
   await runtime?.dispose();
 }
 // ---- end P4-T19 ----------------------------------------------------------------------------------------------------
@@ -4025,6 +4028,17 @@ export const embed: EmbedFacade = {
 // ---- end P5-T27 ----------------------------------------------------------------------------------------------------
 
 // ---- P5-T30: leave flow ---------------------------------------------------------------------------------------------
+/**
+ * The leave redirect of a framed room (W15 integration, registered by `installRoomRuntime`): the URL goes through the redirect bridge
+ * (`embed.redirect`: the embedding page acks and navigates, or this page navigates by itself after the timeout) and the leave flow takes
+ * this page back to the start. Outside a frame it returns false and the leave flow navigates this window.
+ */
+export function embedLeaveRedirect(url: string): boolean {
+  if (!embed.isFramed()) return false;
+  void embed.redirect(url).catch(() => undefined);
+  return true;
+}
+
 /** Resolves when the visit that is leaving has released everything (recording saved, `room.leave` written). Resolved at once when none is. */
 export function whenRoomExited(): Promise<void> {
   return installedRuntime?.whenExited() ?? Promise.resolve();

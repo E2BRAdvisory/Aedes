@@ -11,7 +11,7 @@ import { roomStore } from '../../store/roomStore';
 import { installMediaStubs } from '../../features/spatium/testing';
 import { completeLeave, setLeaveRedirectHook, type LeaveEnv } from '../leaveFlow';
 import { bootRig, ROOM, settle, type Rig } from '../roomTesting';
-import { clavisService, installRoomRuntime, uninstallRoomRuntime } from '../services';
+import { clavisService, embed, installRoomRuntime, uninstallRoomRuntime } from '../services';
 import { Room } from './Room';
 
 const request = { roomId: ROOM, name: 'Ada' };
@@ -76,6 +76,30 @@ afterEach(async () => {
 });
 
 describe('Room: leave flow', () => {
+  it('in a frame the runtime hands the redirect to the embedding page through the bridge (W15 integration)', async () => {
+    const r = await mountRoom();
+    setLinks(null, 'https://bye.test/thanks');
+    vi.spyOn(embed, 'isFramed').mockReturnValue(true);
+    const redirect = vi.spyOn(embed, 'redirect').mockResolvedValue('acknowledged');
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    await clickLeave(r);
+    expect(r.frames('room.leave')).toHaveLength(1);
+    expect(redirect).toHaveBeenCalledExactlyOnceWith('https://bye.test/thanks');
+    expect(assign).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('outside a frame the runtime hook declines and this window follows the redirect (W15 integration)', async () => {
+    const r = await mountRoom();
+    setLinks(null, 'https://bye.test/thanks');
+    vi.spyOn(embed, 'isFramed').mockReturnValue(false);
+    const redirect = vi.spyOn(embed, 'redirect');
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    await clickLeave(r);
+    expect(redirect).not.toHaveBeenCalled();
+    expect(assign).toHaveBeenCalledExactlyOnceWith('https://bye.test/thanks');
+  });
+
   it('with a redirect configured, the host-page hook gets the URL only AFTER room.leave went out and the visit was released', async () => {
     const r = await mountRoom();
     setLinks(null, 'https://bye.test/thanks');
