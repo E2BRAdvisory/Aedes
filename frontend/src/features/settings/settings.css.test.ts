@@ -13,9 +13,11 @@ const body = (selector: string): string => rules(css).find((r) => r.selector ===
 describe('settings styles: brand rules', () => {
   it('use tokens only: no raw colour and no Ocra (that is the TURN relay), in the stylesheet or the sources of the tabs', () => {
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|accent-warn/);
-    for (const f of readdirSync(here).filter((n) => /\.tsx?$/.test(n) && !n.includes('.test.') && !/^(Connectivity|Shortcuts|VideoEffects|VideoShare)\./.test(n))) {
+    for (const f of readdirSync(here).filter((n) => /\.tsx?$/.test(n) && !n.includes('.test.') && !/^(Connectivity|Shortcuts|VideoEffects|VideoShare|Styling)\./.test(n))) {
       expect(readFileSync(join(here, f), 'utf8'), f).not.toMatch(/accent-warn|#[0-9a-fA-F]{3,8}\b|rgba?\(/);
     }
+    // P5-T24: Styling is the colour editor (a #rrggbb accent for <input type="color"> and its help text): raw colours are its data, Ocra still never
+    expect(readFileSync(join(here, 'Styling.tsx'), 'utf8')).not.toMatch(/accent-warn/);
   });
 
   it('draws sections with hairline rules and no shadow', () => {
