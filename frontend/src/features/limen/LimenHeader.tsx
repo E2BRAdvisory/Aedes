@@ -8,6 +8,9 @@ import { IceStatus } from './IceStatus';
 import { Monogram } from './Monogram';
 import { RecordingBadge } from './RecordingBadge'; // P5-T18
 import { RoomSlugPill } from './RoomSlugPill';
+import { SessionTimer } from './SessionTimer'; // P5-T30
+import { ShareMenu } from './ShareMenu'; // P5-T30
+import { TimeLimitBadge } from './TimeLimitBadge'; // P5-T30
 import './Limen.css';
 
 export interface LimenHeaderProps {
@@ -18,7 +21,7 @@ export interface LimenHeaderProps {
 }
 
 /**
- * Limen: the room header (56 px). Tab order: slug (copy link), ICE status, room key, then the slot controls (the recording badge is not focusable).
+ * Limen: the room header (56 px). Tab order: slug (copy link), ICE status, room key, share menu, then the slot controls (the recording badge is not focusable).
  * The signaling badge says "Reconnecting" in `--text-secondary`, apart from the ICE status; it is visual only (the banner is the live region).
  */
 export function LimenHeader({ slug, children }: LimenHeaderProps) {
@@ -33,6 +36,8 @@ export function LimenHeader({ slug, children }: LimenHeaderProps) {
       <RoomSlugPill slug={shown} inviteSlug={mainRoomId ?? shown} />
       <IceStatus />
       <RecordingBadge />
+      <SessionTimer />
+      <TimeLimitBadge />
       {signalingLost ? (
         <span className="ae-limen__signaling">
           {t('Reconnecting')}
@@ -40,6 +45,7 @@ export function LimenHeader({ slug, children }: LimenHeaderProps) {
       ) : null}
       <span className="ae-limen__spacer" />
       <ClavisFingerprint />
+      <ShareMenu inviteSlug={mainRoomId ?? shown} />
       {children}
       <ConnectionBanner />
     </header>

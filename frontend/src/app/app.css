@@ -240,3 +240,61 @@
     display: none;
   }
 }
+
+/* ---- P5-T30: active rooms and customize-room pages ------------------------------------------------------------------ */
+.ae-rooms {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ae-rooms__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+}
+.ae-rooms__id {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+.ae-rooms__peers {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+.ae-rooms__row a.ae-button {
+  text-decoration: none;
+}
+.ae-page__fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.ae-page__fieldset legend {
+  padding-inline: 0.25rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+.ae-page__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.75rem;
+}
+.ae-page__option {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+/* ---- end P5-T30 ------------------------------------------------------------------------------------------------------- */

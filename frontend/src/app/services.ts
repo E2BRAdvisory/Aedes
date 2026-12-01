@@ -7,7 +7,7 @@ import { WakeLockController } from '../core/media/wakeLock';
 import { fullscreenElement, isFullscreenActive, isFullscreenSupported, subscribeFullscreen, toggleFullscreen } from '../core/media/fullscreen';
 import { downloadBlob, snapshotFileName, snapshotRoom, snapshotVideo } from '../core/media/snapshot';
 import { startIceProbe, type IceProbeHandle } from '../core/webrtc/iceProbe';
-import { createPagesApi, type PagesApi } from './pagesApi';
+import { createActiveRoomsApi, createPagesApi, type ActiveRoomsApi, type PagesApi } from './pagesApi';
 import type { JoinParams } from './joinParams';
 import { isInternalPath, matchRoute, navigate } from './navigation';
 import { setAutoJoin } from './recentRoom';
@@ -4027,3 +4027,22 @@ export const embed: EmbedFacade = {
   widgetJoinPath: (view, name) => widgetJoinPath(view, name),
 };
 // ---- end P5-T27 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T30: leave flow ---------------------------------------------------------------------------------------------
+/** Resolves when the visit that is leaving has released everything (recording saved, `room.leave` written). Resolved at once when none is. */
+export function whenRoomExited(): Promise<void> {
+  return installedRuntime?.whenExited() ?? Promise.resolve();
+}
+
+let activeRoomsApi: ActiveRoomsApi = createActiveRoomsApi();
+
+/** The reader of `GET /api/v1/activeRooms` for the active-rooms page. */
+export function getActiveRoomsApi(): ActiveRoomsApi {
+  return activeRoomsApi;
+}
+
+/** Test seam. */
+export function setActiveRoomsApi(api: ActiveRoomsApi): void {
+  activeRoomsApi = api;
+}
+// ---- end P5-T30 ----------------------------------------------------------------------------------------------------

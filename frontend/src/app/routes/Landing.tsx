@@ -59,7 +59,7 @@ export function Landing() {
         </p>
       )}
       <p className="ae-page__hint">
-        <Link to="/privacy">{t('Privacy')}</Link>
+        <Link to="/customizeRoom">{t('Customize room')}</Link> · <Link to="/activeRooms">{t('Active rooms')}</Link> · <Link to="/privacy">{t('Privacy')}</Link>
       </p>
     </Page>
   );

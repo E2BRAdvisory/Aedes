@@ -52,11 +52,11 @@ describe('LimenHeader', () => {
       </LimenHeader>,
     );
     const seen: string[] = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       await userEvent.tab();
       seen.push((document.activeElement as HTMLElement).className.split(' ')[0] ?? '');
     }
-    expect(seen).toEqual(['ae-limen__slug', 'ae-ice__chip', 'ae-clavis__chip', '']);
+    expect(seen).toEqual(['ae-limen__slug', 'ae-ice__chip', 'ae-clavis__chip', expect.stringContaining('ae-button'), '']);
     expect(document.activeElement?.textContent).toBe('Slot');
   });
 

@@ -1,4 +1,6 @@
 import { useRoute } from './navigation';
+import { ActiveRooms } from './routes/ActiveRooms'; // P5-T30
+import { CustomizeRoom } from './routes/CustomizeRoom'; // P5-T30
 import { IceTest } from './routes/IceTest';
 import { Join } from './routes/Join';
 import { Landing } from './routes/Landing';
@@ -31,6 +33,10 @@ export function Router() {
       return <IceTest />;
     case 'widget': // P5-T27
       return <WidgetView />;
+    case 'activeRooms':
+      return <ActiveRooms />; // P5-T30
+    case 'customizeRoom':
+      return <CustomizeRoom />; // P5-T30
     case 'pending':
       return <Pending />;
     case 'notFound':

@@ -74,7 +74,7 @@ describe('App routing', () => {
     ['/login', 'Sign in'],
     ['/privacy', 'Privacy'],
     ['/about', 'About'],
-    ['/activeRooms', 'Page not available'],
+    ['/maker', 'Page not available'],
   ])('%s renders its page inside a main landmark with a focused heading', async (url, title) => {
     setPagesApi(fakeApi());
     await renderAt(url);

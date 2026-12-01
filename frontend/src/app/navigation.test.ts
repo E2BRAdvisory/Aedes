@@ -14,8 +14,8 @@ describe('matchRoute', () => {
     ['/logged', { name: 'logged' }],
     ['/privacy', { name: 'privacy' }],
     ['/about', { name: 'about' }],
-    ['/activeRooms', { name: 'pending', path: '/activeRooms' }],
-    ['/customizeRoom', { name: 'pending', path: '/customizeRoom' }],
+    ['/activeRooms', { name: 'activeRooms' }],
+    ['/customizeRoom', { name: 'customizeRoom' }],
     ['/icetest', { name: 'icetest' }],
     ['/widget', { name: 'widget' }], // P5-T27
     ['/maker', { name: 'pending', path: '/maker' }],

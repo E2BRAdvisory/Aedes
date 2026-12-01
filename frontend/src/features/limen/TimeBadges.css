@@ -1,0 +1,60 @@
+@import '../../ui/base.css';
+
+/* Limen session timer and time-limit badge. Tokens only; the state is also written out, never colour alone. */
+.ae-timer,
+.ae-timelimit {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  min-block-size: var(--ae-control-sm);
+  padding-inline: 0.625rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.ae-timer__clock,
+.ae-timelimit__clock {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ae-timelimit[data-phase='warn5'] {
+  color: var(--text-primary);
+}
+
+/* last minute: stronger line and primary text, still neutral (green means "active/direct", Terracotta is for the grace period) */
+.ae-timelimit[data-phase='warn1'] {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* the limit was reached: the room closes when the grace period ends (exit = Terracotta) */
+.ae-timelimit[data-phase='grace'] {
+  border-color: var(--accent-danger);
+  background-color: var(--accent-danger-bg);
+  color: var(--text-primary);
+}
+
+/* Narrow header: the clock stays, the word folds into the accessible name (same rule as the recording badge). */
+@container limen (max-width: 640px) {
+  .ae-timelimit__label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container limen (max-width: 420px) {
+  .ae-timer {
+    display: none;
+  }
+}

@@ -28,9 +28,10 @@ import { uiStore } from '../../store/uiStore';
 import { Button } from '../../ui/Button';
 import { announce } from '../../ui/announcer';
 import { LinkIcon, MessageSquareIcon, PencilIcon, RecordIcon, SettingsIcon, WifiIcon, XIcon } from '../../ui/icons';
+import { Spinner } from '../../ui/Spinner'; // P5-T30: LeavingWait
 import type { JoinParams } from '../joinParams';
 import { controlMap, filterHandlers, gateTileMenu, useButtonFlags } from '../features'; // P5-T24
-import { navigate } from '../navigation';
+import { completeLeave, useLeaving } from '../leaveFlow'; // P5-T30
 import { getMediaUnlock, getRecording, getRoomSession, loadEditorSession, services, setLeaveGuard } from '../services';
 import { PANEL_NETWORK, PANEL_RECORDING, PANEL_SETTINGS, RoomPanels } from './RoomPanels';
 
@@ -63,6 +64,7 @@ export function Room({ request }: RoomProps) {
   const { t } = useI18n();
   const connection = useRoomStore((s) => s.connection);
   const hasEndState = useHasEndState();
+  const leaving = useLeaving(); // P5-T30: the exit before a survey / redirect is running
   const mediaUnlock = getMediaUnlock();
 
   // Start in an effect and release in its cleanup: back navigation and unmount release the whole mesh.
@@ -152,7 +154,7 @@ export function Room({ request }: RoomProps) {
       ...(canControlBoard ? { whiteboard: toggleWhiteboard } : {}), // P5-T06
       leave: () => {
         services.room.leave();
-        if (!savePending.current) navigate('/');
+        if (!savePending.current) void completeLeave(); // P5-T30: survey / redirect on leave, else the landing page
       },
     }, buttonFlags),
     [toggleEditor, canControlBoard, toggleWhiteboard, buttonFlags],
@@ -167,7 +169,7 @@ export function Room({ request }: RoomProps) {
       savePending.current = true;
       setAskSave(() => () => {
         proceed();
-        navigate('/');
+        void completeLeave(); // P5-T30
       });
       return true;
     });
@@ -182,12 +184,12 @@ export function Room({ request }: RoomProps) {
 
   const onRename = useCallback((displayName: string) => services.room.rename?.(displayName) ?? Promise.resolve({ ok: false as const, code: 'client.disconnected' }), []);
   const onLeft = useCallback(() => {
-    if (!savePending.current) navigate('/'); // the save prompt is open: the exit continues from its buttons
+    if (!savePending.current) void completeLeave(); // the save prompt is open: the exit continues from its buttons (P5-T30: survey / redirect, else the landing page)
   }, []);
   // P5-T14: the voice commands act through the same paths as the dock (flags, features, roles and the leave guard included)
   const voiceLeave = useCallback(() => {
     services.room.leave();
-    if (!savePending.current) navigate('/');
+    if (!savePending.current) void completeLeave(); // P5-T30: the same exit as the dock (survey / redirect, else the landing page)
   }, []);
   useVoiceActions({ panels: { settings: PANEL_SETTINGS, network: PANEL_NETWORK, recording: PANEL_RECORDING }, leave: voiceLeave });
   // P5-T08 (P5 tile): the overlay of the annotations on a shared screen. `VideoTile` is memoised on `overlay`, so the element of a tile is
@@ -210,6 +212,7 @@ export function Room({ request }: RoomProps) {
 
   // P4-T17: denial / kick / room-closed screens replace the room
   if (hasEndState) return <EndState />;
+  if (leaving) return <LeavingWait />; // P5-T30
   if (connection === 'lobby') return <WaitingScreen slug={request.roomId} />; // P5-T12
 
   return (
@@ -298,5 +301,25 @@ export function Room({ request }: RoomProps) {
         }}
       />
     </div>
+  );
+}
+
+/** P5-T30: the exit (recording saved, room left) runs before the page goes to the survey / redirect URL. */
+function LeavingWait() {
+  const { t } = useI18n();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+    announce(t('Leaving the room…', { ns: 'toasts' }));
+  }, [t]);
+  return (
+    <main id="main" className="ae-room-wait" data-testid="leaving-wait">
+      <h1 ref={heading} tabIndex={-1} className="ae-room-wait__title">
+        {t('Leaving the room…', { ns: 'dialogs' })}
+      </h1>
+      <p className="ae-room-wait__body" role="status">
+        <Spinner /> {t('Saving your session. You will be taken on in a moment.', { ns: 'dialogs' })}
+      </p>
+    </main>
   );
 }
