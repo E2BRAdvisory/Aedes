@@ -16,31 +16,50 @@ func (cl *t09Client) t12Frames(names map[string]string) []string {
 	cl.t.Helper()
 	var out []string
 	for _, env := range cl.sync() {
-		switch env.Type {
-		case "room.peer.updated":
-			p := jtDecode[protocol.RoomPeerUpdated](cl.t, env.Payload)
-			if p.Changes.Role == nil {
-				out = append(out, "updated:"+names[p.PeerID]+":other")
-				continue
-			}
-			out = append(out, "updated:"+names[p.PeerID]+":"+string(*p.Changes.Role))
-		case "room.updated":
-			u := jtDecode[protocol.RoomUpdated](cl.t, env.Payload)
-			s := "room"
-			if u.HostID != nil {
-				s += ":host=" + names[*u.HostID]
-			}
-			if u.By != "" {
-				s += ":by=" + names[u.By]
-			}
-			out = append(out, s)
-		case "ack":
-			out = append(out, "ack")
-		default:
-			out = append(out, string(env.Type))
-		}
+		out = append(out, t12Line(cl.t, env, names))
 	}
 	return out
+}
+
+// t12FramesN waits for the first n frames (a read with the harness timeout each) and then, with a sync,
+// collects whatever else was sent before its answer. A sync alone is not enough after a frame that the
+// hub emitted as part of a larger command: the sync answer can overtake the frames the hub has still to
+// queue, so the frames that must arrive are awaited, and only the ones that must not arrive are
+// asserted by absence.
+func (cl *t09Client) t12FramesN(n int, names map[string]string) []string {
+	cl.t.Helper()
+	var out []string
+	for len(out) < n {
+		out = append(out, t12Line(cl.t, cl.recv(), names))
+	}
+	return append(out, cl.t12Frames(names)...)
+}
+
+// t12Line renders one frame of the role tests as a readable line.
+func t12Line(t *testing.T, env protocol.Envelope, names map[string]string) string {
+	t.Helper()
+	switch env.Type {
+	case "room.peer.updated":
+		p := jtDecode[protocol.RoomPeerUpdated](t, env.Payload)
+		if p.Changes.Role == nil {
+			return "updated:" + names[p.PeerID] + ":other"
+		}
+		return "updated:" + names[p.PeerID] + ":" + string(*p.Changes.Role)
+	case "room.updated":
+		u := jtDecode[protocol.RoomUpdated](t, env.Payload)
+		s := "room"
+		if u.HostID != nil {
+			s += ":host=" + names[*u.HostID]
+		}
+		if u.By != "" {
+			s += ":by=" + names[u.By]
+		}
+		return s
+	case "ack":
+		return "ack"
+	default:
+		return string(env.Type)
+	}
 }
 
 func t12Equal(t *testing.T, what string, got []string, want ...string) {
@@ -117,7 +136,7 @@ func TestRoleSetOverWebSocket(t *testing.T) {
 	want := []string{"updated:Alice:presenter", "updated:Bob:host", "room:host=Bob:by=Alice"}
 	t12Equal(t, "alice", a.t12FramesUntilAck(id, names), append(append([]string{}, want...), "ack")...)
 	for _, cl := range []*t09Client{b, c} {
-		t12Equal(t, "the others", cl.t12Frames(names), want...)
+		t12Equal(t, "the others", cl.t12FramesN(len(want), names), want...)
 	}
 	if mi, _ := x.mgr.Member("room-a", room.PeerID(a.w.PeerID)); mi.Role != protocol.RolePresenter {
 		t.Fatalf("old host = %+v", mi)
@@ -164,7 +183,7 @@ func TestReelectionOverWebSocket(t *testing.T) {
 		if jtDecode[protocol.RoomPeerLeft](t, env.Payload).PeerID != a.w.PeerID {
 			t.Fatalf("left = %s", env.Payload)
 		}
-		t12Equal(t, "after the departure", cl.t12Frames(names), "updated:Bob:host", "room:host=Bob")
+		t12Equal(t, "after the departure", cl.t12FramesN(2, names), "updated:Bob:host", "room:host=Bob")
 	}
 	if mi, _ := x.mgr.Member("room-a", room.PeerID(b.w.PeerID)); mi.Role != protocol.RoleHost {
 		t.Fatalf("member = %+v", mi)
