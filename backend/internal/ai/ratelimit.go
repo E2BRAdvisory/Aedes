@@ -2,6 +2,7 @@ package ai
 
 import (
 	"math"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -148,9 +149,30 @@ func WithRateIdleTTL(d time.Duration) RateOption {
 	}
 }
 
+// limiterIPKey is the bucket key of a client address, the same reduction as auth.LimiterIPKey (ai does not
+// import auth): an IPv4 address as is (unmapped first), an IPv6 address reduced to its /64 prefix. It is applied
+// by the limiter itself, so that every caller (REST, WebSocket broadcast, translate, transcribe) lands in the same
+// "ip:" bucket whatever form it passes; a value that is not a bare address (an already grouped "2001:db8::/64",
+// "peer:<id>", "invalid", empty) is used as is, which makes the function idempotent.
+func limiterIPKey(s string) string {
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return s
+	}
+	a = a.Unmap().WithZone("")
+	if a.Is4() {
+		return a.String()
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return a.String()
+	}
+	return p.String()
+}
+
 // RateRequest identifies one AI request to the limiter. The IP is the client address as the
-// server's real-IP resolution gives it: the caller passes it in canonical form and, for IPv6,
-// grouped by /64 (one subscriber must not get a bucket per address). The room and peer come from
+// server's real-IP resolution gives it: the limiter groups an IPv6 address by /64 itself (one subscriber must
+// not get a bucket per address), so a caller may pass the raw address or the grouped key. The room and peer come from
 // the verified API token (REST) or from the connection (WebSocket). A field that is empty where
 // its bucket applies does not skip the bucket: it falls into a shared sentinel bucket
 // ("unknown"), so that a caller bug stays limited instead of unlimited.
@@ -462,7 +484,7 @@ type rlStep struct {
 
 func (r *RateLimiter) plan(q RateRequest) ([]rlStep, bool) {
 	s := r.set
-	ip, room, peer := q.IP, q.RoomID, q.PeerID
+	ip, room, peer := limiterIPKey(q.IP), q.RoomID, q.PeerID
 	if ip == "" {
 		ip = rlUnknown
 	}

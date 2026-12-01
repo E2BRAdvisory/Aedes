@@ -417,6 +417,35 @@ func TestAIBroadcastRunnerLimits(t *testing.T) {
 	})
 }
 
+// The WebSocket broadcast and the REST caller (which passes auth.LimiterIPKey, the /64 prefix) share one ip: bucket.
+func TestAIBroadcastRunnerIPv6SharesTheBucketWithREST(t *testing.T) {
+	e := t12aiNew(t, func(c *config.AIConfig) {
+		c.RateLimits.PerIP = config.Bucket{Rate: 0.6, Burst: 1}
+		c.RateLimits.PerPeer = config.Bucket{Rate: 600, Burst: 100, ConcurrentStreams: 4}
+		c.RateLimits.PerRoom = config.Bucket{Rate: 600, Burst: 100, ConcurrentStreams: 4}
+	})
+	req := t12aiReq("a")
+	req.IP = netip.MustParseAddr("2001:db8:1:2::1")
+	sink := newT12aiSink()
+	if _, err := e.rr.Start(context.Background(), req, sink.emit); err != nil {
+		t.Fatal(err)
+	}
+	sink.wait(t)
+	// REST from the same /64, in the form the REST layer passes.
+	if d := e.lim.Allow(RateRequest{Capability: config.AICapChat, IP: "2001:db8:1:2::/64", RoomID: "room1", PeerID: "peer1"}); d.Allowed || d.Scope != RateScopeIP {
+		t.Fatalf("REST after a broadcast from the same /64 = %+v, want the ip bucket to refuse", d)
+	}
+	// Another address of the /64 on the WebSocket side.
+	req2 := t12aiReq("b")
+	req2.IP = netip.MustParseAddr("2001:db8:1:2:aaaa::7")
+	req2.RequestedBy = "peer2"
+	_, err := e.rr.Start(context.Background(), req2, newT12aiSink().emit)
+	var ce *protocol.CodedError
+	if !errors.As(err, &ce) || ce.Code != protocol.CodeRateLimited {
+		t.Fatalf("second broadcast from the same /64 = %v, want rate.limited", err)
+	}
+}
+
 // A failure of the upstream ends the run with one ai.* error with a fixed message: nothing of what the provider said.
 func TestAIBroadcastRunnerUpstreamFailures(t *testing.T) {
 	cases := []struct {

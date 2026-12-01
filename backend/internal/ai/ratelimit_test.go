@@ -1077,3 +1077,36 @@ func TestBudgetFullTableEvictsTheOldestRecordWithoutReservations(t *testing.T) {
 	hold.Cancel()
 	h.Cancel()
 }
+
+// The limiter reduces an IPv6 address to its /64 itself: a raw address, another address of the same /64 and the
+// grouped key that REST passes all draw from one ip: bucket (R-W14c).
+func TestAIRateLimitIPKeyGroupsIPv6(t *testing.T) {
+	cases := []struct {
+		name, a, b string
+		same       bool
+	}{
+		{"raw v6 and its /64 key", "2001:db8:1:2::1", "2001:db8:1:2::/64", true},
+		{"two addresses of one /64", "2001:db8:1:2::1", "2001:db8:1:2:ffff::9", true},
+		{"zone is dropped", "fe80::1%eth0", "fe80::2", true},
+		{"other /64", "2001:db8:1:2::1", "2001:db8:1:3::1", false},
+		{"v4 as is", "192.0.2.7", "192.0.2.7", true},
+		{"v4 and another v4", "192.0.2.7", "192.0.2.8", false},
+		{"v4-mapped v6 is the v4", "::ffff:192.0.2.7", "192.0.2.7", true},
+		{"unknown peer key stays apart", "peer:p1", "peer:p2", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l, _ := t06aiLimiter(t, t06aiSettings(func(s *RateSettings) { s.PerIP = config.Bucket{Rate: 0.6, Burst: 1} }))
+			if d := l.Allow(t06aiChat(tc.a, "r1", "p1")); !d.Allowed {
+				t.Fatalf("first request refused: %+v", d)
+			}
+			d := l.Allow(t06aiChat(tc.b, "r2", "p2"))
+			if tc.same && (d.Allowed || d.Scope != RateScopeIP) {
+				t.Errorf("%q and %q must share the ip bucket: %+v", tc.a, tc.b, d)
+			}
+			if !tc.same && !d.Allowed {
+				t.Errorf("%q and %q must not share the ip bucket: %+v", tc.a, tc.b, d)
+			}
+		})
+	}
+}

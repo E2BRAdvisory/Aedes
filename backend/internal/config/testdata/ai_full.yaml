@@ -79,7 +79,7 @@ ai:
       rate_per_10_minutes: 3           # per room
 
   providers:
-    - id: "local-ollama"               # ^[a-z0-9][a-z0-9-]{0,62}$ ; "custom" is reserved for BYOK
+    - id: "local-ollama"               # ^[a-z0-9][a-z0-9-]{0,62}$ ; "custom", "byok" and "other" are reserved
       name: "Ollama (local)"
       base_url: "http://127.0.0.1:11434/v1"
       api_key: ""                      # optional; "${OLLAMA_API_KEY}" style interpolation supported

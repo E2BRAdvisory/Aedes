@@ -88,6 +88,9 @@ func TestAIValidateV1ProviderID(t *testing.T) {
 			c.AI.Providers = append(c.AI.Providers, c.AI.Providers[0])
 		}, codeAIIDDuplicate, "providers[1].id"},
 		{"V1 invalid reserved custom", func(c *Config) { id("custom")(c); c.AI.DefaultProvider = "custom" }, codeAIIDReserved, "providers[0].id"},
+		{"V1 invalid reserved byok (metric label)", func(c *Config) { id("byok")(c); c.AI.DefaultProvider = "byok" }, codeAIIDReserved, "providers[0].id"},
+		{"V1 invalid reserved other (metric label)", func(c *Config) { id("other")(c); c.AI.DefaultProvider = "other" }, codeAIIDReserved, "providers[0].id"},
+		{"V1 valid byok-prefixed id", func(c *Config) { id("byok-2")(c); c.AI.DefaultProvider = "byok-2" }, "", ""},
 	})
 }
 
@@ -131,18 +134,18 @@ func TestAIValidateV4CapabilityProvider(t *testing.T) {
 	second := func(caps ...string) func(*Config) {
 		return func(c *Config) {
 			c.AI.Providers = append(c.AI.Providers, ProviderConfig{
-				ID: "other", Name: "Other", BaseURL: "https://o.example.com/v1", DefaultModel: "m", TokenParam: "max_tokens", MaxTokens: 1, Capabilities: caps,
+				ID: "second", Name: "Other", BaseURL: "https://o.example.com/v1", DefaultModel: "m", TokenParam: "max_tokens", MaxTokens: 1, Capabilities: caps,
 			})
 		}
 	}
 	runAIRuleCases(t, []aiRuleCase{
 		{"V4 valid explicit provider declares the capability", func(c *Config) {
 			second("translate")(c)
-			c.AI.Capabilities.Translate.Enabled, c.AI.Capabilities.Translate.Provider = true, "other"
+			c.AI.Capabilities.Translate.Enabled, c.AI.Capabilities.Translate.Provider = true, "second"
 		}, "", ""},
 		{"V4 invalid explicit provider lacks the capability", func(c *Config) {
 			second("chat")(c)
-			c.AI.Capabilities.Translate.Provider = "other"
+			c.AI.Capabilities.Translate.Provider = "second"
 		}, codeAICapProvider, "translate.provider"},
 		{"V4 invalid explicit provider unknown", func(c *Config) { c.AI.Capabilities.Transcribe.Provider = "ghost" }, codeAICapProvider, "transcribe.provider"},
 		{"V4 valid empty provider, default declares it", func(c *Config) { c.AI.Capabilities.Translate.Enabled = true }, "", ""},

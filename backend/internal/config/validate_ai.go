@@ -314,6 +314,11 @@ func (v *validator) aiCapabilities(a *AIConfig) {
 	v.aiRange("ai.capabilities.summarize.rate_per_10_minutes", sm.RatePer10Minutes, 1, 100000)
 }
 
+// reservedAIProviderIDs are the ids no configured provider may take: "custom" names BYOK endpoints in the API and
+// "byok" and "other" are the metric labels of a per-request endpoint and of an unconfigured id (ai.ProviderBYOK,
+// ai.ProviderOther): a configured provider with one of them would be indistinguishable from those in the series.
+var reservedAIProviderIDs = []string{BYOKProviderID, "byok", "other"}
+
 // maxAIProviderTokens is the upper bound of every max_tokens ([03] V9).
 const maxAIProviderTokens = 131072
 
@@ -325,8 +330,8 @@ func (v *validator) aiProviders(a *AIConfig) {
 
 		// V1
 		switch {
-		case pc.ID == BYOKProviderID:
-			v.errc(p+".id", codeAIIDReserved, "%q is reserved for BYOK endpoints", BYOKProviderID)
+		case slices.Contains(reservedAIProviderIDs, pc.ID):
+			v.errc(p+".id", codeAIIDReserved, "%q is reserved (BYOK endpoints and metric labels)", pc.ID)
 		case !aiProviderIDRe.MatchString(pc.ID):
 			v.errc(p+".id", codeAIIDInvalid, "must match %s", aiProviderIDRe.String())
 		case seen[pc.ID]:
