@@ -78,6 +78,10 @@ type Config struct {
 	// SingleSessionPerIdentity is room.single_session_per_identity (default false, 02 section 4.7): an
 	// authenticated identity that joins a room it is already in supersedes its older session (grace.go).
 	SingleSessionPerIdentity bool
+	// The operator's quotas of the polls and of the whiteboard (room.polls.*, room.whiteboard.*). Zero, a negative value or one
+	// above the maximum of the protocol is that maximum (quotas.go): the configuration can only be stricter than the wire limits.
+	PollsMax, PollOptionsMax                       int
+	WbObjectsMax, WbObjectBytesMax, WbRoomBytesMax int
 }
 
 // DefaultConfig returns the values fixed by 01 section 3.
@@ -541,36 +545,56 @@ func (m *manager) Shutdown(ctx context.Context, msg string) error {
 	return m.shutdownErr
 }
 
+// shutdownRounds bounds the passes of shutdown over the hubs of the map: the first tells every hub, the next ones
+// the successors that a rebuild racing with the shutdown has put in the map (a hub panics at most PanicLimit
+// times in a window, so a chain of rebuilds is short).
+const shutdownRounds = 8
+
 func (m *manager) shutdown(ctx context.Context, msg string) error {
 	m.mu.Lock()
-	m.closing.Store(true)
-	hubs := make([]*hub, 0, len(m.rooms))
-	for _, h := range m.rooms {
-		hubs = append(hubs, h)
-	}
+	m.closing.Store(true) // from here no hub is created, a breakout sub-room included (GetOrCreate checks it under this lock)
 	m.mu.Unlock()
 
-	var wg sync.WaitGroup
-	for _, h := range hubs {
-		wg.Add(1)
-		go func() { // ends with the hub or with ctx
-			defer wg.Done()
-			_ = h.Submit(ctx, ShutdownCmd{Reason: protocol.ShutdownRestart, Message: msg})
-			select {
-			case <-h.Done():
-			case <-ctx.Done():
-			}
-		}()
+	// Every hub of the map, breakout sub-rooms included, is told once with ShutdownCmd (members and lobby waiters get
+	// session.shutdown now and the 4010 close one flush interval later, then PeerLeft{server_shutdown}). A hub whose
+	// queue is full is retried by Submit until ctx ends. A rebuild that races with the shutdown leaves a successor that
+	// the first pass did not see: the passes repeat until a pass finds nothing new.
+	told := map[*hub]struct{}{}
+	for range shutdownRounds {
+		fresh := m.hubsNotIn(told)
+		if len(fresh) == 0 {
+			break
+		}
+		var wg sync.WaitGroup
+		for _, h := range fresh {
+			told[h] = struct{}{}
+			wg.Add(1)
+			go func() { // ends with the hub or with ctx
+				defer wg.Done()
+				_ = h.Submit(ctx, ShutdownCmd{Reason: protocol.ShutdownRestart, Message: msg})
+				select {
+				case <-h.Done():
+				case <-ctx.Done():
+				}
+			}()
+		}
+		wg.Wait()
+		if ctx.Err() != nil {
+			break
+		}
 	}
-	wg.Wait()
 
 	var err error
 	if cerr := ctx.Err(); cerr != nil {
-		for _, h := range hubs {
+		abandoned := 0
+		for h := range told {
 			if !h.isDone() {
-				err = fmt.Errorf("shutdown: hubs abandoned: %w", cerr)
-				break
+				abandoned++
+				m.deps.Logger.Warn("shutdown: hub abandoned, its members are closed by the cancelled context", "room_id", string(h.id)) // logging.KeyRoomID, hashed by log.hash_room_ids
 			}
+		}
+		if abandoned > 0 {
+			err = fmt.Errorf("shutdown: hubs abandoned: %w", cerr)
 		}
 	}
 	// A rebuild racing with the shutdown may have left a successor: it is stopped by cancel below.
@@ -583,6 +607,20 @@ func (m *manager) shutdown(ctx context.Context, msg string) error {
 	<-m.reaperDone
 	m.waitHubs(ctx)
 	return err
+}
+
+// hubsNotIn lists the hubs of the map that are not in seen, ordered by room id.
+func (m *manager) hubsNotIn(seen map[*hub]struct{}) []*hub {
+	m.mu.RLock()
+	hubs := make([]*hub, 0, len(m.rooms))
+	for _, h := range m.rooms {
+		if _, ok := seen[h]; !ok {
+			hubs = append(hubs, h)
+		}
+	}
+	m.mu.RUnlock()
+	sort.Slice(hubs, func(i, j int) bool { return hubs[i].id < hubs[j].id })
+	return hubs
 }
 
 // waitHubs waits (bounded by the hubs' own prompt reaction to the cancelled
