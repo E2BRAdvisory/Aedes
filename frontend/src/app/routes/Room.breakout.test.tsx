@@ -194,3 +194,45 @@ describe('Room: moving between rooms on the same connection', () => {
     expect(rig.pcs.created.every((pc) => pc.connectionState === 'closed')).toBe(true);
   });
 });
+
+// W15 integration (P5-T11 ↔ P5-T30): leaving from a breakout room ends the visit (it is not a move), and a move is not a leave.
+describe('Room: breakout rooms and the leave flow', () => {
+  const setRedirect = (url: string): void => {
+    const info = roomStore.getState().serverInfo;
+    if (info === null) throw new Error('no welcome yet');
+    act(() => {
+      roomStore.setState({ serverInfo: { ...info, features: { ...info.features, survey: { active: false }, redirect: { active: true, url } } } });
+    });
+  };
+
+  it('Leave in a breakout room sends room.leave once, forgets the ticket, does not go back to the main room, then follows the redirect', async () => {
+    await mountRoom('guest');
+    await serverSends('breakout.move', { roomId: SUB, roomName: 'Room 1', isMain: false, reason: 'host', ticket: TICKET, expiresAt: TS + 12 * 3_600_000 });
+    expect(roomStore.getState().roomId).toBe(SUB);
+    setRedirect('https://bye.test/thanks');
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    const fake = rig.env.signaling?.storage as { getItem(k: string): string | null };
+    await user().click(screen.getByRole('button', { name: 'Leave room' }));
+    await act(async () => {
+      await settle(10);
+      await rig.runtime.whenExited();
+      await settle(10);
+    });
+    expect(framesOf('room.leave')).toHaveLength(1);
+    expect(framesOf('breakout.return')).toHaveLength(0);
+    expect(framesOf('room.join')).toHaveLength(2); // the first join and the move: no join back to the main room
+    expect(fake.getItem(`aedes.bo.${ROOM}`)).toBeNull();
+    expect(assign).toHaveBeenCalledExactlyOnceWith('https://bye.test/thanks');
+  });
+
+  it('a move between rooms is not a leave: no redirect, no leaving screen', async () => {
+    await mountRoom('guest');
+    setRedirect('https://bye.test/thanks');
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    await serverSends('breakout.move', { roomId: SUB, roomName: 'Room 1', isMain: false, reason: 'host', ticket: TICKET, expiresAt: TS + 12 * 3_600_000 });
+    expect(roomStore.getState().roomId).toBe(SUB);
+    expect(framesOf('room.leave')).toHaveLength(0);
+    expect(screen.queryByTestId('leaving-wait')).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+  });
+});
