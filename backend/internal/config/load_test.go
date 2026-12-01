@@ -107,7 +107,8 @@ func TestLoadFullFixture(t *testing.T) {
 	}
 }
 
-// The e2e harness config of the frontend must stay loadable by the schema.
+// The e2e harness config of the frontend must stay loadable by the schema. It logs at debug: the log attached to a failed
+// E2E test carries the session and close events (P4-T20).
 func TestLoadE2EConfig(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "frontend", "tests", "e2e", "config.e2e.yaml")
 	if _, err := os.Stat(path); err != nil {
@@ -115,7 +116,7 @@ func TestLoadE2EConfig(t *testing.T) {
 	}
 	cfg, _ := mustLoad(t, path, secretEnv(t), "AEDES_SERVER_PUBLIC_URL=http://127.0.0.1:3100")
 	if cfg.Server.Listen != "127.0.0.1:3100" || cfg.Server.ShutdownTimeout.Std() != 5*time.Second ||
-		cfg.Log.Level != "info" || cfg.Room.MaxParticipants != 8 || cfg.Room.IdleTTL.Std() != time.Minute ||
+		cfg.Log.Level != "debug" || cfg.Room.MaxParticipants != 8 || cfg.Room.IdleTTL.Std() != time.Minute ||
 		len(cfg.TURN.StunURLs) != 0 || cfg.Server.PublicURL != "http://127.0.0.1:3100" {
 		t.Fatalf("e2e config misread: %+v", cfg.Server)
 	}
