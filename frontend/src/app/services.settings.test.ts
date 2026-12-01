@@ -8,6 +8,7 @@ import {
   coreVideoFps,
   coreVideoQuality,
   getMicLevel,
+  lobby,
   publishMicLevel,
   services,
   setSettingsCommands,
@@ -86,7 +87,7 @@ describe('microphone level', () => {
 describe('inert settings commands', () => {
   it('answer "not available" outside a visit and never throw', async () => {
     await expect(settingsServices.setNoiseSuppressionForAll(true)).resolves.toEqual({ ok: false, code: 'client.disconnected' });
-    await expect(settingsServices.setLobby(true)).resolves.toEqual({ ok: false, code: 'client.disconnected' });
+    expect(settingsServices).not.toHaveProperty('setLobby'); // lobby.set belongs to the lobby facade (P5-T12)
     await expect(settingsServices.setVideoQuality('hd', 30)).resolves.toBeUndefined();
   });
 });
@@ -112,12 +113,12 @@ describe('settings commands over the wire', () => {
     expect(ns).toHaveLength(1);
     expect(ns[0]?.payload).toEqual({ enabled: true });
     expect(ns[0]).not.toHaveProperty('targetPeerId'); // everyone, not one peer
-    await expect(run(settingsServices.setLobby(true))).resolves.toEqual({ ok: false, code: 'auth.forbidden' });
+    await expect(run(lobby.setEnabled(true))).resolves.toEqual({ ok: false, code: 'auth.forbidden' }); // the Room tab's path (P5-T12 facade)
     expect(r.frames('lobby.set')[0]?.payload).toEqual({ enabled: true });
     // after the exit the facade is inert again
     r.runtime.session.leave();
     await r.runtime.whenExited();
-    await expect(settingsServices.setLobby(false)).resolves.toEqual({ ok: false, code: 'client.disconnected' });
+    await expect(lobby.setEnabled(false)).resolves.toEqual({ ok: false, code: 'client.disconnected' });
   });
 
   it('rename sends the picture only when there is one, and an empty string clears it', async () => {

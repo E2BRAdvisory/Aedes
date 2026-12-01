@@ -3846,14 +3846,12 @@ export interface SettingsCommands {
   setVideoQuality(quality: SettingsVideoQuality, fps: number): Promise<void>;
   /** `moderation.noise_suppression` for every other member (presenter level). */
   setNoiseSuppressionForAll(enabled: boolean): Promise<ModerationOutcome>;
-  /** `lobby.set` (presenter level): turning it off admits everyone who waits. */
-  setLobby(enabled: boolean): Promise<ModerationOutcome>;
+  // `lobby.set` is not here: the Room tab uses `lobby.setEnabled` (P5-T12)
 }
 
 export const inertSettingsCommands: SettingsCommands = {
   setVideoQuality: () => Promise.resolve(),
   setNoiseSuppressionForAll: unavailable,
-  setLobby: unavailable,
 };
 
 let settingsCommands: SettingsCommands = inertSettingsCommands;
@@ -3861,7 +3859,6 @@ let settingsCommands: SettingsCommands = inertSettingsCommands;
 export const settingsServices: SettingsCommands = {
   setVideoQuality: (q, f) => settingsCommands.setVideoQuality(q, f),
   setNoiseSuppressionForAll: (e) => settingsCommands.setNoiseSuppressionForAll(e),
-  setLobby: (e) => settingsCommands.setLobby(e),
 };
 
 /** Injection point (room runtime, tests). Returns the previous implementation; `null` restores the inert one. */
@@ -3880,7 +3877,6 @@ function makeSettingsCommands(client: Pick<SignalingClient, 'request'>, media: P
   return {
     setVideoQuality: (quality, fps) => media.setVideoQuality(coreVideoQuality(quality), coreVideoFps(fps)).catch(() => undefined),
     setNoiseSuppressionForAll: (enabled) => outcome(client.request('moderation.noise_suppression', { enabled })),
-    setLobby: (enabled) => outcome(client.request('lobby.set', { enabled })),
   };
 }
 // ---- end P5-T22 ----------------------------------------------------------------------------------------------------

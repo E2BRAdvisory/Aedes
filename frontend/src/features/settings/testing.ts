@@ -6,9 +6,12 @@ import {
   nullRoomCommands,
   services,
   setCaptions,
+  setLobbyService,
   setModerationService,
   setRecording,
   setSettingsCommands,
+  type LobbyOutcome,
+  type LobbyService,
   type MediaCommands,
   type ModerationOutcome,
   type ModerationService,
@@ -52,6 +55,7 @@ export function resetSettingsState(): void {
   moderationDialogStore.getState().close();
   toastQueue.clear();
   setModerationService(null);
+  setLobbyService(null);
   setSettingsCommands(null);
   setCaptions(null);
   setRecording(null);
@@ -91,9 +95,18 @@ export function installSettingsCommands(outcome: ModerationOutcome = { ok: true 
   const mock: MockedSettingsCommands = {
     setVideoQuality: vi.fn<SettingsCommands['setVideoQuality']>(() => Promise.resolve()),
     setNoiseSuppressionForAll: vi.fn<SettingsCommands['setNoiseSuppressionForAll']>(() => Promise.resolve(outcome)),
-    setLobby: vi.fn<SettingsCommands['setLobby']>(() => Promise.resolve(outcome)),
   };
   setSettingsCommands(mock);
+  return mock;
+}
+
+export type MockedLobbyService = { [K in keyof LobbyService]: Mock<LobbyService[K]> };
+
+/** The lobby facade of P5-T12 (the Room tab turns the lobby on and off through it); every command answers `outcome`. */
+export function installLobbyService(outcome: LobbyOutcome = { ok: true }): MockedLobbyService {
+  const answer = () => Promise.resolve(outcome);
+  const mock: MockedLobbyService = { accept: vi.fn(answer), reject: vi.fn(answer), acceptAll: vi.fn(answer), rejectAll: vi.fn(answer), setEnabled: vi.fn(answer) };
+  setLobbyService(mock);
   return mock;
 }
 

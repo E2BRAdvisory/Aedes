@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { clavisService, getCaptions, moderation, settingsServices } from '../../app/services';
+import { clavisService, getCaptions, lobby, moderation, settingsServices } from '../../app/services';
 import { useI18n } from '../../i18n/react';
 import type { Features } from '../../core/signaling/protocol.gen';
 import { useCollabStore } from '../../store/collabStore';
@@ -137,7 +137,7 @@ export function RoomSettings({ openMail }: RoomSettingsProps) {
   const toggle = (which: 'join' | 'lobby', next: boolean): void => {
     if (busy !== null) return;
     setBusy(which);
-    const send = which === 'join' ? () => moderation.setJoinLock(next) : () => settingsServices.setLobby(next);
+    const send = which === 'join' ? () => moderation.setJoinLock(next) : () => lobby.setEnabled(next); // W15 integration: the lobby facade of P5-T12
     const message =
       which === 'join'
         ? next ? t('Joining is locked', { ns: 'toasts' }) : t('Joining is open again', { ns: 'toasts' })

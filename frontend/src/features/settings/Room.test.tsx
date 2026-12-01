@@ -8,7 +8,7 @@ import { collabStore } from '../../store/collabStore';
 import { roomStore } from '../../store/roomStore';
 import { moderationDialogStore } from '../moderation/dialogState';
 import { RoomSettings, buildMailto } from './Room';
-import { featuresOf, installModeration, installSettingsCommands, loadEnglish, resetSettingsState, seedRoom, toastTexts } from './testing';
+import { featuresOf, installLobbyService, installModeration, installSettingsCommands, loadEnglish, resetSettingsState, seedRoom, toastTexts } from './testing';
 
 beforeEach(async () => {
   resetSettingsState();
@@ -116,13 +116,14 @@ describe('RoomSettings: access', () => {
 
   it('the lobby switch follows the server state, calls lobby.set and is absent when the server has no lobby', async () => {
     seedRoom('host', featuresOf({ lobby: true }));
-    const cmd = installSettingsCommands();
+    installSettingsCommands();
+    const lobbyFacade = installLobbyService();
     const user = userEvent.setup();
     mount();
     const sw = screen.getByRole('switch', { name: 'Lobby' });
     expect(sw.getAttribute('aria-checked')).toBe('false');
     await user.click(sw);
-    expect(cmd.setLobby).toHaveBeenCalledWith(true);
+    expect(lobbyFacade.setEnabled).toHaveBeenCalledWith(true); // the P5-T12 facade, not a settings command
     await waitFor(() => {
       expect(toastTexts()).toEqual(['The lobby is on']);
     });
@@ -131,7 +132,7 @@ describe('RoomSettings: access', () => {
     });
     expect(screen.getByRole('switch', { name: 'Lobby' }).getAttribute('aria-checked')).toBe('true');
     await user.click(screen.getByRole('switch', { name: 'Lobby' }));
-    expect(cmd.setLobby).toHaveBeenLastCalledWith(false);
+    expect(lobbyFacade.setEnabled).toHaveBeenLastCalledWith(false);
     cleanup();
     seedRoom('host', featuresOf({ lobby: false }));
     mount();
