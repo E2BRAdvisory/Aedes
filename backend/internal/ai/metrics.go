@@ -9,8 +9,9 @@ import (
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 )
 
-// Observability of the gateway ([03] 3.11, P3-T14). This file is the port of the five metrics of the AI gateway
-// and the one place that decides what counts as an outcome:
+// Observability of the gateway ([03] 3.11, P3-T14). This file is the port of the metrics of the AI gateway: the five
+// of a request (Metrics, below) and the four events that belong to no single request (EventMetrics), and the one place
+// that decides what counts as an outcome. The five of a request:
 //
 //	aedes_ai_requests_total{capability, provider, transport, outcome}
 //	aedes_ai_request_duration_seconds{capability, provider}
@@ -45,6 +46,74 @@ type Metrics interface {
 	AITokens(provider, kind string, n int)
 	// AIActiveStreams adds delta (+1 when a stream starts, -1 when it ends) to the streams of a transport.
 	AIActiveStreams(transport string, delta int)
+}
+
+// EventMetrics are the counters of what happens around the requests ([03] 3.11): an upstream failure, an SSRF refusal,
+// a lookup of a models cache, a reload of the configuration. Every value is of a closed set (class, reason, result):
+// never a model, a URL, an address or a room. *observability.Metrics satisfies it as it is; every producer takes it
+// as an option and a nil one counts nothing. Methods must be safe for concurrent use and must not block.
+type EventMetrics interface {
+	// AIUpstreamError counts a request that failed on the upstream, once per call (not per retry): provider a
+	// configured id or "byok", class one of the Class* constants.
+	AIUpstreamError(provider, class string)
+	// AISSRFBlocked counts a destination refused by the URL policy or by the dial guard: reason one of the Reject*
+	// constants.
+	AISSRFBlocked(reason string)
+	// AIModelsCache counts a lookup of the models cache of a server provider: hit, miss, stale or error.
+	AIModelsCache(result string)
+	// AIConfigReload counts a reload of the configuration: ok or error.
+	AIConfigReload(result string)
+}
+
+// Classes of an upstream failure (aedes_ai_upstream_errors_total{class}, the closed set of [03] 3.11).
+const (
+	Class4xx      = "4xx"
+	Class5xx      = "5xx"
+	ClassNet      = "net"
+	ClassTimeout  = "timeout"
+	ClassSSRF     = "ssrf"
+	ClassRedirect = "redirect"
+	ClassTooLarge = "too_large"
+)
+
+// Results of a models cache lookup and of a configuration reload.
+const (
+	CacheHit    = "hit"
+	CacheMiss   = "miss"
+	CacheStale  = "stale"
+	CacheError  = "error"
+	ReloadOK    = "ok"
+	ReloadError = "error"
+)
+
+// UpstreamClass is the class of a failed exchange, "" when none of the closed set fits (an answer that was
+// understood as neither a success nor a failure, such as a 200 with a body that is not a completion: counted
+// as an upstream_error outcome of the request, but not as a class). The special codes (timeout, redirect, a
+// body over the cap, a destination the guard refused) come first; then the HTTP status of the upstream; a
+// failure with no status that is neither of those is a network failure.
+func UpstreamClass(ue *UpstreamError) string {
+	if ue == nil {
+		return ""
+	}
+	switch ue.Code {
+	case protocol.CodeAIUpstreamTimeout:
+		return ClassTimeout
+	case protocol.CodeAIUpstreamRedirect:
+		return ClassRedirect
+	case protocol.CodeAIUpstreamResponseTooLarge:
+		return ClassTooLarge
+	case protocol.CodeAIBYOKURLRejected:
+		return ClassSSRF
+	}
+	switch {
+	case ue.Status >= 500 && ue.Status < 600:
+		return Class5xx
+	case ue.Status >= 400 && ue.Status < 500:
+		return Class4xx
+	case ue.Status == 0 && ue.Code == protocol.CodeAIUpstreamUnavailable:
+		return ClassNet
+	}
+	return ""
 }
 
 // Transports of a request.

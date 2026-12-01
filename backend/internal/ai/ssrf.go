@@ -453,6 +453,9 @@ type Guard struct {
 	// denyPrivate is consulted at every dial, so a hot reload takes effect without a new Guard.
 	denyPrivate func() bool
 
+	// blocked is told the Reason of every destination the guard refuses at a dial (nil counts nothing).
+	blocked func(reason string)
+
 	// Test-only seams (unexported: no config or request can set them).
 	allowAddr func(netip.Addr) bool                                             // admits an address the deny list refuses
 	dial      func(ctx context.Context, network, addr string) (net.Conn, error) // replaces the socket dial
@@ -528,6 +531,16 @@ func (g *Guard) resolve(ctx context.Context, host string) ([]netip.Addr, error) 
 // DialContext resolves the host once, checks every answer, and connects to the vetted IP
 // itself (never to the name): there is no second resolution to rebind.
 func (g *Guard) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := g.dialContext(ctx, network, addr)
+	if err != nil && g.blocked != nil {
+		if reason := RejectionReason(err); reason != "" {
+			g.blocked(reason)
+		}
+	}
+	return c, err
+}
+
+func (g *Guard) dialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	switch network {
 	case "tcp", "tcp4", "tcp6":
 	default:

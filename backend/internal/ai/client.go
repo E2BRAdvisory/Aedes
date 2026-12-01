@@ -171,6 +171,9 @@ type ClientConfig struct {
 	// the client removes Authorization and every configured header before the policy runs.
 	CheckRedirect func(req *http.Request, via []*http.Request) error
 
+	// Metrics counts the upstream failures of the client (nil counts nothing).
+	Metrics EventMetrics
+
 	// Logger receives the per-call lines (nil discards them). It must be the redacting logger.
 	Logger *slog.Logger
 	// Clock and Jitter make the retry loop deterministic in tests: Jitter returns a value in
@@ -878,6 +881,24 @@ func (c *Client) send(ctx context.Context, ex *exchange, stream bool) (*inflight
 // jitter on 500 ms * 2^n (or the upstream Retry-After when that is longer), stops when the
 // context ends or when the wait would outlive its deadline, and returns the attempts used.
 func (c *Client) retry(ctx context.Context, limit int, op string, fn func() error) (int, error) {
+	n, err := c.retryLoop(ctx, limit, op, fn)
+	c.countUpstreamError(err)
+	return n, err
+}
+
+// countUpstreamError counts the final failure of a call (once, not per attempt) in the class of its UpstreamError.
+// A cancelled call, a closed client and an error that is not an UpstreamError are not an upstream verdict.
+func (c *Client) countUpstreamError(err error) {
+	var ue *UpstreamError
+	if c.cfg.Metrics == nil || !errors.As(err, &ue) {
+		return
+	}
+	if class := UpstreamClass(ue); class != "" {
+		c.cfg.Metrics.AIUpstreamError(c.cfg.ID, class)
+	}
+}
+
+func (c *Client) retryLoop(ctx context.Context, limit int, op string, fn func() error) (int, error) {
 	for n := 1; ; n++ {
 		err := fn()
 		if err == nil {

@@ -255,6 +255,10 @@ func WithModelsClock(now func() time.Time) RegistryOption {
 	return func(r *Registry) { r.modelsNow = now }
 }
 
+// WithRegistryMetrics counts the upstream failures of the provider clients and the lookups of the models caches
+// (aedes_ai_upstream_errors_total, aedes_ai_models_cache_total); nil counts nothing.
+func WithRegistryMetrics(m EventMetrics) RegistryOption { return func(r *Registry) { r.events = m } }
+
 // WithRetireDelay overrides the delay after which the clients of a replaced snapshot are
 // closed (default 2 x max_stream_seconds of the old configuration).
 func WithRetireDelay(d time.Duration) RegistryOption { return func(r *Registry) { r.retireDelay = d } }
@@ -268,6 +272,7 @@ type Registry struct {
 	jitter      func() float64
 	retireDelay time.Duration
 	modelsNow   func() time.Time // clock of the models caches; nil = time.Now
+	events      EventMetrics     // nil counts nothing
 
 	snap atomic.Pointer[snapshot]
 
@@ -600,7 +605,7 @@ func (r *Registry) build(cfg *config.AIConfig) (*snapshot, error) {
 func (r *Registry) newProvider(cfg *config.AIConfig, p config.ProviderConfig) (*openAIProvider, error) {
 	timeout := cfg.ProviderTimeout(p)
 	cc := ClientConfigFromProvider(p, timeout)
-	cc.Logger, cc.Clock, cc.Jitter = r.log, r.clock, r.jitter
+	cc.Logger, cc.Clock, cc.Jitter, cc.Metrics = r.log, r.clock, r.jitter, r.events
 	tlsCfg, err := providerTLS(p)
 	if err != nil {
 		return nil, fmt.Errorf("ai: provider %q: %w", p.ID, err)
@@ -624,9 +629,11 @@ func (r *Registry) newProvider(cfg *config.AIConfig, p config.ProviderConfig) (*
 			info.Capabilities = append(info.Capabilities, c)
 		}
 	}
+	mc := newModelCache(client.Models, r.modelsNow, r.log, p.ID)
+	mc.events = r.events
 	return &openAIProvider{
 		info: info.clone(), caps: caps, client: client, models: slices.Clone(p.Models), anyModel: p.AllowAnyModel,
-		mc: newModelCache(client.Models, r.modelsNow, r.log, p.ID),
+		mc: mc,
 	}, nil
 }
 

@@ -89,6 +89,7 @@ type BYOK struct {
 	log     *slog.Logger
 	clock   RetryClock
 	jitter  func() float64
+	events  EventMetrics
 
 	once sync.Once
 	tr   interface{ CloseIdleConnections() }
@@ -111,6 +112,17 @@ func WithBYOKRetryClock(c RetryClock, jitter func() float64) BYOKOption {
 
 // WithBYOKLogger sets the (redacting) logger of BYOK clients.
 func WithBYOKLogger(l *slog.Logger) BYOKOption { return func(b *BYOK) { b.log = l } }
+
+// WithBYOKMetrics counts the destinations the URL policy and the dial guard refuse (aedes_ai_ssrf_blocked_total) and
+// the upstream failures of BYOK clients; nil counts nothing.
+func WithBYOKMetrics(m EventMetrics) BYOKOption {
+	return func(b *BYOK) {
+		b.events = m
+		if m != nil {
+			b.guard.blocked = m.AISSRFBlocked
+		}
+	}
+}
 
 // NewBYOK builds the BYOK front. src returns the current BYOK configuration.
 func NewBYOK(src func() config.BYOKConfig, opts ...BYOKOption) *BYOK {
@@ -159,15 +171,15 @@ func (b *BYOK) check(urls, keys []string) (*BYOKCredentials, error) {
 		return nil, &BYOKError{Code: protocol.CodeAIBYOKDisabled, Reason: "disabled"}
 	}
 	if len(urls) != 1 {
-		return nil, &BYOKError{Code: protocol.CodeAIBYOKURLRejected, Reason: RejectMalformed}
+		return nil, b.urlRejected(RejectMalformed)
 	}
 	policy, err := NewURLPolicy(cfg)
 	if err != nil {
-		return nil, &BYOKError{Code: protocol.CodeAIBYOKURLRejected, Reason: RejectPattern}
+		return nil, b.urlRejected(RejectPattern)
 	}
 	u, err := policy.Check(urls[0])
 	if err != nil {
-		return nil, &BYOKError{Code: protocol.CodeAIBYOKURLRejected, Reason: RejectionReason(err)}
+		return nil, b.urlRejected(RejectionReason(err))
 	}
 	var key config.Secret
 	if len(keys) > 1 {
@@ -184,6 +196,14 @@ func (b *BYOK) check(urls, keys []string) (*BYOKCredentials, error) {
 		key = config.Secret(keys[0])
 	}
 	return &BYOKCredentials{BaseURL: u, Key: key}, nil
+}
+
+// urlRejected is the ai.byok_url_rejected error of a refused address; it counts the refusal by its reason.
+func (b *BYOK) urlRejected(reason string) error {
+	if b.events != nil {
+		b.events.AISSRFBlocked(reason)
+	}
+	return &BYOKError{Code: protocol.CodeAIBYOKURLRejected, Reason: reason}
 }
 
 func validBYOKKey(k string, limit int) bool {
@@ -281,6 +301,7 @@ func (b *BYOK) NewClient(creds *BYOKCredentials) (*Client, error) {
 		Timeout:      b.timeout,
 		Transport:    b.transport(),
 		Logger:       b.log,
+		Metrics:      b.events,
 		Clock:        b.clock,
 		Jitter:       b.jitter,
 	})

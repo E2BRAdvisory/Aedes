@@ -54,8 +54,10 @@ type aiStack struct {
 	// runner is the room.AIRunner of the hubs; backend the signaling.AIBackend of the router.
 	runner  *ai.RoomRunner
 	backend *ai.RoomBackend
-	// metrics receives the five metrics of [03] 3.11 (P3-T14) from the REST handlers, the runner and the backend: the
-	// registry of the process (*observability.Metrics satisfies ai.Metrics as it is). Nil when the app has none.
+	// metrics receives the five metrics of a request ([03] 3.11, P3-T14) from the REST handlers, the runner and the
+	// backend: the registry of the process (*observability.Metrics satisfies ai.Metrics as it is). Nil when the app
+	// has none. The four counters around the requests (ai.EventMetrics) go to the registry, to BYOK and to the clients
+	// they build.
 	metrics ai.Metrics
 }
 
@@ -64,7 +66,13 @@ type aiStack struct {
 // the hubs have cancelled their runs by the time the runner is closed.
 func (a *app) startAI(rctx context.Context, live *config.Live, logger *slog.Logger) error {
 	cfg := func() *config.AIConfig { return &live.Config().AI }
-	reg := ai.NewRegistry(ai.WithLogger(logger))
+	// The counters around the requests (upstream failures, SSRF refusals, models cache lookups). An interface holding
+	// a nil pointer is not nil: decide here.
+	var events ai.EventMetrics
+	if a.metrics != nil {
+		events = a.metrics
+	}
+	reg := ai.NewRegistry(ai.WithLogger(logger), ai.WithRegistryMetrics(events))
 	if err := reg.Watch(rctx, live); err != nil {
 		reg.Close()
 		return fmt.Errorf("ai: providers: %w", err)
@@ -82,7 +90,7 @@ func (a *app) startAI(rctx context.Context, live *config.Live, logger *slog.Logg
 	}
 	// The configuration is read at every request (a reload applies at once); the clients of a custom endpoint
 	// are built per request and the transport only keeps idle connections, closed by the closer below.
-	s.byok = ai.NewBYOK(func() config.BYOKConfig { return live.Config().AI.BYOK }, ai.WithBYOKLogger(logger))
+	s.byok = ai.NewBYOK(func() config.BYOKConfig { return live.Config().AI.BYOK }, ai.WithBYOKLogger(logger), ai.WithBYOKMetrics(events))
 	var err error
 	if s.chat, err = ai.NewChatService(ai.ChatServiceConfig{Registry: reg, Limiter: s.limiter, BYOK: s.byok, Config: cfg, Logger: logger}); err != nil {
 		reg.Close()

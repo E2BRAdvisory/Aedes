@@ -130,6 +130,8 @@ type modelCache struct {
 	log   *slog.Logger
 	id    string
 	now   func() time.Time
+	// events counts every lookup (hit, miss, stale, error); nil counts nothing. Set before the first use.
+	events EventMetrics
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -166,6 +168,25 @@ var errModelsClosed = errors.New("ai: models cache closed")
 // list returns the models, from the cache when fresh. With force it refreshes even a fresh
 // entry, unless the entry is younger than modelsForceMinInterval.
 func (c *modelCache) list(ctx context.Context, force bool) (ModelList, error) {
+	l, res, err := c.lookup(ctx, force)
+	if c.events != nil && res != "" {
+		c.events.AIModelsCache(res)
+	}
+	return l, err
+}
+
+// staleResult is the cache result of a staleOr outcome.
+func staleResult(err error) string {
+	if err == nil {
+		return CacheStale
+	}
+	return CacheError
+}
+
+// lookup is list with the result to count: hit (a fresh entry), miss (the caller had a fetch to wait for and it
+// succeeded), stale (the last list served after a failure) or error; "" when nothing is to be counted (the caller
+// went away, the cache is closed).
+func (c *modelCache) lookup(ctx context.Context, force bool) (ModelList, string, error) {
 	{
 		c.mu.Lock()
 		now := c.now()
@@ -178,17 +199,17 @@ func (c *modelCache) list(ctx context.Context, force bool) (ModelList, error) {
 			if (!force && age < modelsTTL) || (force && age < modelsForceMinInterval) {
 				l := entryList(e, false)
 				c.mu.Unlock()
-				return l, nil
+				return l, CacheHit, nil
 			}
 		}
 		if c.negErr != nil && now.Before(c.negUntil) {
 			l, err := c.staleOr(now, c.negErr)
 			c.mu.Unlock()
-			return l, err
+			return l, staleResult(err), err
 		}
 		if c.closed {
 			c.mu.Unlock()
-			return ModelList{}, errModelsClosed
+			return ModelList{}, "", errModelsClosed
 		}
 		f := c.flight
 		if f == nil {
@@ -202,14 +223,14 @@ func (c *modelCache) list(ctx context.Context, force bool) (ModelList, error) {
 		select {
 		case <-f.done:
 		case <-ctx.Done():
-			return ModelList{}, ctx.Err()
+			return ModelList{}, "", ctx.Err()
 		}
 		c.mu.Lock()
 		now = c.now()
 		if f.err == nil && c.entry != nil {
 			l := entryList(c.entry, false)
 			c.mu.Unlock()
-			return l, nil
+			return l, CacheMiss, nil
 		}
 		err := f.err
 		if err == nil {
@@ -217,7 +238,11 @@ func (c *modelCache) list(ctx context.Context, force bool) (ModelList, error) {
 		}
 		l, err := c.staleOr(now, err)
 		c.mu.Unlock()
-		return l, err
+		res := staleResult(err)
+		if errors.Is(err, errModelsClosed) { // shutting down: not a verdict of the upstream
+			res = ""
+		}
+		return l, res, err
 	}
 }
 
