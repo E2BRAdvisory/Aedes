@@ -16,7 +16,8 @@ and use everything that 1.12.0 and 1.13.0 implemented on the server.
   that need the `apiToken` of a member (`/api/v1/ai/*`, `/api/v1/gif/*`, the Bearer form of
   `/api/v1/turn/credentials`) can now be called by a client (P2-T26).
 - Ordered shutdown on SIGINT or SIGTERM: new joins are refused, every hub tells its members (`session.shutdown`,
-  close code 4010, `room.peer.left` with `server_shutdown`) and closes them, then the remaining connections and the
+  then close code 4010) and closes them (the `join`/`disconnect` webhooks see the members leave with
+  `server_shutdown`), then the remaining connections and the
   dispatcher stop, the HTTP server drains and the webhook queue is flushed. The hubs get 6/10 of
   `server.shutdown_timeout`; a hub that has not finished by then is abandoned and logged with its `room_id`. A second
   signal, or the hard exit, never waits for the hubs. The server warns at start-up when `server.shutdown_timeout` is too
@@ -25,7 +26,8 @@ and use everything that 1.12.0 and 1.13.0 implemented on the server.
   `join`, `return`, `broadcast`, `help` and `state`, tickets with revocation, timers (end, warning, idle, return
   window), saving and restoring the state of the main room, and no hub waiting for another. A sub-room takes a join only
   with a ticket of its session, and a ban recorded in any room of the family holds in all of them. Configuration:
-  `room.breakout.enabled`, `room.breakout.max_rooms` (at most 20), `room.breakout.max_minutes` (at most 240); the
+  `room.breakout.enabled`, `room.breakout.max_rooms` and `room.breakout.max_minutes` (accepted up to 200 and 1440,
+  applied as at most 20 rooms and 240 minutes, the protocol limits); the
   welcome `limits.breakoutMaxRooms` follows `room.breakout.max_rooms` (P2-T19).
 - Web app, room page: the route `/join/{roomId}` now runs the whole join flow (explicit transition table, join in
   flight across a connection loss waits for its answer), the mesh, reconnection with resume, an ordered leave, the
@@ -55,8 +57,9 @@ and use everything that 1.12.0 and 1.13.0 implemented on the server.
 - Security gates for the AI path: a canary key never appears in errors, logs, access logs, responses, WebSocket
   frames, `/metrics` or reload status, also with a hostile upstream; an AST test fails when a file other than
   `ai/client.go` and `ai/byok.go` reads a provider key (P3-T14).
-- Frontend dependencies: Fabric 6.9.1 (MIT) and pdfjs-dist 6.5.438 (Apache-2.0), both loaded lazily when the whiteboard
-  is opened. `dependenciesMeta.canvas.built=false` keeps the install from running the native build of Fabric's
+- Frontend dependencies: Fabric 7.4.0 (MIT) and pdfjs-dist 6.5.438 (Apache-2.0), both loaded lazily when the whiteboard
+  is opened. Fabric 7.4.0 includes the fixes for the advisories of the 6.x line, and its optional dependencies no
+  longer bring the vulnerable `tar` 6 into the tree; the production `yarn npm audit` is clean. `dependenciesMeta.canvas.built=false` keeps the install from running the native build of Fabric's
   optional `canvas` package.
 
 ### Changed
@@ -107,8 +110,8 @@ and use everything that 1.12.0 and 1.13.0 implemented on the server.
   and need nothing. The shared player embeds only YouTube by default: add `https://player.vimeo.com` to
   `http.csp.extra_frame_src` for Vimeo.
 - The notices of third-party licenses are not yet part of the bundle: the lazily loaded pdf.js (Apache-2.0) and Fabric
-  (MIT) are shipped without a license file next to them. Both licenses are permissive and listed in the dependency
-  checks; the notice file is still to be added.
+  (MIT) are shipped without a license file next to them. Both licenses are permissive; the notice file is still
+  to be added.
 - An AI stream that fails after it has started (the upstream cuts or errors in the middle of the answer) is not counted
   in `aedes_ai_upstream_errors_total`, which counts the failure of a call, not of a response already being relayed.
 - Captions use the speech recognition of the browser: they work where the browser offers it (Chromium based browsers
