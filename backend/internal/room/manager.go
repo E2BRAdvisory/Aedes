@@ -82,6 +82,13 @@ type Config struct {
 	// above the maximum of the protocol is that maximum (quotas.go): the configuration can only be stricter than the wire limits.
 	PollsMax, PollOptionsMax                       int
 	WbObjectsMax, WbObjectBytesMax, WbRoomBytesMax int
+	// BreakoutDisabled turns the breakout rooms off (room.breakout.enabled: false; cmd/server maps BreakoutDisabled =
+	// !room.breakout.enabled): breakout.open is refused with server.unavailable. The zero value keeps them on.
+	BreakoutDisabled bool
+	// BreakoutMaxRooms is the most rooms a session may open (room.breakout.max_rooms); 0 or more than 20 is the 20 of the
+	// protocol. BreakoutMaxMinutes is the longest durationMin (room.breakout.max_minutes); 0 or more than 240 is the 240
+	// of the protocol (breakout.go).
+	BreakoutMaxRooms, BreakoutMaxMinutes int
 }
 
 // DefaultConfig returns the values fixed by 01 section 3.
@@ -166,7 +173,8 @@ type RoomManager interface {
 	// alert and geo lookup of the join; never blocks, safe from any goroutine).
 	Member(roomID RoomID, peerID PeerID) (MemberInfo, bool)
 	// MemberCount is the number of members of the room in the snapshot (peers_count); 0 for an
-	// unknown room. Sessions in resume grace are members.
+	// unknown room. Sessions in resume grace are members. For a main room with a breakout session the members
+	// of its sub-rooms count too (a sub-room is a room of its own for Snapshot and IsMember).
 	MemberCount(roomID RoomID) int
 	// Snapshot returns immutable summaries; a hub that does not answer within the
 	// snapshot timeout is reported with Busy set.
@@ -325,7 +333,7 @@ func (m *manager) MemberCount(roomID RoomID) int {
 	if s == nil {
 		return 0
 	}
-	return len(s.members)
+	return len(s.members) + s.inChildren // a main room whose members are all in breakout rooms is still occupied
 }
 
 func (m *manager) GetOrCreate(ctx context.Context, id RoomID, allowCreate bool, opts CreateOptions) (RoomHub, bool, error) {
@@ -419,6 +427,36 @@ func (m *manager) hubDone(h *hub, out hubOutcome) {
 	m.rooms[h.id] = nh
 }
 
+// registerChild creates the hub of a breakout sub-room for parent (01 section 3.3: the one call a hub makes into the
+// manager, under the write lock, with no Submit inside). The child gets the limits and the access policy of the parent
+// (a breakout id resolves to the policy of its main room), is linked to it (CreateOptions.Parent, so the reaper never
+// takes it) and is started before it is visible to anybody. init, when not nil, runs before the hub goroutine starts:
+// the one moment a creator may set up the state of a hub it does not own. It fails with ErrServerDraining while the
+// manager closes, ErrTooManyRooms at max_active_rooms (sub-rooms count) and an error for an id that exists.
+func (m *manager) registerChild(parent *hub, id RoomID, init func(*hub)) (*hub, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closing.Load() || m.ctx.Err() != nil {
+		return nil, ErrServerDraining
+	}
+	if _, ok := m.rooms[id]; ok {
+		return nil, fmt.Errorf("register child: room %q exists", id)
+	}
+	if m.cfg.MaxActiveRooms > 0 && len(m.rooms) >= m.cfg.MaxActiveRooms {
+		return nil, ErrTooManyRooms
+	}
+	opts := parent.opts
+	opts.Parent = &BreakoutLink{ParentID: parent.id}
+	nh := newHub(m.ctx, id, opts, make(chan Command, m.cfg.HubQueue), nil, m) //nolint:contextcheck // the hub lives as long as the manager
+	if init != nil {
+		init(nh)
+	}
+	m.publish(RoomCreated{eventBase: nh.base(), Breakout: true})
+	go nh.run()
+	m.rooms[id] = nh
+	return nh, nil
+}
+
 // ---- reaper ----
 
 func (m *manager) reaper(tk Ticker) {
@@ -434,15 +472,13 @@ func (m *manager) reaper(tk Ticker) {
 	}
 }
 
-// reapOnce asks every top-level hub whether it is idle; the hub decides. Entries
+// reapOnce asks every hub whether it is idle; the hub decides. Entries
 // are deleted by pointer equality only.
 func (m *manager) reapOnce() {
 	m.mu.RLock()
 	hubs := make([]*hub, 0, len(m.rooms))
 	for _, h := range m.rooms {
-		if h.opts.Parent == nil {
-			hubs = append(hubs, h)
-		}
+		hubs = append(hubs, h) // a sub-room is asked too: it never closes on this, it asks its parent (hub.closeIfIdle)
 	}
 	m.mu.RUnlock()
 
@@ -501,7 +537,7 @@ func (m *manager) Snapshot(ctx context.Context) ([]RoomSummary, error) {
 	defer stop()
 	out := make([]RoomSummary, 0, len(hubs))
 	for i, h := range hubs {
-		busy := RoomSummary{ID: h.id, Busy: true}
+		busy := RoomSummary{ID: h.id, Busy: true, Breakout: h.opts.Parent != nil}
 		if replies[i] == nil {
 			out = append(out, busy)
 			continue
