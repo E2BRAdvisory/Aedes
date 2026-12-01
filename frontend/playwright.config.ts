@@ -4,24 +4,24 @@ import path from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
 /**
- * Playwright (Chromium, fake media). The `webServer` runs the real Go binary, which serves the embedded SPA
- * (`yarn build` first) and the signaling WebSocket, so E2E specs exercise the production path.
+ * Playwright (Chromium, fake media). The `webServer` runs the real Go binary (through tests/e2e/fixtures/server.mjs: it
+ * builds the SPA and the server, and keeps the server log for the fixtures), which serves the embedded SPA and the
+ * signaling WebSocket, so E2E specs exercise the production path.
  *
  *   AEDES_E2E_PORT     listen port (default 3100)
- *   AEDES_E2E_BINARY   prebuilt server binary; when unset the config uses `go run ./cmd/server`
+ *   AEDES_E2E_BINARY   prebuilt server binary; when unset the SPA and the server are built before each run
  *   AEDES_E2E_REUSE=1  reuse an already running server (local debugging)
+ *   AEDES_E2E_VERBOSE=1  echo the server log on the console (it is always kept in a file and attached to failing tests)
  */
 const port = Number(process.env['AEDES_E2E_PORT'] ?? 3100);
 const baseURL = `http://127.0.0.1:${port}`;
 const isCI = process.env['CI'] !== undefined && process.env['CI'] !== '';
 
 const frontendDir = import.meta.dirname;
-const backendDir = path.resolve(frontendDir, '../backend');
 const e2eConfig = path.join(frontendDir, 'tests/e2e/config.e2e.yaml');
 
-const binary = process.env['AEDES_E2E_BINARY'];
-const serverArgs = `--config ${e2eConfig} --listen 127.0.0.1:${port}`;
-const command = binary === undefined || binary === '' ? `go -C ${backendDir} run ./cmd/server ${serverArgs}` : `${binary} ${serverArgs}`;
+const serverScript = path.join(frontendDir, 'tests/e2e/fixtures/server.mjs');
+const command = `node ${serverScript} --config ${e2eConfig} --listen 127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -35,6 +35,9 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   use: {
     baseURL,
+    // a stuck click or navigation fails in seconds with a call log instead of consuming the whole test timeout
+    actionTimeout: 15_000,
+    navigationTimeout: 30_000,
     trace: 'retain-on-failure',
     video: 'off',
     screenshot: 'only-on-failure',
@@ -61,7 +64,8 @@ export default defineConfig({
     command,
     url: `${baseURL}/healthz`,
     reuseExistingServer: process.env['AEDES_E2E_REUSE'] === '1',
-    timeout: 120_000,
+    // cold start: frontend build + Go build + listen
+    timeout: 300_000,
     stdout: 'pipe',
     stderr: 'pipe',
     env: {

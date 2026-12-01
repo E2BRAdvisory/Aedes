@@ -7,7 +7,7 @@ server:
   shutdown_timeout: 5s
 
 log:
-  level: info
+  level: debug
 
 room:
   max_participants: 8
@@ -16,3 +16,10 @@ room:
 turn:
   # Offline CI: host candidates only, no STUN/TURN round trips.
   stun_urls: []
+
+ratelimit:
+  http:
+    # Every browser context of a run comes from 127.0.0.1: the production per-IP buckets (20 tokens/min, burst 10) would
+    # throttle a suite that opens many contexts. Raised for the tests only.
+    connect_token: { max: 600, window: 1m, burst: 200 }
+    ws_upgrade: { max: 600, window: 1m, burst: 200 }
