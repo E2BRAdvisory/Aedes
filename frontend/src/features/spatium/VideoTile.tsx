@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { useI18n } from '../../i18n/react';
 import { useMediaStore } from '../../store/mediaStore';
-import { usePeersStore, type PeerView } from '../../store/peersStore';
+import { sharedScreenStream, usePeersStore, type PeerView } from '../../store/peersStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { AvatarFallback } from './AvatarFallback';
 import type { TileDescriptor } from './layout';
@@ -59,7 +59,7 @@ function pickPeer(p: PeerView | null | undefined): PeerFields | null {
     privacy: p.status.privacy,
     speaking: p.speaking,
     camStream: p.streams.cam,
-    screenStream: p.streams.screen,
+    screenStream: sharedScreenStream(p),
   };
 }
 
@@ -131,6 +131,8 @@ export const VideoTile = memo(function VideoTile({ tile, variant = 'grid', pinne
   );
 
   if (!peer) return null;
+  // a screen tile exists for a screen that is shared (Grid decides); mounted alone without one it draws nothing, no overlay either
+  if (kind === 'screen' && (stream === undefined || stream === null)) return null;
   const mirrored = self && kind === 'cam' && mirrorSetting;
   return (
     <div

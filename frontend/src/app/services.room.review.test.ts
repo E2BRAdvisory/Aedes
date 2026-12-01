@@ -3,11 +3,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { OTHER_PEER, roomJoinedPayload, type MockSocket } from '../core/signaling/testing/MockSignalingBus';
+import { PeerSession } from '../core/webrtc/PeerSession';
 import { makeStats } from '../core/webrtc/testing/FakePeerConnection';
 import { resetRoomScopedStores } from '../store/bindings';
 import { mediaStore } from '../store/mediaStore';
 import { moderationStore } from '../store/moderationStore';
-import { peersStore } from '../store/peersStore';
+import { peersStore, sharedScreenStream } from '../store/peersStore';
 import { roomStore } from '../store/roomStore';
 import { uiStore } from '../store/uiStore';
 import { viewStore } from '../store/viewStore';
@@ -16,9 +17,16 @@ import {
   acquireNetworkPanel,
   clavisService,
   connectivityAuthorization,
+  getAnnotations,
+  getCaptions,
+  getChat,
+  getEditorSession,
   getFileTransfer,
+  getGeo,
+  getPolls,
   getRecording,
   getWhiteboard,
+  loadEditorSession,
   restartSession,
   setLeaveGuard,
 } from './services';
@@ -95,6 +103,9 @@ describe('R1: a join in flight when the connection drops', () => {
     };
     await expect(r.join()).resolves.toEqual({ kind: 'accepted' });
     expect(r.frames('room.join')).toHaveLength(2);
+    // the replay refused by the fresh session ended the room (room.exit 'error'): the retry runs on a working engine
+    expect(getWhiteboard().active).toBe(true);
+    expect(getGeo().active).toBe(true);
   });
 });
 
@@ -164,6 +175,152 @@ describe('N1: an answer that comes after the join was declared failed', () => {
     const joinsBefore = r.frames('room.join').length;
     await expect(r.join()).resolves.toEqual({ kind: 'accepted' });
     expect(r.frames('room.join')).toHaveLength(joinsBefore + 1); // exactly one more
+  });
+});
+
+describe('E1: a room.exit that does not end the visit (the join timed out), then the retry from the prejoin', () => {
+  it('the engine is built again for the next join: files, whiteboard, editor, annotations, geo and captions are wired, not just registered', async () => {
+    const r = boot();
+    await r.runtime.prejoinMedia.startCam();
+    silentJoin(r); // the session resumes and the server never answers the join
+    const bus = r.runtime.bus;
+    const wiredEvents = ['room.exit', 'room.peer.left', 'room.joined', 'file.meta', 'wb.snapshot', 'wb.action', 'geo.request', 'annotate.created', 'captions.started'] as const;
+    const counts = (): number[] => wiredEvents.map((type) => bus.listenerCount(type as never));
+    const outcome = r.runtime.prejoinJoin.submit({ roomId: ROOM, name: 'Ada' }, undefined, new AbortController().signal);
+    await settle(50);
+    const alive = counts(); // the engine of the first welcome, listening
+    const firstFiles = getFileTransfer();
+    const firstWhiteboard = getWhiteboard();
+    expect(firstFiles.supportsDiskSave()).toBeTypeOf('boolean');
+    expect(firstWhiteboard.active).toBe(true);
+    r.mock.socket.serverClose(1006); // the join was on the wire
+    await settle(2000);
+    await settle(10_500); // the cap after the resume
+    await expect(outcome).resolves.toEqual({ kind: 'error', code: 'client.timeout' });
+    expect(r.runtime.phase()).toBe('idle');
+    // the exit took the whole engine down with the room: no facade of a dead module stays registered
+    expect(getWhiteboard().active).toBe(false);
+    expect(getFileTransfer()).not.toBe(firstFiles);
+    expect(getAnnotations().active).toBe(false);
+    expect(getGeo().active).toBe(false);
+    expect(getCaptions().active).toBe(false);
+
+    r.mock.onFrame = (socket, frame) => {
+      if (frame.type !== 'room.join') return false;
+      r.mock.push(socket, 'room.joined', roomJoinedPayload(ROOM, { peers: [otherPeer()] }), { ackOf: frame.id, roomId: ROOM });
+      return true;
+    };
+    await expect(r.join()).resolves.toEqual({ kind: 'accepted' });
+    await settle();
+    expect(counts()).toEqual(alive); // every module listens again
+    expect(getWhiteboard().active).toBe(true);
+    expect(getWhiteboard()).not.toBe(firstWhiteboard);
+    expect(getAnnotations().active).toBe(true);
+    expect(getGeo().active).toBe(true);
+    expect(getCaptions().active).toBe(true);
+    expect(getChat().active).toBe(true);
+    expect(getPolls().active).toBe(true);
+    expect(getRecording().support().available).toBe(true);
+    // files: the transfer starts (no open DataChannel yet in the fake mesh: the signaling fallback announces it)
+    const sent = getFileTransfer().send([new File(['hello'], 'a.txt')], OTHER_PEER);
+    expect(sent).toEqual({ started: 1, refused: [] });
+    await settle();
+    expect(r.frames('file.meta')).toHaveLength(1);
+    // whiteboard: an edit reaches the wire
+    void getWhiteboard().remove(getWhiteboard().newObjectId());
+    await settle();
+    expect(r.frames('wb.object.remove')).toHaveLength(1);
+    // editor: the session of this join is bound to the mux (the wiring is back), and it dies with the room
+    const editor = await loadEditorSession();
+    expect(getEditorSession()).toBe(editor);
+    r.runtime.session.leave();
+    await r.runtime.whenExited();
+    expect(getEditorSession()).toBeNull();
+    expect(getWhiteboard().active).toBe(false);
+  });
+});
+
+describe('E2: the state subscription of the engine on a pair goes with the pair', () => {
+  it('a peer that leaves leaves no listener on its (closed) session', async () => {
+    const live = new Set<unknown>();
+    type OnFn = (this: PeerSession, type: string, fn: unknown) => () => void;
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- the original is called back with the session as `this` below
+    const original = PeerSession.prototype.on as unknown as OnFn;
+    const spy = vi.spyOn(PeerSession.prototype, 'on').mockImplementation(function (this: PeerSession, type: string, fn: unknown) {
+      const off = original.call(this, type, fn);
+      if (type !== 'state') return off;
+      live.add(fn);
+      return () => {
+        live.delete(fn);
+        off();
+      };
+    });
+    try {
+      const r = boot();
+      await r.join();
+      await settle();
+      expect(live.size).toBeGreaterThan(0); // the engine listens to the state of the pair (fingerprint mismatch)
+      r.mock.push(r.mock.socket, 'room.peer.left', { peerId: OTHER_PEER, reason: 'left' }, { roomId: ROOM });
+      await settle();
+      expect(live.size).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('D1: the screen stream of the pre-negotiated transceiver is not a share', () => {
+  it('peer.stream{screen} alone shows nothing; the signalled share shows it, the stop hides it, the next share shows it again', async () => {
+    const r = boot();
+    await r.join();
+    await settle();
+    const shown = (): MediaStream | undefined => sharedScreenStream(peersStore.getState().peers.get(OTHER_PEER));
+    const stream = { id: 'screen' } as unknown as MediaStream;
+    r.runtime.bus.emit('peer.stream', { peerId: OTHER_PEER, role: 'screen', stream }); // what PeerSession does when the track of the pair arrives
+    expect(peersStore.getState().peers.get(OTHER_PEER)?.streams.screen).toBe(stream);
+    expect(shown()).toBeUndefined();
+    const update = (screen: boolean): void => {
+      r.mock.push(r.mock.socket, 'room.peer.updated', { peerId: OTHER_PEER, changes: { media: { screen } } }, { roomId: ROOM });
+    };
+    update(true);
+    await settle();
+    expect(shown()).toBe(stream);
+    update(false);
+    await settle();
+    expect(shown()).toBeUndefined();
+    update(true);
+    await settle();
+    expect(shown()).toBe(stream);
+  });
+});
+
+describe('E3: the save of a recording that outlives the exit wait', () => {
+  it('whenExited stays pending until the file is saved, even though the room.exit already took the engine down', async () => {
+    const r = boot([]);
+    await r.runtime.prejoinMedia.startCam();
+    await r.join();
+    await settle();
+    await getRecording().start('camera');
+    let finishSave!: () => void;
+    const sink = r.sinks[0];
+    if (sink === undefined) throw new Error('no sink');
+    sink.gate = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    r.runtime.session.leave();
+    let exited = false;
+    void r.runtime.whenExited().then(() => {
+      exited = true;
+    });
+    await settle(16_000); // past the cap of the exit wait: room.leave goes out, room.exit disposes the engine, the file is still being saved
+    expect(r.frames('room.leave')).toHaveLength(1);
+    await settle(2_000);
+    expect(exited).toBe(false);
+    finishSave();
+    await settle(100);
+    await r.runtime.whenExited();
+    expect(exited).toBe(true);
+    expect(sink.finishedWith).not.toBeNull();
   });
 });
 

@@ -61,6 +61,15 @@ export class Participant {
     return this.page.getByTestId('dock-mic');
   }
 
+  get dockScreen(): Locator {
+    return this.page.getByTestId('dock-screen');
+  }
+
+  /** Any "(screen)" tile of the grid as seen on THIS page, own or remote (tile ids end with `:screen`). */
+  get screenTiles(): Locator {
+    return this.page.locator('[data-tile-id$=":screen"]');
+  }
+
   get dockLeave(): Locator {
     return this.page.getByTestId('dock-leave');
   }

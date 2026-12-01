@@ -68,7 +68,8 @@ describe('build determinism', () => {
     const second = await hashTree(b);
     expect(Object.keys(first).length).toBeGreaterThan(3);
     expect(second).toEqual(first);
-  }, 60_000);
+    // two real esbuild runs of the whole app: ~27 s when the whole suite runs in parallel, so 60 s left little room on a loaded runner
+  }, 120_000);
 
   it('produces identical hashes for a fixture with every entry kind', async () => {
     const a = path.join(scratch, 'fx-a');

@@ -83,7 +83,8 @@ describe('Q6: many writes up to and past the limit', () => {
     expect(b.limit()).toBe(false); // nothing was sent past the limit
     expect(a.provider.undoDepth).toBe(0);
     expect(Y.encodeStateAsUpdate(a.doc).byteLength).toBeLessThanOrEqual(DEFAULT_MAX_DOC_BYTES);
-  });
+    // ~3 s on an idle machine (300 CRDT updates of 16 KiB through two providers): ten times that is the cap on a loaded runner
+  }, 30_000);
 
   it('normal editing leaves the undo stack empty', () => {
     const net = new FakeYNet();

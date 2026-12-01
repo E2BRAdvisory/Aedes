@@ -32,7 +32,7 @@
 }
 
 .ae-editor__notice--lock {
-  border-color: var(--accent-warn);
+  border-color: var(--border-strong);
 }
 
 .ae-editor__notice--error {

@@ -63,6 +63,7 @@ function shareWithCamera(): void {
   act(() => {
     peersStore.getState().setPeerStream('a', 'cam', fakeStream('cam-a'));
     peersStore.getState().setPeerStream('a', 'screen', fakeStream('scr-a'));
+    peersStore.getState().setPeerStatus('a', { screen: true }); // a screen tile needs the signalled share, not only the stream
   });
 }
 
@@ -193,6 +194,7 @@ describe('Spatium Grid: screen + camera', () => {
     render(<Harness />);
     act(() => {
       peersStore.getState().setPeerStream('a', 'screen', fakeStream('scr-a'));
+      peersStore.getState().setPeerStatus('a', { screen: true }); // a screen tile needs the signalled share, not only the stream
     });
     expect(screen.queryByTestId('sp-pip-stage')).toBeNull();
     expect(root().querySelector('.sp-strip [data-tile-id="a:cam"]')).not.toBeNull();

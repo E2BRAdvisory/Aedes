@@ -12,7 +12,7 @@ import { Grid } from './Grid';
 import { computeGrid, ratioValue } from './layout';
 import type { MediaUnlockRegistry } from './media';
 import { fakeStream, installMediaStubs } from './testing';
-import { tileProbe } from './VideoTile';
+import { tileProbe, VideoTile } from './VideoTile';
 
 class FakeResizeObserver {
   static instances: FakeResizeObserver[] = [];
@@ -121,6 +121,7 @@ describe('Spatium Grid: layout', () => {
     expect(root().dataset['mode']).toBe('grid');
     act0(() => {
       peersStore.getState().setPeerStream('a', 'screen', fakeStream('scr'));
+      peersStore.getState().setPeerStatus('a', { screen: true }); // a screen tile needs the signalled share, not only the stream
     });
     expect(tiles()).toHaveLength(4);
     expect(root().dataset['mode']).toBe('stage');
@@ -140,12 +141,64 @@ describe('Spatium Grid: layout', () => {
     expect(screen.queryByTestId('ov')).toBeNull(); // nobody shares: no overlay on the camera tiles
     act0(() => {
       peersStore.getState().setPeerStream('a', 'screen', fakeStream('scr'));
+      peersStore.getState().setPeerStatus('a', { screen: true }); // a screen tile needs the signalled share, not only the stream
     });
     const ov = screen.getByTestId('ov');
     expect(ov.dataset['owner']).toBe('a');
     expect(ov.dataset['tile']).toBe('a:screen');
     expect(ov.closest('[data-tile-id="a:screen"]')).not.toBeNull(); // inside the screen tile, over its video
     expect(screen.getAllByTestId('ov')).toHaveLength(1);
+  });
+
+  it('D-1: a pre-negotiated screen stream that nobody shares draws no tile, no overlay, no audio sink; a share draws it, the stop removes it', () => {
+    join(['a', 'b']);
+    const overlay = vi.fn((t: { id: string }) => <div data-testid="ov" data-tile={t.id} />);
+    render(<Grid screenOverlay={overlay} />);
+    // the transceiver delivers its stream when the pair connects, with nobody sharing (status.screen is false)
+    act0(() => {
+      peersStore.getState().setPeerStream('a', 'screen', fakeStream('phantom'));
+    });
+    expect(tiles()).toHaveLength(3); // the three cameras (self, a, b): no "(screen)" tile
+    expect(tile('a:screen')).toBeNull();
+    expect(root().dataset['mode']).toBe('grid');
+    expect(screen.queryByTestId('ov')).toBeNull(); // nothing to annotate
+    expect(screen.queryAllByTestId('sp-audio')).toHaveLength(0);
+    // a share
+    act0(() => {
+      peersStore.getState().setPeerStatus('a', { screen: true });
+    });
+    expect(tile('a:screen')).not.toBeNull();
+    expect(root().dataset['mode']).toBe('stage');
+    expect(screen.getAllByTestId('ov')).toHaveLength(1);
+    // the stop: the transceiver keeps its (now frozen) stream, the tile and the overlay go
+    act0(() => {
+      peersStore.getState().setPeerStatus('a', { screen: false });
+    });
+    expect(tile('a:screen')).toBeNull();
+    expect(root().dataset['mode']).toBe('grid');
+    expect(screen.queryByTestId('ov')).toBeNull();
+    expect(peersStore.getState().peers.get('a')?.streams.screen).toBeDefined(); // the reference is core's, the UI does not show it
+    // and the same stream is the picture of the next share
+    act0(() => {
+      peersStore.getState().setPeerStatus('a', { screen: true });
+    });
+    expect(tile('a:screen')).not.toBeNull();
+  });
+
+  it('D-1: a VideoTile mounted alone on a screen tile whose peer does not share (stream present, status.screen false) shows no video', () => {
+    join(['a']);
+    peersStore.getState().setPeerStream('a', 'screen', fakeStream('phantom'));
+    const overlay = <div data-testid="ov" />;
+    const { container, rerender } = render(<VideoTile tile={{ id: 'a:screen', peerId: 'a', kind: 'screen', self: false }} pinned={false} onPin={() => undefined} overlay={overlay} />);
+    expect(container.querySelector('video')).toBeNull();
+    expect(screen.queryByTestId('ov')).toBeNull();
+    expect(container.querySelector('[data-tile-id="a:screen"]')).toBeNull();
+    act0(() => {
+      peersStore.getState().setPeerStatus('a', { screen: true });
+    });
+    rerender(<VideoTile tile={{ id: 'a:screen', peerId: 'a', kind: 'screen', self: false }} pinned={false} onPin={() => undefined} overlay={overlay} />);
+    expect(container.querySelector('video')).not.toBeNull(); // the share draws it
+    expect(screen.getByTestId('ov')).toBeDefined();
   });
 
   it('shows our own screen as a tile too', () => {
@@ -458,6 +511,7 @@ describe('Spatium Grid: streams and cleanup', () => {
     join(['a']);
     const screen = fakeStream('scr', 0); // video only at first, as with ontrack video then audio
     peersStore.getState().setPeerStream('a', 'screen', screen);
+    peersStore.getState().setPeerStatus('a', { screen: true }); // a screen tile needs the signalled share, not only the stream
     const { unmount } = render(<Grid />);
     const audio = document.querySelector('audio') as HTMLAudioElement;
     expect(audio).not.toBeNull();
@@ -465,6 +519,7 @@ describe('Spatium Grid: streams and cleanup', () => {
     act0(() => {
       screen.addAudio();
       peersStore.getState().setPeerStream('a', 'screen', screen); // same reference: the store does not change the stream
+      peersStore.getState().setPeerStatus('a', { screen: true }); // a screen tile needs the signalled share, not only the stream
     });
     expect(document.querySelector('audio')).toBe(audio);
     expect(audio.srcObject).toBe(screen);
@@ -572,6 +627,7 @@ describe('Spatium Grid: keyboard and announcements', () => {
     render(<Grid />);
     act0(() => {
       peersStore.getState().setPeerStream('a', 'screen', fakeStream('s'));
+      peersStore.getState().setPeerStatus('a', { screen: true }); // a screen tile needs the signalled share, not only the stream
     });
     expect(announcer.getSnapshot().polite.message).toBe('Peer a started sharing their screen');
     act0(() => {

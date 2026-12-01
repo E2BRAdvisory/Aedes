@@ -66,6 +66,7 @@ describe('Room: annotations', () => {
     expect(document.querySelector('.ae-annotate')).toBeNull(); // nobody shares
     act(() => {
       peersStore.getState().setPeerStream(OTHER_PEER, 'screen', fakeStream('scr'));
+      peersStore.getState().setPeerStatus(OTHER_PEER, { screen: true }); // a screen tile needs the signalled share, not only the stream
     });
     const tile = screenTile();
     expect(tile).not.toBeNull();
@@ -79,6 +80,7 @@ describe('Room: annotations', () => {
     await mountRoom();
     act(() => {
       peersStore.getState().setPeerStream(OTHER_PEER, 'screen', fakeStream('scr'));
+      peersStore.getState().setPeerStatus(OTHER_PEER, { screen: true }); // a screen tile needs the signalled share, not only the stream
     });
     const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     const tile = screenTile() as HTMLElement;
@@ -97,6 +99,7 @@ describe('Room: annotations', () => {
     await mountRoom();
     act(() => {
       peersStore.getState().setPeerStream(OTHER_PEER, 'screen', fakeStream('scr'));
+      peersStore.getState().setPeerStatus(OTHER_PEER, { screen: true }); // a screen tile needs the signalled share, not only the stream
     });
     const tile = screenTile() as HTMLElement;
     const video = tile.querySelector('video') as HTMLVideoElement;
@@ -173,6 +176,7 @@ describe('Room: annotations', () => {
     await mountRoom();
     act(() => {
       peersStore.getState().setPeerStream(OTHER_PEER, 'screen', fakeStream('scr'));
+      peersStore.getState().setPeerStatus(OTHER_PEER, { screen: true }); // a screen tile needs the signalled share, not only the stream
     });
     const commits: string[] = [];
     tileProbe.onCommit = (id) => commits.push(id);

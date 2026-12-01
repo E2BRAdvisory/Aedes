@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { useI18n } from '../../i18n/react';
 import { useMediaStore } from '../../store/mediaStore';
-import { peersStore, usePeersStore, type PeersState } from '../../store/peersStore';
+import { peersStore, sharedScreenStream, usePeersStore, type PeersState } from '../../store/peersStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { uiStore, useUIStore } from '../../store/uiStore';
 import { useViewStore, viewStore } from '../../store/viewStore';
@@ -41,7 +41,7 @@ const selectTileIds = (s: PeersState): string[] => {
   if (s.self) ids.push(tileIdOf(s.self.peerId, 'cam'));
   for (const p of [...s.peers.values()].sort((a, b) => a.joinedAt - b.joinedAt || a.peerId.localeCompare(b.peerId))) {
     ids.push(tileIdOf(p.peerId, 'cam'));
-    if (p.streams.screen) ids.push(tileIdOf(p.peerId, 'screen'));
+    if (sharedScreenStream(p)) ids.push(tileIdOf(p.peerId, 'screen')); // a stream alone is not a share: the transceiver is there from the start
   }
   return ids;
 };

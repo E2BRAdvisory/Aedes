@@ -2319,19 +2319,31 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
         ...env.mesh,
       });
       const stats = new StatsMonitor({ bus });
+      // one subscription per live session, dropped when the session goes (a long call with peers that come and go must not accumulate them)
+      const sessionOffs = new Map<string, () => void>();
+      const dropSessionOff = (peerId: string): void => {
+        sessionOffs.get(peerId)?.();
+        sessionOffs.delete(peerId);
+      };
       offs.push(
         mesh.manager.on('added', ({ peerId, session }) => {
           stats.addPeer(peerId, mesh.manager.statsPortOf(peerId));
-          offs.push(
+          dropSessionOff(peerId);
+          sessionOffs.set(
+            peerId,
             session.on('state', ({ status, reason }) => {
               if (status === 'failed' && reason === 'fp_mismatch') clavisService.noteFpMismatch(peerId);
             }),
           );
         }),
         mesh.manager.on('removed', ({ peerId }) => {
+          dropSessionOff(peerId);
           stats.removePeer(peerId);
           clavisService.clearPeer(peerId);
         }),
+        () => {
+          for (const peerId of [...sessionOffs.keys()]) dropSessionOff(peerId);
+        },
       );
       stats.start();
       const meshApi = meshCommandsOf(mesh);
@@ -2424,13 +2436,35 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
         },
       };
     };
+    // The welcome the engine was built from: a `room.exit` that leaves the visit open (a join that timed out, a replay the server
+    // refused) takes the engine down with the room, and the next join builds it again from the same welcome.
+    let lastWelcome: SessionWelcome | null = null;
+    let rebuildFrom: SessionWelcome | null = null;
     onBus('session.welcome', ({ payload }) => {
+      lastWelcome = payload;
+      rebuildFrom = null;
       if (engine === null && finished === null) engine = buildEngine(payload);
     });
     const disposeEngine = (): Promise<void> => {
       const e = engine;
       engine = null;
       return e === null ? Promise.resolve() : e.dispose();
+    };
+    // The modules of the room (files, editor, whiteboard, annotations, geo, captions...) unmount themselves at `room.exit` but their
+    // facades stay registered: the whole engine goes at once, so nothing half-dead stays behind for the next join of the same visit.
+    let detachedEngines: Promise<void> = Promise.resolve();
+    onBus('room.exit', () => {
+      if (finished !== null || engine === null) return;
+      rebuildFrom = lastWelcome;
+      // the recording of this engine is saved in the background; the exit of the visit (`finish`) still waits for it (contract of leaveFlow)
+      const gone = disposeEngine().catch(() => undefined);
+      detachedEngines = Promise.all([detachedEngines, gone]).then(() => undefined);
+    });
+    /** Before every join: the engine of an exit that did not end the visit is built again (a no-op when it is alive or the visit is over). */
+    const ensureEngine = (): void => {
+      const welcome = rebuildFrom;
+      rebuildFrom = null;
+      if (welcome !== null && engine === null && finished === null) engine = buildEngine(welcome);
     };
 
     // ---- the flow
@@ -2447,7 +2481,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             /* a failing release must not keep the others from running */
           }
         }
-        await engineGone;
+        await Promise.all([engineGone, detachedEngines]);
         if (visit === null) {
           // no newer visit: the session-level secrets and the media of the stores go too
           clavisService.reset({ forget: true });
@@ -2466,6 +2500,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
         clavisService.installRelayCodec(client);
       },
       buildJoin: (request, password) => {
+        ensureEngine();
         const m = mediaStore.getState();
         const facts = {
           hasAudio: m.devices.audioinput.length > 0 || m.local.mic.stream !== null,
@@ -2486,6 +2521,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
         await engine?.recording.api.finishForExit(EXIT_RECORDING_WAIT_MS);
       },
       onEnded: (reason: EndReason) => {
+        rebuildFrom = null; // an end needs a new session (a new welcome) before anything is built again
         void disposeEngine(); // detached from `engine` at once (a rejoin builds a new one); its recording finishes in the background
         if (releasesMedia(reason)) {
           // a removed participant cannot rejoin from the screen they get: camera and microphone are released at once

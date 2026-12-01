@@ -149,7 +149,7 @@
 }
 
 .ae-wb__notice--lock {
-  border-color: var(--accent-warn);
+  border-color: var(--border-strong);
 }
 
 .ae-wb__notice--error {

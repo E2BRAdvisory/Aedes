@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, type RefObject } from 'react';
 
 import { useMediaStore } from '../../store/mediaStore';
-import { usePeersStore } from '../../store/peersStore';
+import { sharedScreenStream, usePeersStore } from '../../store/peersStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useAttachStream } from './media';
 
@@ -25,7 +25,7 @@ function useSink(ref: RefObject<HTMLAudioElement | null>, sinkId: string | null)
  */
 export const PeerAudio = memo(function PeerAudio({ peerId }: { peerId: string }) {
   const mic = usePeersStore((s) => s.peers.get(peerId)?.streams.mic);
-  const screen = usePeersStore((s) => s.peers.get(peerId)?.streams.screen);
+  const screen = usePeersStore((s) => sharedScreenStream(s.peers.get(peerId)));
   const peerVolume = usePeersStore((s) => s.peers.get(peerId)?.localVolume ?? 1);
   const outputVolume = useSettingsStore((s) => s.outputVolume);
   const speaker = useMediaStore((s) => s.selected.speaker);

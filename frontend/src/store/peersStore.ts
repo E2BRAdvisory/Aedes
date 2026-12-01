@@ -33,7 +33,11 @@ export interface PeerView {
     rttMs: number | null;
     bitrateKbps: number | null;
   };
-  /** MediaStream references only; their lifecycle belongs to core. */
+  /**
+   * MediaStream references only; their lifecycle belongs to core. The pre-negotiated screen transceiver delivers its stream as soon
+   * as the pair connects, long before anybody shares: `streams.screen` existing does NOT mean a screen is shared. What the UI
+   * shows is `sharedScreenStream(peer)` (the stream AND `status.screen`, the signalled fact).
+   */
   streams: { mic?: MediaStream; cam?: MediaStream; screen?: MediaStream };
   speaking: boolean;
   volumeLevel: number;
@@ -62,6 +66,11 @@ export interface PeersState {
   reset(): void;
   /** P4-T11 */
   setPeerStats(peerId: string, stats: PeerStats): void;
+}
+
+/** The screen stream of a peer that is really sharing (the signalled `status.screen` is true); undefined otherwise, however stale the stream is. */
+export function sharedScreenStream(p: PeerView | null | undefined): MediaStream | undefined {
+  return p?.status.screen === true ? p.streams.screen : undefined;
 }
 
 export function viewOf(info: PeerInfo, previous?: PeerView): PeerView {

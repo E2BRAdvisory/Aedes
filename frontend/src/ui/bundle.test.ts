@@ -80,7 +80,7 @@ describe('the whole site build with the new public/ assets', () => {
   // synchronous brotli pass: 4-8 s alone, much more when the whole suite runs in parallel on a loaded machine. The work is split in two
   // steps with a budget of their own (build A once, then build B for the comparison) instead of one test that holds both builds under
   // a 20 s limit; the coverage is the same and the timeout is a ceiling for a stalled build, not a measure of speed.
-  const BUILD_TIMEOUT_MS = 90_000;
+  const BUILD_TIMEOUT_MS = 180_000; // 90 s was not enough once, with the whole suite and a typecheck running on one machine (the second build timed out)
   let base = '';
   let outA = '';
   let hashesA: Record<string, string> = {};
