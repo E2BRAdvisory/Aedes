@@ -971,8 +971,20 @@ func TestWhiteboardSnapshotComposeAllocationsDoNotGrowWithObjects(t *testing.T) 
 		})
 		return
 	}
-	few, partsFew, _, _ := measure(40, 100<<10)       // 4 MB in 40 objects
-	many, partsMany, tot, big := measure(4000, 1<<10) // the same bytes in 4000 objects
+	// AllocsPerRun counts every allocation of the process: a goroutine of the runtime or of the race detector can add a few
+	// to one run, so each side keeps the lowest of three measurements (the property is about the hub's own allocations)
+	lowest := func(n, size int) (allocs float64, parts, total, largest int) {
+		allocs = -1
+		for range 3 {
+			a, p, tt, l := measure(n, size)
+			if allocs < 0 || a < allocs {
+				allocs, parts, total, largest = a, p, tt, l
+			}
+		}
+		return
+	}
+	few, partsFew, _, _ := lowest(40, 100<<10)       // 4 MB in 40 objects
+	many, partsMany, tot, big := lowest(4000, 1<<10) // the same bytes in 4000 objects
 	if big > protocol.OutboundEnvelopeMaxBytes {
 		t.Fatalf("a part of %d bytes", big)
 	}
