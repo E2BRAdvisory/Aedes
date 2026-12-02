@@ -568,6 +568,9 @@ GET `/brand` also returns `embedOrigins`, the `http.embed.origins` list in canon
 room sends the user to the redirect URL after leaving, it asks the embedding page first and posts that request only to a parent
 whose origin is on this list; with no list it uses the origin the browser reports for the parent.
 
+The page `/maker` on your own server builds the embed code for you (a plain iframe, the `AedesIframeApi` script, or the support
+widget as a `data-*` tag or an `AedesWidget.create` call). It emits only options the embeds accept and never a peer token.
+
 ## Themes and button flags
 
 `themes.default` is `dark`, `light` or the name of a preset; `themes.presets.<name>` maps design tokens of the web app
@@ -591,6 +594,12 @@ and flags the web app knows are:
 
 A flag outside this list has no effect: the server logs a WARN at start-up naming it. Some of the listed flags are not yet connected to a
 control (see the release notes), so switching them off changes nothing for now.
+
+## Load testing
+
+To size a host, use the load generator (`backend/cmd/loadgen`, built only with `-tags loadgen`; it never belongs to the production
+binary). Its README has the scenarios (`slo` 500 rooms x 6, `soak`, `churn`) and the separate server configuration it needs. Results
+and the status of each run are in [`docs/benchmarks`](benchmarks/README.md).
 
 ## Upgrades and restarts
 

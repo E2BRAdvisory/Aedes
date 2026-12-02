@@ -5,6 +5,59 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
+## [1.16.0] - 2026-12-02
+
+This release finishes the chat of the room page (reactions, GIFs, translation), adds the AI assistant, the snippet maker for
+embedding, the multi-browser end-to-end suite and the load generator. The server protocol did not change.
+
+### Added
+- Web app, chat extras: reactions (chips and a quick picker, a reactions bar with the `e` shortcut and floating reactions with
+  a polite announcement), edit and delete with tombstones, an emoji picker, pinned message, copy and read aloud, JSON export per
+  conversation, local clear with confirmation, room emoji (one `chat.room_emoji` event for everybody), maximise and minimise of
+  the drawer, and `chat=1` in the URL to open the Chat tab once on join. Edit, delete and reaction travel on the open
+  DataChannels only (P5-T02).
+- Web app, sounds: the `sounds` setting now silences every sound of the room (join, leave, message, emoji). The sound assets are
+  synthesised by `frontend/scripts/gen-sounds.mjs`, not recorded (P5-T02).
+- Web app, GIF search (`GET /api/v1/gif/*`, 12 per page, KLIPY attribution; a GIF is accepted only from the known media hosts) and
+  translation of received messages from the "Translate" item of the message menu and of the composer text, through
+  `translate.request`. The controls are hidden when the flag, the server feature or a `*.disabled` answer says so (P5-T03).
+- Web app, AI assistant: an Assistant tab in the Tabularium, a settings dialog (server providers or a custom endpoint, model list,
+  generation parameters, meeting instructions), private `@ai` and `/ai` questions streamed over REST SSE, broadcast to the room
+  through `ai.request`, a meeting summary panel and an "AI · provider" chip in Limen. First-use, `#clavis` and BYOK notices and
+  per-room confirmations come first (P5-T26).
+- Web app, snippet maker: the page `/maker` generates the code to embed a room (plain iframe, `AedesIframeApi`, the support widget
+  as a `data-*` tag or an `AedesWidget.create` call). It reuses the validators of the embeds and never emits a peer token. The
+  redirect bridge messages are `aedes:redirect` and `aedes:redirect-ack`; there is no `mirotalk:*` alias, by choice (P5-T28).
+- Tests: end-to-end specs for 2 to 6 browsers through the real server (full mesh, bitrate ladder, glare between a screen share and a
+  camera toggle). The heavy ones (6 browsers, the ninth participant refused) run only with `AEDES_E2E_HEAVY=1` (nightly) (P6-T04).
+- Load generator `backend/cmd/loadgen` (build tag `loadgen`): real-protocol load, soak and churn scenarios with relay latency,
+  error codes, pprof captures and a `report.md`. A server built with `-tags loadgen` also starts a pprof listener bound to the
+  loopback only (`LOADGEN_PPROF_ADDR`); the default binary has none. Results go in `docs/benchmarks/` (P6-T07).
+
+### Changed
+- The entry bundle of the web app is about 534 KB raw and 138 KB brotli; the chat tab, GIF picker, translation, assistant panel and
+  settings are lazy chunks.
+- A BYOK key is persisted in the browser (`aedes.ai.byok.v1`) only when the user chooses "Remember", never over `http` and never
+  inside an iframe; it is sent only to the Aedes server, as `X-Aedes-BYOK-*` headers.
+- No signaling message type was added or changed (`ProtocolMinor` stays 0) and no REST path changed. No configuration key was added,
+  removed or renamed.
+
+### Known limitations
+- A chat edit or delete for a participant without an open channel is not retried: a toast says it was "not delivered".
+- Emoji sequences joined with U+200D arrive split, because the server removes U+200D from text ([02] §2.7).
+- A translation does not know the source language: the result says "Translated to".
+- The new interface texts exist in English only; the other languages follow with P5-T29.
+- 15 of the 77 button flags are not yet connected to a control (`chat.attach`, `caption.language`, `position`, `maximize`, `save` and `engine`, `settings.noise_suppression`,
+  `settings.virtual_background` and the `whiteboard.*` tools): setting them has no effect for now.
+- The SLO run (500 rooms x 6) and the soak (1000 rooms x 6) are **to be run**; `docs/benchmarks/` holds only reduced validation runs
+  (50 x 6 and 30 x 6 churn on a development machine).
+- No test of this release ran on real devices; run the two-device smoke of the release checklist before you rely on a deployment.
+
+### Upgrade note
+Aedes keeps room state in memory. Upgrading restarts the server: running meetings end, browsers reconnect and rejoin, and anything
+held only by the server is lost. Plan it for a quiet moment ("Upgrades and restarts" in `docs/self-hosting.md`). Nothing in the
+configuration changes with this release.
+
 ## [1.15.0] - 2026-12-01
 
 This release closes Phases 2 and 4: the room page now has the rest of the in-room features (chat, polls, breakout rooms,
