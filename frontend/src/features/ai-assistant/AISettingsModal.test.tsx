@@ -235,6 +235,28 @@ describe('AISettingsModal: custom endpoint', () => {
     expect(fetchFn.mock.calls.filter(([u]) => u === '/api/v1/ai/test')).toHaveLength(1);
   });
 
+  it.each([
+    ['https://169.254.169.254/v1', { reason: 'ip_literal' }, 'This address is on a private network and is blocked by the server'],
+    ['https://10.0.0.5/v1', { reason: 'ip_literal' }, 'This address is on a private network and is blocked by the server'],
+    ['https://localhost/v1', undefined, 'This address is on a private network and is blocked by the server'],
+    ['https://8.8.8.8/v1', { reason: 'ip_literal' }, null],
+    ['https://llm.example.com/v1', undefined, null],
+  ])('the server refusal of %s (details %j) reads %j', async (url, details, sentence) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((u: string) => Promise.resolve(u === '/api/v1/ai/test' ? jsonResponse({ code: 'ai.byok_url_rejected', ...(details === undefined ? {} : { details }) }, { status: 400 }) : jsonResponse({ models: [] }))),
+    );
+    const user = userEvent.setup();
+    open();
+    await customTab(user);
+    await user.type(screen.getByRole('textbox', { name: 'Base URL' }), url);
+    await user.click(screen.getByRole('button', { name: 'Test connection & fetch models' }));
+    await waitFor(() => { expect(document.querySelector('.ae-ai__status[data-tone="error"]')).not.toBeNull(); });
+    const shown = document.querySelector('.ae-ai__status[data-tone="error"]')?.textContent ?? '';
+    if (sentence === null) expect(shown).not.toContain('private network');
+    else expect(shown).toContain(sentence);
+  });
+
   const fill = async (user: ReturnType<typeof userEvent.setup>, key = 'sk-typed-1234567890'): Promise<void> => {
     await customTab(user);
     await user.type(screen.getByRole('textbox', { name: 'Base URL' }), 'https://llm.test/v1');

@@ -5,6 +5,7 @@ import { useAIStore } from '../../store/aiStore';
 import { Button } from '../../ui/Button';
 import type { ByokCredentials } from './api';
 import { currentKey } from './keyDraft';
+import { isPrivateHost } from './privateHost';
 import { cancelConnectionTest, runConnectionTest } from './runner';
 
 export interface ConnectionTesterProps {
@@ -26,7 +27,10 @@ export function ConnectionTester({ byok, provider, disabled = false }: Connectio
     [],
   );
   const testing = test.status === 'testing';
-  const reasonText = (reason: string | undefined): string | null => {
+  const reasonText = (reasonCode: string | undefined): string | null => {
+    // the server names the reason only when it resolved the address; a literal IP or `localhost` is refused with a bare "not allowed":
+    // when the spelling of the typed address is a private one, say so
+    const reason = (reasonCode === undefined || reasonCode === 'ip_literal') && byok !== null && isPrivateHost(byok.baseUrl) ? 'private_address' : reasonCode;
     switch (reason) {
       case 'private_address':
         return t('This address is on a private network and is blocked by the server', { ns: 'labels' });
