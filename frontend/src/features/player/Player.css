@@ -74,7 +74,7 @@
 
 .ae-player__host {
   margin: 0;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 0.75rem;
   overflow-wrap: anywhere;

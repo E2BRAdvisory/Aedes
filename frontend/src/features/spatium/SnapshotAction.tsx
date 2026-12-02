@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 
 import { getMediaTools, type SnapshotResult } from '../../app/services';
 import { useI18n } from '../../i18n/react';
@@ -30,26 +30,28 @@ async function run(t: Translate, kind: string, capture: () => Promise<SnapshotRe
   tools.snapshot.download(result.blob, tools.snapshot.fileName(roomStore.getState().roomId, kind, new Date()));
 }
 
-/** Menu entry that saves the tile video as PNG. Compose it into `Grid`'s `tileMenuItems` (keep the array stable). */
-export function useTileSnapshotItem(tileId: string): TileMenuItem {
+/** Menu entry that saves the tile video as PNG (mounted for every tile with a picture by `useTileMediaMenuItems`). */
+export function snapshotTileItem(t: Translate, tileId: string): TileMenuItem {
+  return {
+    id: `snapshot:${tileId}`,
+    label: t('Save snapshot (PNG)', { ns: 'buttons' }),
+    onSelect: () => {
+      void run(t, 'tile', () => getMediaTools().snapshot.video(findTileVideo(tileId)));
+    },
+  };
+}
+
+/** Saves a PNG composed from every tile with a frame (the header button and the row of the More menu of a narrow screen share it). */
+export function useRoomSnapshot(): () => void {
   const { t } = useI18n();
-  return useMemo(
-    () => ({
-      id: `snapshot:${tileId}`,
-      label: t('Save snapshot (PNG)', { ns: 'buttons' }),
-      onSelect: () => {
-        void run(t, 'tile', () => getMediaTools().snapshot.video(findTileVideo(tileId)));
-      },
-    }),
-    [tileId, t],
-  );
+  return useCallback(() => {
+    void run(t, 'room', () => getMediaTools().snapshot.room(listTileVideos()));
+  }, [t]);
 }
 
 /** Button that saves a PNG composed from every tile with a frame. */
 export function SnapshotAction() {
   const { t } = useI18n();
-  const onClick = useCallback(() => {
-    void run(t, 'room', () => getMediaTools().snapshot.room(listTileVideos()));
-  }, [t]);
+  const onClick = useRoomSnapshot();
   return <IconButton label={t('Save room snapshot', { ns: 'buttons' })} icon={<DownloadIcon />} onClick={onClick} />;
 }

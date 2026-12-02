@@ -5,11 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDocumentPip, getMediaTools, setMediaTools, type MediaTools } from '../../app/services';
 import { roomStore } from '../../store/roomStore';
 import { uiStore } from '../../store/uiStore';
-import { FullscreenAction, useTileFullscreenItem } from './FullscreenAction';
-import { DocumentPipAction, useTilePipItem } from './PipAction';
-import { SnapshotAction, useTileSnapshotItem } from './SnapshotAction';
+import { FullscreenAction, fullscreenTileItem } from './FullscreenAction';
+import { DocumentPipAction, pipTileItem } from './PipAction';
+import { SnapshotAction, snapshotTileItem } from './SnapshotAction';
 import { findTileVideo, listTileVideos } from './tileVideo';
-import type { TileMenuItem } from './TileMenu';
 
 function tools(over: Partial<MediaTools> = {}): MediaTools {
   const fsListeners = new Set<() => void>();
@@ -45,17 +44,8 @@ function tools(over: Partial<MediaTools> = {}): MediaTools {
   };
 }
 
-function Item({ use, onItem }: { use: () => TileMenuItem; onItem: (i: TileMenuItem) => void }) {
-  onItem(use());
-  return null;
-}
-function itemOf(use: () => TileMenuItem): TileMenuItem {
-  const got: TileMenuItem[] = [];
-  render(<Item use={use} onItem={(i) => got.push(i)} />);
-  const first = got[0];
-  if (!first) throw new Error('no item');
-  return first;
-}
+/** Identity translation: the entries only need their handlers here. */
+const tr: Parameters<typeof snapshotTileItem>[0] = (key) => key;
 
 describe('spatium media actions', () => {
   let t: MediaTools;
@@ -79,8 +69,7 @@ describe('spatium media actions', () => {
 
   it('snapshot without frame raises a notice and downloads nothing', async () => {
     setMediaTools(tools({ snapshot: { ...t.snapshot, video: () => Promise.resolve({ ok: false as const, reason: 'no-frame' as const }) } }));
-    const item = itemOf(() => useTileSnapshotItem('cam:p1'));
-    item.onSelect();
+    snapshotTileItem(tr, 'cam:p1').onSelect();
     await vi.waitFor(() => {
       expect(uiStore.getState().toasts).toHaveLength(1);
     });
@@ -90,7 +79,7 @@ describe('spatium media actions', () => {
 
   it('tile pip item toasts on a rejected request', async () => {
     setMediaTools(tools({ videoPip: { isSupported: () => true, isActive: () => false, toggle: () => Promise.resolve({ ok: false as const, reason: 'denied' as const }) } }));
-    itemOf(() => useTilePipItem('cam:p1')).onSelect();
+    pipTileItem(tr, 'cam:p1').onSelect();
     await vi.waitFor(() => {
       expect(uiStore.getState().toasts).toHaveLength(1);
     });
@@ -113,7 +102,7 @@ describe('spatium media actions', () => {
     setMediaTools(tools({ fullscreen: { ...t.fullscreen, isSupported: () => false, toggle: () => Promise.resolve({ ok: false as const, reason: 'unsupported' as const }) } }));
     const { container } = render(<FullscreenAction />);
     expect(container.querySelector('button')).toBeNull();
-    itemOf(() => useTileFullscreenItem('cam:p1')).onSelect();
+    fullscreenTileItem(tr, 'cam:p1').onSelect();
     await vi.waitFor(() => {
       expect(uiStore.getState().toasts).toHaveLength(1);
     });

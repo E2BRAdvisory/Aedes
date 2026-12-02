@@ -642,3 +642,23 @@
   }
 }
 /* end P5-T21 */
+
+/* ---- P5-T19: the compact room view of the Document PiP window ---- */
+[data-doc-pip] {
+  box-sizing: border-box;
+  min-block-size: 100dvh;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+.sp-compact {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.5rem;
+  box-sizing: border-box;
+  padding: 0.5rem;
+}
+.sp-compact > .sp-tile {
+  aspect-ratio: 16 / 9;
+}
+/* end P5-T19 */

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import { getMediaTools } from '../../app/services';
 import { useI18n } from '../../i18n/react';
@@ -43,16 +43,12 @@ export function FullscreenAction() {
 }
 
 /** Menu entry that plays one tile video full screen (the native player on iOS). Unsupported: a notice. */
-export function useTileFullscreenItem(tileId: string): TileMenuItem {
-  const { t } = useI18n();
-  return useMemo(
-    () => ({
-      id: `fullscreen:${tileId}`,
-      label: t('Full screen', { ns: 'buttons' }),
-      onSelect: () => {
-        void toggle(t, findTileVideo(tileId));
-      },
-    }),
-    [tileId, t],
-  );
+export function fullscreenTileItem(t: Translate, tileId: string): TileMenuItem {
+  return {
+    id: `fullscreen:${tileId}`,
+    label: t('Full screen', { ns: 'buttons' }),
+    onSelect: () => {
+      void toggle(t, findTileVideo(tileId));
+    },
+  };
 }

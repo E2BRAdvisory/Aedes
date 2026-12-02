@@ -197,6 +197,8 @@ jobs:
       - name: Playwright (@heavy only)
         env:
           AEDES_E2E_BINARY: ${{ runner.temp }}/aedes-server
+          # without it playwright.config.ts leaves the @heavy specs out (grepInvert) and the --grep below would select nothing
+          AEDES_E2E_HEAVY: "1"
           DEBUG: pw:webserver
         working-directory: frontend
         run: |

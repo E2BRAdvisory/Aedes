@@ -112,6 +112,7 @@ export class DocumentPip {
   private pip: Window | null = null;
   private container: HTMLElement | null = null;
   private stopTheme: (() => void) | null = null;
+  private stopLocale: (() => void) | null = null;
   private pending: Promise<DocumentPipResult> | null = null;
   private generation = 0;
   private readonly listeners = new Set<() => void>();
@@ -177,6 +178,7 @@ export class DocumentPip {
         return { ok: false, reason: 'cancelled' };
       }
       this.copyStyles(pip);
+      this.stopLocale = this.followLocale(pip);
       const container = pip.document.createElement('div');
       container.setAttribute('data-doc-pip', '');
       pip.document.body.appendChild(container);
@@ -197,6 +199,29 @@ export class DocumentPip {
     } finally {
       if (gen === this.generation) this.pending = null;
     }
+  }
+
+  /**
+   * The floating window is a document of its own: without `lang` and `dir` the text of an RTL language would be laid out left to right and the
+   * browser would pick fonts and hyphenation for the wrong language. Copied now and again whenever the page changes them (language switch).
+   */
+  private followLocale(pip: Window): () => void {
+    const from = this.win.document.documentElement;
+    const to = pip.document.documentElement;
+    const copy = (): void => {
+      for (const name of ['lang', 'dir']) {
+        const value = from.getAttribute(name);
+        if (value === null) to.removeAttribute(name);
+        else to.setAttribute(name, value);
+      }
+    };
+    copy();
+    if (typeof MutationObserver === 'undefined') return () => undefined;
+    const observer = new MutationObserver(copy);
+    observer.observe(from, { attributes: true, attributeFilter: ['lang', 'dir'] });
+    return () => {
+      observer.disconnect();
+    };
   }
 
   /** Same-origin sheets only: a cross-origin sheet throws on `cssRules` and is skipped. */
@@ -225,6 +250,8 @@ export class DocumentPip {
     this.container = null;
     this.stopTheme?.();
     this.stopTheme = null;
+    this.stopLocale?.();
+    this.stopLocale = null;
     this.emit();
     return pip;
   }

@@ -425,7 +425,10 @@ jobs:
     needs: detect
     if: needs.detect.outputs.e2e == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Estimate: the 62 non-heavy specs sum to ~4 min of test time on a fast host (Docker reference run, 3 x 50 MB included, ~7 s); on a 2-worker
+    # runner at 2-3x slower that is ~6 min of Playwright, plus ~5 min of installs and builds. The ICE specs (coturn stop/start) are serial,
+    # 180 s timeout each, and a retry doubles the worst case: 40 min keeps the margin of the previous 30 for the two extra specs and coturn.
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -525,6 +528,20 @@ jobs:
           echo "QUARANTINE_E2E=$list" >> "$GITHUB_ENV"
           if [ -n "$list" ]; then echo "::notice title=Quarantined e2e tests::$list"; fi
 
+      # coturn for the ICE specs (ice-restart.spec.ts): with CI set they are part of the gate and fail without a relay. One container on a
+      # dedicated bridge network (the runner reaches its address directly); the spec stops and starts it through the Docker socket to
+      # simulate a network outage. The image and the options are pinned once, in frontend/tests/e2e/coturn.sh.
+      - name: Start coturn (ICE specs)
+        run: |
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          ip="$(frontend/tests/e2e/coturn.sh start aedes-e2e-net aedes-e2e-coturn "$secret")"
+          {
+            echo "AEDES_E2E_TURN_URL=turn:${ip}:3478?transport=udp"
+            echo "AEDES_E2E_TURN_SECRET=$secret"
+            echo "AEDES_E2E_TURN_CONTAINER=aedes-e2e-coturn"
+          } >> "$GITHUB_ENV"
+
       - name: Playwright
         env:
           AEDES_E2E_BINARY: ${{ runner.temp }}/aedes-server
@@ -535,6 +552,10 @@ jobs:
           grep_invert='@heavy'
           if [ -n "$QUARANTINE_E2E" ]; then grep_invert="(${grep_invert}|${QUARANTINE_E2E})"; fi
           yarn playwright test --retries=1 --grep-invert "$grep_invert" 2>&1 | tee "${RUNNER_TEMP}/e2e-server-and-runner.log"
+
+      - name: Stop coturn
+        if: always()
+        run: frontend/tests/e2e/coturn.sh stop aedes-e2e-net aedes-e2e-coturn
 
       - name: Upload traces, report and server log
         if: failure()

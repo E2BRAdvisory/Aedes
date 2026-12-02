@@ -36,7 +36,7 @@ export interface GridProps {
 }
 
 /** Tile ids in display order: own camera, own screen, then every remote peer (join order) camera + screen. */
-const selectTileIds = (s: PeersState): string[] => {
+export const selectTileIds = (s: PeersState): string[] => {
   const ids: string[] = [];
   if (s.self) ids.push(tileIdOf(s.self.peerId, 'cam'));
   for (const p of [...s.peers.values()].sort((a, b) => a.joinedAt - b.joinedAt || a.peerId.localeCompare(b.peerId))) {

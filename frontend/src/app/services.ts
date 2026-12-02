@@ -531,6 +531,11 @@ export function disposeMediaTools(): void {
   mediaTools = null;
 }
 
+/** Builds a wake lock controller (tests inject a fake `navigator.wakeLock` and document; the app uses the default tools). */
+export function createWakeLock(options?: ConstructorParameters<typeof WakeLockController>[0]): WakeLockController {
+  return new WakeLockController(options);
+}
+
 /** Builds a Document PiP controller (tests inject a fake window; the app uses the default tools). */
 export function createDocumentPip(options?: ConstructorParameters<typeof DocumentPip>[0]): DocumentPip {
   return new DocumentPip(options);

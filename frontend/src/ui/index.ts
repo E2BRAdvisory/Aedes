@@ -15,5 +15,6 @@ export { LiveAnnouncer, LiveRegion, type LiveRegionProps } from './LiveRegion';
 export { announce, announcer, createAnnouncer, type Announcement, type Announcer, type AnnouncerState, type Politeness } from './announcer';
 export { Spinner, type SpinnerProps } from './Spinner';
 export { usePrefersReducedMotion, prefersReducedMotion } from './usePrefersReducedMotion';
+export { useMediaQuery } from './useMediaQuery';
 export { createSoundPlayer, playSound, soundUrl, sounds, unlockSounds, SOUND_NAMES, type AudioLike, type SoundName, type SoundPlayer, type SoundPlayerOptions } from './sounds';
 export * from './icons';

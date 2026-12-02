@@ -104,6 +104,7 @@
   "The presenter turned annotations off.": "Le présentateur a désactivé les annotations.",
   "The reaction could not be sent": "La réaction n’a pas pu être envoyée",
   "The room is full. You stay where you are.": "La salle est complète. Vous restez où vous êtes.",
+  "The screen could not be kept on.": "Impossible de garder l’écran allumé.",
   "The server has stopped. Rejoin once it is back.": "Le serveur s’est arrêté. Rejoignez de nouveau dès son retour.",
   "The server is restarting. Reconnecting automatically; calls already connected keep going.": "Le serveur redémarre. Reconnexion automatique ; les appels déjà connectés se poursuivent.",
   "The snapshot could not be created.": "La capture n’a pas pu être créée.",

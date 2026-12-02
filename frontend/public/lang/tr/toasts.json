@@ -103,6 +103,7 @@
   "The presenter turned annotations off.": "Sunucu notları kapattı.",
   "The reaction could not be sent": "Tepki gönderilemedi",
   "The room is full. You stay where you are.": "Oda dolu. Bulunduğunuz yerde kalıyorsunuz.",
+  "The screen could not be kept on.": "Ekran açık tutulamadı.",
   "The server has stopped. Rejoin once it is back.": "Sunucu durdu. Geri geldiğinde yeniden katılın.",
   "The server is restarting. Reconnecting automatically; calls already connected keep going.": "Sunucu yeniden başlıyor. Otomatik olarak yeniden bağlanılıyor; kurulmuş görüşmeler sürüyor.",
   "The snapshot could not be created.": "Anlık görüntü oluşturulamadı.",

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 
 import { startAedes, type AedesInstance } from './aedes';
@@ -126,6 +127,40 @@ export async function openTabularium(p: Participant, tab: 'Chat' | 'Files' | 'Pa
   await expect(drawer).toBeVisible();
   await drawer.getByRole('tab', { name: tab, exact: true }).click();
   return drawer;
+}
+
+/**
+ * Accessibility: axe on `scope` (a CSS selector; `null` = the whole page), once in the dark theme (default) and once in the light one.
+ * Serious and critical violations fail the test, with the rule, the help text and the nodes. `label` names what is being scanned.
+ */
+export async function expectAccessible(page: Page, scope: string | null, label: string): Promise<void> {
+  for (const theme of ['dark', 'light'] as const) {
+    await page.evaluate((t) => {
+      document.documentElement.dataset['theme'] = t;
+    }, theme);
+    // the theme switch animates colours: scan once every finite animation and transition of the page has finished (a spinner never does)
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity));
+    const builder = new AxeBuilder({ page });
+    const result = await (scope === null ? builder : builder.include(scope)).analyze();
+    const serious = result.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+    expect(serious.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(' ')).join(' | ')})`), `axe, ${label}, ${theme} theme`).toEqual([]);
+  }
+}
+
+/** The host locks the room with a password from the Moderation menu and checks that the server confirmed it. */
+export async function lockRoom(host: Participant, password: string): Promise<void> {
+  await host.page.getByRole('button', { name: 'Moderation', exact: true }).click();
+  await host.page.getByRole('menuitem', { name: 'Lock room…' }).click();
+  const dialog = host.page.getByRole('dialog', { name: 'Lock the room' });
+  await dialog.getByLabel('Room password').fill(password);
+  await dialog.getByRole('button', { name: 'Lock room', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  // the lock shown by the dialog is the server's: reopening it offers "Remove lock"
+  await host.page.getByRole('button', { name: 'Moderation', exact: true }).click();
+  await host.page.getByRole('menuitem', { name: 'Room lock…' }).click();
+  await expect(host.page.getByRole('dialog', { name: 'Room lock' }).getByRole('button', { name: 'Remove lock' })).toBeVisible();
+  await host.page.keyboard.press('Escape');
+  await expect(host.page.getByRole('dialog', { name: 'Room lock' })).toHaveCount(0);
 }
 
 /** Closes the dialog on top with its close button and waits for it to go. */

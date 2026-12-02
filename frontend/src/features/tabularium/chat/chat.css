@@ -72,7 +72,7 @@
 }
 
 .ae-chat__conversation-left {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 0.75rem;
 }
 
@@ -171,7 +171,7 @@
 
 .ae-chat__tombstone {
   margin: 0;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-style: italic;
 }
 
@@ -422,7 +422,7 @@
 }
 
 .ae-chat__host {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 0.75rem;
   overflow-wrap: anywhere;

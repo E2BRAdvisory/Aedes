@@ -12,7 +12,8 @@ import { useTouchZoom } from './useTouchZoom';
 import { TileConnection, TileStatus, useTileStateLabels, type TileFlags } from './TileStatus';
 import { TileMenu, type TileMenuItem } from './TileMenu';
 
-export type TileVariant = 'grid' | 'stage' | 'strip';
+/** `compact`: the tile of the floating room view (Document PiP): no menu, no zoom. */
+export type TileVariant = 'grid' | 'stage' | 'strip' | 'compact';
 
 export interface VideoTileProps {
   tile: TileDescriptor;
@@ -101,7 +102,7 @@ export const VideoTile = memo(function VideoTile({ tile, variant = 'grid', pinne
   useAttachStream(videoRef, stream);
   // P5-T21: pinch / pan / menu zoom of the picture (a shared screen and the stage tile are pinchable)
   const tileRef = useRef<HTMLDivElement>(null);
-  const zoom = useTouchZoom(tileRef, { tileId: tile.id, enabled: kind === 'screen' || variant === 'stage', mounted: peer !== null });
+  const zoom = useTouchZoom(tileRef, { tileId: tile.id, enabled: variant !== 'compact' && (kind === 'screen' || variant === 'stage'), mounted: peer !== null });
 
   useEffect(() => {
     tileProbe.onCommit?.(tile.id);
@@ -170,7 +171,7 @@ export const VideoTile = memo(function VideoTile({ tile, variant = 'grid', pinne
       )}
       <div className="sp-tile__top">
         <TileStatus {...flags} />
-        <TileMenu participant={name} items={menuItems} />
+        {variant !== 'compact' && <TileMenu participant={name} items={menuItems} />}
       </div>
       {zoom.scale > 1 && (
         <button type="button" className="sp-tile__zoom" onClick={zoom.reset} aria-label={t('Reset zoom', { ns: 'buttons' })}>

@@ -9,6 +9,20 @@ describe('fullscreen', () => {
     expect(await toggleFullscreen(el, document)).toEqual({ ok: false, reason: 'unsupported' });
   });
 
+  it('is unsupported where the document forbids fullscreen (iframe without allow="fullscreen")', async () => {
+    const el = { requestFullscreen: vi.fn(() => Promise.resolve()) } as unknown as HTMLElement;
+    const forbidden = { fullscreenEnabled: false } as unknown as Document;
+    expect(isFullscreenSupported(el, forbidden)).toBe(false);
+    expect(await toggleFullscreen(el, forbidden)).toEqual({ ok: false, reason: 'unsupported' });
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- vi.fn spy
+    expect(el.requestFullscreen).not.toHaveBeenCalled();
+    // an unknown flag (older engines) or true keeps the control; the iOS video player is not affected
+    expect(isFullscreenSupported(el, {} as Document)).toBe(true);
+    expect(isFullscreenSupported(el, { fullscreenEnabled: true } as unknown as Document)).toBe(true);
+    const video = { webkitEnterFullscreen: vi.fn() } as unknown as HTMLElement;
+    expect(isFullscreenSupported(video, forbidden)).toBe(true);
+  });
+
   it('enters, exits and maps rejections', async () => {
     const el = { requestFullscreen: vi.fn(() => Promise.resolve()) } as unknown as HTMLElement;
     const doc = { fullscreenElement: null, exitFullscreen: vi.fn(() => Promise.resolve()) } as unknown as Document;

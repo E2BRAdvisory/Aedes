@@ -102,6 +102,7 @@
   "The presenter turned annotations off.": "発表者が注釈をオフにしました。",
   "The reaction could not be sent": "リアクションを送信できませんでした",
   "The room is full. You stay where you are.": "ルームは満員です。現在の場所にとどまります。",
+  "The screen could not be kept on.": "画面をオンに保てませんでした。",
   "The server has stopped. Rejoin once it is back.": "サーバーが停止しました。復旧したら再参加してください。",
   "The server is restarting. Reconnecting automatically; calls already connected keep going.": "サーバーを再起動しています。自動的に再接続します。すでに接続済みの通話は続行されます。",
   "The snapshot could not be created.": "スナップショットを作成できませんでした。",

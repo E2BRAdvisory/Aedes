@@ -41,7 +41,7 @@
   margin: 0;
 }
 .ae-lobby-wait__facts dt {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 0.75rem;
 }
 .ae-lobby-wait__facts dd {
@@ -179,7 +179,7 @@
   white-space: nowrap;
 }
 .ae-lobby__meta {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 0.75rem;
 }
 .ae-lobby__time {

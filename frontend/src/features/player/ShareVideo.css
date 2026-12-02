@@ -42,7 +42,8 @@
 }
 
 .ae-share__hint {
-  color: var(--text-muted);
+  /* the hint carries information (what a link may be): --text-muted is below the contrast of text (axe, color-contrast) */
+  color: var(--text-secondary);
   font-size: 0.8125rem;
 }
 

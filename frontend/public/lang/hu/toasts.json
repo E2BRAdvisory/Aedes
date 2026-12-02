@@ -103,6 +103,7 @@
   "The presenter turned annotations off.": "Az előadó kikapcsolta a jelöléseket.",
   "The reaction could not be sent": "A reakciót nem sikerült elküldeni",
   "The room is full. You stay where you are.": "A szoba megtelt. Maradsz, ahol vagy.",
+  "The screen could not be kept on.": "A képernyőt nem sikerült bekapcsolva tartani.",
   "The server has stopped. Rejoin once it is back.": "A szerver leállt. Csatlakozz újra, ha visszatért.",
   "The server is restarting. Reconnecting automatically; calls already connected keep going.": "A szerver újraindul. Automatikusan újracsatlakozunk; a már létrejött hívások folytatódnak.",
   "The snapshot could not be created.": "A pillanatképet nem sikerült elkészíteni.",

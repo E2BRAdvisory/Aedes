@@ -17,7 +17,7 @@
 
 .rbs__hint {
   margin: 0;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 0.75rem;
 }
 

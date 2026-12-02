@@ -429,6 +429,15 @@ describe('RoomFlow', () => {
       expect(onRestartRefused).toHaveBeenCalledWith({ kind: 'error', code: 'client.timeout' });
     });
 
+    it('a refused avatar is an error of the restart (no prejoin to drop it), not a tab left on "Connecting..."', async () => {
+      const onRestartRefused = await endAndRestart();
+      client.joins[1]?.reject({ code: 'protocol.invalid_payload', detail: { field: '/payload/avatar' } });
+      await flush();
+      expect(onRestartRefused).toHaveBeenCalledTimes(1);
+      expect(onRestartRefused).toHaveBeenCalledWith({ kind: 'error', code: 'protocol.invalid_payload' });
+      expect(flow.phase).toBe('idle');
+    });
+
     it('an accepted join is not a refusal', async () => {
       const onRestartRefused = await endAndRestart();
       bus.emit('room.joined', joinedFrame());

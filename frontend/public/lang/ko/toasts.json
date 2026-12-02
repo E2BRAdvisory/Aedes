@@ -102,6 +102,7 @@
   "The presenter turned annotations off.": "발표자가 주석을 껐습니다.",
   "The reaction could not be sent": "반응을 보내지 못했습니다",
   "The room is full. You stay where you are.": "룸이 가득 찼습니다. 현재 위치에 그대로 있습니다.",
+  "The screen could not be kept on.": "화면을 켜 둘 수 없었습니다.",
   "The server has stopped. Rejoin once it is back.": "서버가 중지되었습니다. 복구되면 다시 참여하세요.",
   "The server is restarting. Reconnecting automatically; calls already connected keep going.": "서버를 다시 시작하는 중입니다. 자동으로 다시 연결하며, 이미 연결된 통화는 계속됩니다.",
   "The snapshot could not be created.": "스냅샷을 만들지 못했습니다.",

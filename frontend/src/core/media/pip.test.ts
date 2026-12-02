@@ -122,6 +122,34 @@ describe('DocumentPip', () => {
     expect(pip.getContainer()).toBeNull();
   });
 
+  it('copies lang and dir of the page into the floating window and follows their changes until it closes', async () => {
+    const root = document.documentElement;
+    root.setAttribute('lang', 'ar');
+    root.setAttribute('dir', 'rtl');
+    try {
+      const { pip, pipWin } = setup();
+      await pip.open();
+      const target = pipWin.document.documentElement;
+      expect(target.getAttribute('lang')).toBe('ar');
+      expect(target.getAttribute('dir')).toBe('rtl');
+      // a language switch while the window is open
+      root.setAttribute('lang', 'en');
+      root.setAttribute('dir', 'ltr');
+      await vi.waitFor(() => {
+        expect(target.getAttribute('lang')).toBe('en');
+        expect(target.getAttribute('dir')).toBe('ltr');
+      });
+      // closed: nothing follows any more
+      pip.close();
+      root.setAttribute('lang', 'fr');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(target.getAttribute('lang')).toBe('en');
+    } finally {
+      root.removeAttribute('lang');
+      root.removeAttribute('dir');
+    }
+  });
+
   it('creates its own container and tears down when the user closes the window', async () => {
     const { pip, pipWin } = setup();
     const changes = vi.fn();

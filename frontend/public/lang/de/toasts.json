@@ -103,6 +103,7 @@
   "The presenter turned annotations off.": "Der Präsentator hat die Anmerkungen ausgeschaltet.",
   "The reaction could not be sent": "Die Reaktion konnte nicht gesendet werden",
   "The room is full. You stay where you are.": "Der Raum ist voll. Du bleibst, wo du bist.",
+  "The screen could not be kept on.": "Der Bildschirm konnte nicht eingeschaltet gehalten werden.",
   "The server has stopped. Rejoin once it is back.": "Der Server wurde beendet. Tritt erneut bei, sobald er wieder da ist.",
   "The server is restarting. Reconnecting automatically; calls already connected keep going.": "Der Server startet neu. Die Verbindung wird automatisch wiederhergestellt; bereits verbundene Anrufe laufen weiter.",
   "The snapshot could not be created.": "Der Schnappschuss konnte nicht erstellt werden.",

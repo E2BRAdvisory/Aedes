@@ -7,9 +7,11 @@ export { TileMenu, type TileMenuItem, type TileMenuProps } from './TileMenu';
 export { MediaUnlockContext, type MediaUnlockRegistry } from './media';
 export { computeGrid, pickStage, type GridLayout, type TileDescriptor, type TileKind } from './layout';
 export { isSafeImageSrc } from './safeImage';
-export { SnapshotAction, useTileSnapshotItem } from './SnapshotAction';
-export { FullscreenAction, useTileFullscreenItem } from './FullscreenAction';
-export { DocumentPipAction, useTilePipItem, type DocumentPipActionProps } from './PipAction';
+export { SnapshotAction, useRoomSnapshot } from './SnapshotAction';
+export { FullscreenAction } from './FullscreenAction';
+export { DocumentPipAction, DocumentPipButton, DocumentPipPortal, useDocumentPip, type DocumentPipActionProps } from './PipAction';
+export { useTileMediaMenuItems } from './TileMediaMenu';
+export { CompactRoom } from './CompactRoom';
 export { findTileVideo, listTileVideos } from './tileVideo';
 
 

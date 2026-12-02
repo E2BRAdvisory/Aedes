@@ -109,13 +109,15 @@ test.describe('file transfer', () => {
     const read = await blobUseOf(alice.page);
     expect(read.totalRead, 'the sender read all three files').toBeGreaterThanOrEqual(3 * FILE_SIZE);
     expect(read.maxRead, 'the sender never read more than a chunk-sized piece in one call').toBeLessThanOrEqual(MAX_SINGLE_READ);
-    const received = await blobUseOf(bob.page);
-    expect(received.maxBlobFromMemory, 'no Blob was built from more than 16 MiB of in-memory chunks').toBeLessThanOrEqual(MAX_MEMORY_BATCH);
 
     const last = files[2];
     if (last === undefined) throw new Error('three files expected');
     const [download] = await Promise.all([bob.page.waitForEvent('download'), row(bobDrawer, last.name).getByRole('button', { name: 'Save', exact: true }).click()]);
     expect(await sha256Of(await download.path())).toBe(last.sha256);
+
+    // read AFTER Save: the receiver assembles the file for the download then, and that step is part of the budget too
+    const received = await blobUseOf(bob.page);
+    expect(received.maxBlobFromMemory, 'no Blob was built from more than 16 MiB of in-memory chunks, the one of Save included').toBeLessThanOrEqual(MAX_MEMORY_BATCH);
   });
 
   test('a private file reaches only its recipient; a declined offer is reported to the sender', async ({ roomSlug, newParticipant, scratchDir }) => {

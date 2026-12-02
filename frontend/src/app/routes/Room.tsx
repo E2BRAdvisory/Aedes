@@ -7,12 +7,12 @@ import { CaptionsConsentDialog, CaptionsPanel, CaptionsStartDialog, useCaptionsM
 import { VoiceLeaveQuestion, VoicePanel, YouSay, useVoiceActions, useVoiceMoreSlot } from '../../features/voice'; // P5-T14
 import { GeoConsentDialog, GeoLocationCards, useGeoTileMenuItems } from '../../features/geo'; // P5-T25
 import { LobbyButton, LobbyPanel, WaitingScreen, useAdmissionNotice } from '../../features/lobby'; // P5-T12
-import { DockVisibility, Dock, PushToTalk, type MoreMenuSlot } from '../../features/instrumenta';
+import { DockVisibility, Dock, PushToTalk, useWakeLockMoreSlot, type MoreMenuSlot } from '../../features/instrumenta';
 import { LimenHeader } from '../../features/limen';
 import { EndState, ModerationControls, ModerationDialogs, Notices, renderParticipantActions, useHasEndState, useTileMenuItems } from '../../features/moderation';
 import { RecordingNotice } from '../../features/recording';
 import { RoomBackgroundLayer } from '../../features/settings/RoomBackgroundLayer'; // P5-T24
-import { Spatium, composeTileMenuItems, useTileViewMenuItems } from '../../features/spatium';
+import { CompactRoom, DocumentPipButton, DocumentPipPortal, FullscreenAction, SnapshotAction, Spatium, composeTileMenuItems, useDocumentPip, useRoomSnapshot, useTileMediaMenuItems, useTileViewMenuItems } from '../../features/spatium'; // P5-T19
 import { EditorPanel, LeaveSavePrompt, needsSavePrompt } from '../../features/editor';
 import { WhiteboardIcon, WhiteboardPanel, canControlWhiteboard, closeWhiteboardForAll, openWhiteboardForAll } from '../../features/whiteboard'; // P5-T06
 import { openShareVideoDialog, Player, ShareVideoDialog, usePlayerTileMenuItems } from '../../features/player'; // P5-T09
@@ -32,8 +32,9 @@ import { useRoomStore } from '../../store/roomStore';
 import { uiStore } from '../../store/uiStore';
 import { Button } from '../../ui/Button';
 import { announce } from '../../ui/announcer';
-import { LinkIcon, MessageSquareIcon, PencilIcon, SmileIcon, RecordIcon, SettingsIcon, WifiIcon, XIcon } from '../../ui/icons';
+import { DownloadIcon, LinkIcon, MessageSquareIcon, PanelRightIcon, PencilIcon, SmileIcon, RecordIcon, SettingsIcon, WifiIcon, XIcon } from '../../ui/icons';
 import { Spinner } from '../../ui/Spinner'; // P5-T30: LeavingWait
+import { useMediaQuery } from '../../ui/useMediaQuery'; // P5-T19
 import type { JoinParams } from '../joinParams';
 import { controlMap, filterHandlers, gateTileMenu, useButtonFlags } from '../features'; // P5-T24
 import { completeLeave, useLeaving } from '../leaveFlow'; // P5-T30
@@ -53,7 +54,6 @@ const open = (panel: string) => (): void => {
 
 // P5-T02: the chat tab (emoji picker, menus, reactions, export) is a chunk of its own, loaded when the drawer first shows it
 const ChatTab = lazy(() => import('../../features/tabularium/chat/ChatTab').then((m) => ({ default: m.ChatTab })));
-
 /**
  * The room page: Limen (header), Spatium (video grid), Instrumenta (dock), Tabularium (chat, files, participants).
  *
@@ -117,12 +117,13 @@ export function Room({ request }: RoomProps) {
   const annotateItems = useAnnotateTileMenuItems(); // P5-T08 (P5 tiles): "Annotate this screen" on a shared-screen tile
   const playerItems = usePlayerTileMenuItems(); // P5-T09 (P5 tiles): "Share a video with {{name}}…" on a camera tile
   const geoItems = useGeoTileMenuItems(); // P5-T25 (P5 tiles): "Request location" on the camera tile of another participant, presenter-level only
+  const mediaItems = useTileMediaMenuItems(); // P5-T19 (P5 tiles): snapshot, full screen and picture-in-picture of a tile that shows a picture
   // P5-T24: the operator's button flags (`GET /buttons`) switch controls off; the dock, its shortcuts, the More menu and the tile menus read the same table
   const buttonFlags = useButtonFlags();
   const buttons = useMemo(() => controlMap(buttonFlags), [buttonFlags]);
   const tileMenuItems = useMemo(
-    () => gateTileMenu(composeTileMenuItems(moderationItems, viewItems, annotateItems, playerItems, geoItems /* P5 tiles: compose the new providers here */), buttonFlags),
-    [moderationItems, viewItems, annotateItems, playerItems, geoItems, buttonFlags],
+    () => gateTileMenu(composeTileMenuItems(moderationItems, viewItems, mediaItems, annotateItems, playerItems, geoItems /* P5 tiles: compose the new providers here */), buttonFlags),
+    [moderationItems, viewItems, mediaItems, annotateItems, playerItems, geoItems, buttonFlags],
   );
 
   const editorOpen = useStore(collabStore, (s) => s.editor.open);
@@ -145,6 +146,12 @@ export function Room({ request }: RoomProps) {
   const captionsSlot = useCaptionsMoreSlot(); // P5-T13
   const voiceSlot = useVoiceMoreSlot(); // P5-T14
   const breakoutSlot = useBreakoutMoreSlot(); // P5-T11: managers only
+  const wakeLockSlot = useWakeLockMoreSlot(); // P5-T19: "Keep screen on" (and the audio-only policy on a phone)
+  // P5-T19: snapshot, full screen and the floating window are buttons of the Limen; on a narrow header (the width where its words fold into icons)
+  // the room snapshot and the floating window move to the More menu (full screen is a desktop action: the tile menu keeps the per-tile one)
+  const narrow = useMediaQuery('(max-width: 640px)');
+  const saveRoomSnapshot = useRoomSnapshot();
+  const floatingWindow = useDocumentPip();
   const moreSlots = useMemo<MoreMenuSlot[]>(
     () => [
       { id: 'chat', label: t('Chat and files', { ns: 'buttons' }), icon: <MessageSquareIcon size={16} />, onSelect: () => { uiStore.getState().openTabularium(); } },
@@ -160,9 +167,18 @@ export function Room({ request }: RoomProps) {
       { id: 'polls', feature: 'polls', label: t('Polls', { ns: 'buttons' }), icon: <PollsIcon size={16} />, onSelect: open(PANEL_POLLS) }, // P5-T10
       voiceSlot, // P5-T14
       breakoutSlot, // P5-T11
+      wakeLockSlot, // P5-T19
+      { id: 'snapshot', label: t('Save room snapshot', { ns: 'buttons' }), icon: <DownloadIcon size={16} />, visible: narrow, onSelect: saveRoomSnapshot }, // P5-T19
+      {
+        id: 'pip',
+        label: floatingWindow.open ? t('Close floating window', { ns: 'buttons' }) : t('Open floating window', { ns: 'buttons' }),
+        icon: <PanelRightIcon size={16} />,
+        visible: narrow && floatingWindow.available,
+        onSelect: floatingWindow.toggle,
+      }, // P5-T19
       // P5 more: annotations, geolocation
     ],
-    [t, emojiOpen, toggleEmoji, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard, captionsSlot, voiceSlot, breakoutSlot],
+    [t, emojiOpen, toggleEmoji, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard, captionsSlot, voiceSlot, breakoutSlot, wakeLockSlot, narrow, saveRoomSnapshot, floatingWindow.open, floatingWindow.available, floatingWindow.toggle],
   );
 
   const shortcutExtra = useMemo(
@@ -247,7 +263,17 @@ export function Room({ request }: RoomProps) {
         {/* P5-T26: transparency chip while room data goes to an AI provider */}
         <AILimenChip />
         <ModerationControls />
+        {/* P5-T19: room snapshot, full screen and the floating room view (Document PiP: nothing when embedded or unsupported); the flags of the dock gate them */}
+        {!narrow && buttons['snapshot'] !== false && <SnapshotAction />}
+        {!narrow && buttons['fullscreen'] !== false && <FullscreenAction />}
+        {!narrow && buttons['pip'] !== false && <DocumentPipButton />}
       </LimenHeader>
+      {/* P5-T19: the compact room view of the floating window (the toggle is a Limen button or a More menu row); leaving the room closes the window */}
+      {buttons['pip'] !== false && (
+        <DocumentPipPortal>
+          <CompactRoom />
+        </DocumentPipPortal>
+      )}
       <main id="main" ref={main} tabIndex={-1} className="ae-room__spatium" aria-label={t('Participants')}>
         <RecordingNotice />
         {/* P5-T11: the breakout session (where you are, the countdown, return / help), the move in progress, the messages of the presenters */}

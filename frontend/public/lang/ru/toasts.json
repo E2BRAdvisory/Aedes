@@ -105,6 +105,7 @@
   "The presenter turned annotations off.": "Докладчик отключил аннотации.",
   "The reaction could not be sent": "Не удалось отправить реакцию",
   "The room is full. You stay where you are.": "Комната заполнена. Вы остаётесь на месте.",
+  "The screen could not be kept on.": "Не удалось оставить экран включённым.",
   "The server has stopped. Rejoin once it is back.": "Сервер остановлен. Войдите снова, когда он вернётся.",
   "The server is restarting. Reconnecting automatically; calls already connected keep going.": "Сервер перезапускается. Переподключение произойдёт автоматически; уже установленные звонки продолжаются.",
   "The snapshot could not be created.": "Не удалось создать снимок.",

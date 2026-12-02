@@ -102,6 +102,7 @@
   "The presenter turned annotations off.": "ผู้นำเสนอปิดคำอธิบายประกอบแล้ว",
   "The reaction could not be sent": "ส่งปฏิกิริยาไม่ได้",
   "The room is full. You stay where you are.": "ห้องเต็ม คุณยังอยู่ที่เดิม",
+  "The screen could not be kept on.": "ไม่สามารถเปิดหน้าจอค้างไว้ได้",
   "The server has stopped. Rejoin once it is back.": "เซิร์ฟเวอร์หยุดทำงาน เข้าร่วมอีกครั้งเมื่อกลับมา",
   "The server is restarting. Reconnecting automatically; calls already connected keep going.": "เซิร์ฟเวอร์กำลังรีสตาร์ต จะเชื่อมต่อใหม่โดยอัตโนมัติ การโทรที่เชื่อมต่อแล้วจะดำเนินต่อไป",
   "The snapshot could not be created.": "สร้างภาพหน้าจอไม่ได้",

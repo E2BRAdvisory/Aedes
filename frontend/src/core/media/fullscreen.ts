@@ -13,10 +13,15 @@ export function fullscreenElement(doc: Document = document): Element | null {
   return doc.fullscreenElement ?? (doc as FsDocument).webkitFullscreenElement ?? null;
 }
 
-export function isFullscreenSupported(el: HTMLElement | null): boolean {
+/**
+ * True when `el` can go fullscreen. `document.fullscreenEnabled === false` (an iframe without `allow="fullscreen"`, a policy that forbids it)
+ * means the request would be refused: the control is not offered. The native video player of iOS (`webkitEnterFullscreen`) is not subject to it.
+ */
+export function isFullscreenSupported(el: HTMLElement | null, doc: Document = document): boolean {
   if (!el) return false;
   const e = el as FsElement;
-  if (typeof e.requestFullscreen === 'function' || typeof e.webkitRequestFullscreen === 'function') return true;
+  // older engines have no `fullscreenEnabled` at all: only an explicit false forbids it
+  if ((doc as { fullscreenEnabled?: boolean }).fullscreenEnabled !== false && (typeof e.requestFullscreen === 'function' || typeof e.webkitRequestFullscreen === 'function')) return true;
   return typeof e.webkitEnterFullscreen === 'function' && e.webkitSupportsFullscreen !== false;
 }
 
@@ -29,7 +34,7 @@ export function isFullscreenActive(el: HTMLElement | null, doc: Document = docum
 export type FullscreenResult = { ok: true; active: boolean } | { ok: false; reason: 'unsupported' | 'denied' | 'failed' };
 
 export async function toggleFullscreen(el: HTMLElement | null, doc: Document = document): Promise<FullscreenResult> {
-  if (!el || !isFullscreenSupported(el)) return { ok: false, reason: 'unsupported' };
+  if (!el || !isFullscreenSupported(el, doc)) return { ok: false, reason: 'unsupported' };
   const e = el as FsElement;
   const d = doc as FsDocument;
   try {

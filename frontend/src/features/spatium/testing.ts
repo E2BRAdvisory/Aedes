@@ -1,6 +1,8 @@
 /** Test helpers of the Spatium suites (not imported by production code). */
 import { vi, type Mock } from 'vitest';
 
+import type { MediaTools } from '../../app/services';
+
 export interface FakeStream {
   id: string;
   stopSpy: ReturnType<typeof vi.fn>;
@@ -57,5 +59,48 @@ export function installMediaStubs(play: () => Promise<void> = () => Promise.reso
       else Reflect.deleteProperty(proto, 'srcObject');
       if (originalPlay) Object.defineProperty(proto, 'play', originalPlay);
     },
+  };
+}
+
+/** Media tools that do nothing and succeed (injected with `setMediaTools`); `over` replaces any part. Every call is a spy. */
+export function fakeMediaTools(over: Partial<MediaTools> = {}): MediaTools {
+  const fullscreenListeners = new Set<() => void>();
+  let fullscreen: Element | null = null;
+  return {
+    videoPip: { isSupported: () => true, isActive: () => false, toggle: vi.fn(() => Promise.resolve({ ok: true as const, active: true })) },
+    documentPip: { isSupported: () => true, isOpen: () => false, subscribe: () => () => undefined, getContainer: () => null, open: vi.fn(() => Promise.resolve({ ok: true as const })), close: vi.fn(), dispose: vi.fn() },
+    wakeLock: {
+      isSupported: () => true,
+      getState: () => 'off' as const,
+      isManual: () => false,
+      subscribe: () => () => undefined,
+      setManual: vi.fn(() => Promise.resolve()),
+      setAuto: vi.fn(() => Promise.resolve()),
+      dispose: vi.fn(),
+    },
+    fullscreen: {
+      isSupported: () => true,
+      isActive: () => fullscreen !== null,
+      toggle: vi.fn((el: HTMLElement | null) => {
+        fullscreen = fullscreen ? null : el;
+        fullscreenListeners.forEach((l) => {
+          l();
+        });
+        return Promise.resolve({ ok: true as const, active: fullscreen !== null });
+      }),
+      subscribe: (cb) => {
+        fullscreenListeners.add(cb);
+        return () => fullscreenListeners.delete(cb);
+      },
+      current: () => fullscreen,
+    },
+    snapshot: {
+      video: vi.fn(() => Promise.resolve({ ok: true as const, blob: new Blob(['x']) })),
+      room: vi.fn(() => Promise.resolve({ ok: true as const, blob: new Blob(['x']) })),
+      fileName: vi.fn(() => 'room-tile-1.png'),
+      download: vi.fn(),
+    },
+    isEmbedded: () => false,
+    ...over,
   };
 }

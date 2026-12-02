@@ -1,6 +1,6 @@
 import type { Locator } from '@playwright/test';
 
-import { expect, pressJoin, tapWire, test } from './fixtures/features';
+import { expect, lockRoom, pressJoin, tapWire, test } from './fixtures/features';
 import type { Participant } from './fixtures/room';
 
 /**
@@ -14,21 +14,6 @@ import type { Participant } from './fixtures/room';
 test.describe.configure({ timeout: 120_000 });
 
 const PASSWORD = 'correct horse battery';
-
-async function lockRoom(host: Participant, password: string): Promise<void> {
-  await host.page.getByRole('button', { name: 'Moderation', exact: true }).click();
-  await host.page.getByRole('menuitem', { name: 'Lock room…' }).click();
-  const dialog = host.page.getByRole('dialog', { name: 'Lock the room' });
-  await dialog.getByLabel('Room password').fill(password);
-  await dialog.getByRole('button', { name: 'Lock room', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  // the lock shown by the dialog is the server's: reopening it offers "Remove lock"
-  await host.page.getByRole('button', { name: 'Moderation', exact: true }).click();
-  await host.page.getByRole('menuitem', { name: 'Room lock…' }).click();
-  await expect(host.page.getByRole('dialog', { name: 'Room lock' }).getByRole('button', { name: 'Remove lock' })).toBeVisible();
-  await host.page.keyboard.press('Escape');
-  await expect(host.page.getByRole('dialog', { name: 'Room lock' })).toHaveCount(0);
-}
 
 function passwordDialog(p: Participant): Locator {
   return p.page.getByRole('dialog', { name: 'This room is protected' });

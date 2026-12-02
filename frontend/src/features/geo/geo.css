@@ -17,7 +17,7 @@
 }
 
 .ae-geo-prompt__queue {
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 /* The cards stack in the top corner of the Spatium zone, above the board: the bottom edge belongs to the caption box (same layer).
@@ -89,7 +89,7 @@
 .ae-geo-card__meta,
 .ae-geo-card__hint {
   margin: 0;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 0.75rem;
 }
 

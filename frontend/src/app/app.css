@@ -97,7 +97,7 @@
 }
 .ae-page__hint {
   font-size: 0.8125rem;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .ae-page__list {
   margin: 0;
@@ -179,7 +179,7 @@
   min-block-size: 0;
   min-inline-size: 0;
   padding: 1rem;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   outline: none;
 }
 .ae-room__spatium > :not(.ae-room__editor):not(.ae-room__whiteboard):not(.ae-captions):not([role='status']) {

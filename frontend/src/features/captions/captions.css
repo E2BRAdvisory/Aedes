@@ -82,7 +82,7 @@
 .ae-captions__answers {
   font-family: var(--font-mono);
   font-size: 0.75rem;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .ae-captions__spacer {
@@ -139,7 +139,7 @@
 .ae-captions__empty {
   margin: 0;
   font-size: 0.875rem;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .ae-captions__actions {

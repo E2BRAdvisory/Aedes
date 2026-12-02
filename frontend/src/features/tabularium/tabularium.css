@@ -176,7 +176,7 @@
 }
 
 .ae-participant__client {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   overflow-wrap: anywhere;

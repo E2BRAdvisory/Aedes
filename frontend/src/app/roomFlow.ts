@@ -500,7 +500,7 @@ export interface FlowPorts {
   teardown(): void | Promise<void>;
   /**
    * The join of a "Use here" / "Join again" (`restart()`) was refused for a reason the user can fix or retry: the name is taken by another
-   * session (the one that superseded this tab still holds it), or the request failed. There is no prejoin in that path, so without this the
+   * session (the one that superseded this tab still holds it), or the request failed (a refused avatar is reported as `error`). There is no prejoin in that path, so without this the
    * tab would sit on "Connecting..." for good. The owner takes the user back to the prejoin. Not called for a denial (the end screen
    * says it), nor when the wait was replaced or the flow left.
    */
@@ -692,7 +692,9 @@ export class RoomFlow {
       return;
     }
     const waiter = this.newWaiter();
-    void waiter.promise.then((outcome) => {
+    void waiter.promise.then((answer) => {
+      // the prejoin has the avatar to drop and retry; here nobody does: a refused avatar is a failed request like any other, or the tab would sit on "Connecting..."
+      const outcome: FlowJoinOutcome = answer.kind === 'avatar_rejected' ? { kind: 'error', code: 'protocol.invalid_payload' } : answer;
       // `client.disconnected` is how a replaced, abandoned or left wait ends: not a refusal
       if (outcome.kind === 'name_taken' || (outcome.kind === 'error' && outcome.code !== 'client.disconnected')) this.ports.onRestartRefused?.(outcome);
     });

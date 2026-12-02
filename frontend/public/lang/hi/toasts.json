@@ -103,6 +103,7 @@
   "The presenter turned annotations off.": "प्रस्तुतकर्ता ने टिप्पणियाँ बंद कर दीं।",
   "The reaction could not be sent": "प्रतिक्रिया भेजी नहीं जा सकी",
   "The room is full. You stay where you are.": "कमरा भरा हुआ है। आप जहाँ हैं वहीं रहेंगे।",
+  "The screen could not be kept on.": "स्क्रीन को चालू नहीं रखा जा सका।",
   "The server has stopped. Rejoin once it is back.": "सर्वर बंद हो गया है। वापस आने पर दोबारा जुड़ें।",
   "The server is restarting. Reconnecting automatically; calls already connected keep going.": "सर्वर रीस्टार्ट हो रहा है। अपने-आप दोबारा जुड़ रहा है; पहले से जुड़े कॉल चलते रहेंगे।",
   "The snapshot could not be created.": "स्नैपशॉट बनाया नहीं जा सका।",

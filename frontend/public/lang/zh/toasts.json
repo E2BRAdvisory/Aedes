@@ -102,6 +102,7 @@
   "The presenter turned annotations off.": "演示者已关闭批注。",
   "The reaction could not be sent": "无法发送回应",
   "The room is full. You stay where you are.": "房间已满。你仍留在原处。",
+  "The screen could not be kept on.": "无法保持屏幕常亮。",
   "The server has stopped. Rejoin once it is back.": "服务器已停止。恢复后请重新加入。",
   "The server is restarting. Reconnecting automatically; calls already connected keep going.": "服务器正在重启。将自动重新连接；已建立的通话会继续。",
   "The snapshot could not be created.": "无法创建截图。",

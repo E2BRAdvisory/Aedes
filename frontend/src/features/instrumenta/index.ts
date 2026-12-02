@@ -5,6 +5,7 @@ export { CamButton, SwapCameraButton } from './CamButton';
 export { ScreenButton } from './ScreenButton';
 export { HandButton } from './HandButton';
 export { DeviceMenu, type DeviceMenuProps } from './DeviceMenu';
+export { useWakeLockMoreSlot } from './useWakeLockMoreSlot';
 export { MoreMenu, featureEnabled, moreMenuIsEmpty, visibleSlots, type MoreMenuProps, type MoreMenuSlot, type OverflowControls } from './MoreMenu';
 export { LeaveButton, type LeaveButtonProps } from './LeaveButton';
 // P5-T23: keyboard layer, push-to-talk, dock visibility
