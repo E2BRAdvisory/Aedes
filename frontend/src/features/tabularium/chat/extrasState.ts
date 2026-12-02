@@ -53,6 +53,13 @@ export function useTranslationAvailable(): boolean {
   return flag && feature && !hidden;
 }
 
+/** The message menu offers "Translate": translation is on and the server announced at least one language. */
+export function useMessageTranslation(): boolean {
+  const available = useTranslationAvailable();
+  const translation = useRoomStore((s) => s.serverInfo?.features.translation);
+  return available && (translation?.languages.length ?? 0) > 0;
+}
+
 export type Translator = (key: string, options?: TranslateOptions) => string;
 
 /**

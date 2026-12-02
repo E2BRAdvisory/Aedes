@@ -6,9 +6,10 @@ import { useI18n } from '../../../i18n/react';
 import { chatStore, useChatStore, type ChatMessage } from '../../../store/chatStore';
 import { Button } from '../../../ui/Button';
 import { IconButton } from '../../../ui/IconButton';
-import { CopyIcon, EllipsisIcon, PencilIcon, PinIcon, TrashIcon, VolumeIcon } from '../../../ui/icons';
+import { CopyIcon, EllipsisIcon, LanguagesIcon, PencilIcon, PinIcon, TrashIcon, VolumeIcon } from '../../../ui/icons';
 import { Menu, MenuItem, MenuSeparator } from '../../../ui/Menu';
 import { toastQueue } from '../../../ui/toastQueue';
+import { useMessageTranslation } from './extrasState';
 import { notifyMissed } from './notifyMissed';
 import { speak, ttsAvailable } from './tts';
 
@@ -17,16 +18,19 @@ export interface MessageMenuProps {
   /** The local user wrote it (decided by the caller from the store, never from the payload). */
   own: boolean;
   onEdit: () => void;
+  /** Opens the language choice under the message (`MessageTranslate`): the one entry point of the translation of a message. */
+  onTranslate?: (() => void) | undefined;
 }
 
 /**
- * The actions of one message. Copy, read aloud and pin work on any message; edit and delete only on the local user's own (the
+ * The actions of one message. Copy, read aloud and pin work on any message, translate on those of the others; edit and delete only on the local user's own (the
  * receivers check the channel owner again) and only while `chat.edit_delete` is on. A deleted message has no menu.
  */
-export function MessageMenu({ message, own, onEdit }: MessageMenuProps) {
+export function MessageMenu({ message, own, onEdit, onTranslate }: MessageMenuProps) {
   const { t, language } = useI18n();
   const canEditDelete = useButtonFlag('chat', 'edit_delete');
   const pinned = useChatStore((s) => s.pinned === message.id);
+  const translation = useMessageTranslation();
   if (message.deleted) return null;
 
   const copy = () => {
@@ -70,6 +74,11 @@ export function MessageMenu({ message, own, onEdit }: MessageMenuProps) {
           }}
         >
           {t('Read aloud', { ns: 'buttons' })}
+        </MenuItem>
+      )}
+      {translation && !own && message.kind !== 'gif' && onTranslate !== undefined && (
+        <MenuItem icon={<LanguagesIcon size={14} />} onSelect={onTranslate}>
+          {t('Translate', { ns: 'buttons' })}
         </MenuItem>
       )}
       <MenuItem

@@ -44,12 +44,27 @@ afterEach(() => {
   roomStore.setState({ serverInfo: null, selfPeerId: null });
 });
 
-describe('translating a received message', () => {
-  it('offers the languages of the server, shows the result as plain text and lets the person go back to the original', async () => {
+/** The one entry point: the "Translate" item of the message menu. */
+const openTranslate = async (): Promise<void> => {
+  await userEvent.click(await screen.findByRole('button', { name: 'Message actions' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Translate' }));
+};
+const LIST = { name: 'Translate this message to' };
+const menuHasTranslate = async (): Promise<boolean> => {
+  await userEvent.click(await screen.findByRole('button', { name: 'Message actions' }));
+  const found = screen.queryByRole('menuitem', { name: 'Translate' }) !== null;
+  expect(screen.getByRole('menuitem', { name: 'Copy text' })).toBeTruthy(); // the menu is there, with the other actions
+  await userEvent.keyboard('{Escape}');
+  return found;
+};
+
+describe('translating a received message (from the message menu)', () => {
+  it('has no button under the message: the menu item opens the languages of the server, the result is plain text, with a way back to the original', async () => {
     render(<ChatTab />);
     add(msg('a'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Translate this message' }));
-    const select = screen.getByRole('combobox', { name: 'Translate this message to' });
+    expect(screen.queryByRole('button', { name: 'Translate this message' })).toBeNull();
+    await openTranslate();
+    const select = await screen.findByRole('combobox', LIST);
     expect(Array.from(select.querySelectorAll('option')).map((o) => o.textContent)).toContain('Italiano');
     await userEvent.selectOptions(select, 'it');
     expect(translate).toHaveBeenCalledWith('hello there', 'it');
@@ -63,50 +78,67 @@ describe('translating a received message', () => {
     expect(screen.getByText(/ciao/)).toBeTruthy();
   });
 
-  it('is not offered on own messages, deleted ones or GIFs', () => {
+  it('is not in the menu of own messages or GIFs, and a deleted message has no menu', async () => {
     render(<ChatTab />);
-    add(msg('own', { from: 'me' }), msg('del', { deleted: true }), msg('gif', { kind: 'gif', gifUrl: 'https://static.klipy.com/a.gif' }));
-    expect(screen.queryByRole('button', { name: 'Translate this message' })).toBeNull();
+    add(msg('own', { from: 'me' }));
+    expect(await menuHasTranslate()).toBe(false);
+    cleanup();
+    chatStore.getState().reset();
+    render(<ChatTab />);
+    add(msg('gif', { kind: 'gif', gifUrl: 'https://static.klipy.com/a.gif' }));
+    expect(await menuHasTranslate()).toBe(false);
+    cleanup();
+    chatStore.getState().reset();
+    render(<ChatTab />);
+    add(msg('del', { deleted: true }));
+    expect(screen.queryByRole('button', { name: 'Message actions' })).toBeNull();
   });
 
-  it('is hidden when translation is off or has no languages', () => {
+  it('is in the menu of a message of somebody else', async () => {
+    render(<ChatTab />);
+    add(msg('a'));
+    expect(await menuHasTranslate()).toBe(true);
+  });
+
+  it('is hidden when translation is off or has no languages', async () => {
     server({ enabled: false });
     render(<ChatTab />);
     add(msg('a'));
-    expect(screen.queryByRole('button', { name: 'Translate this message' })).toBeNull();
+    expect(await menuHasTranslate()).toBe(false);
     cleanup();
     server({ languages: [] });
     render(<ChatTab />);
-    expect(screen.queryByRole('button', { name: 'Translate this message' })).toBeNull();
+    expect(await menuHasTranslate()).toBe(false);
   });
 
-  it('hides the buttons for good when the server answers that the capability is disabled', async () => {
+  it('leaves the menu for good when the server answers that the capability is disabled', async () => {
     translate.mockResolvedValue({ ok: false, reason: 'disabled' });
     render(<ChatTab />);
     add(msg('a'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Translate this message' }));
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Translate this message to' }), 'it');
-    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Translate this message' })).toBeNull(); });
+    await openTranslate();
+    await userEvent.selectOptions(await screen.findByRole('combobox', LIST), 'it');
+    await waitFor(() => { expect(screen.queryByRole('combobox', LIST)).toBeNull(); });
+    expect(await menuHasTranslate()).toBe(false);
   });
 
-  it('a rate refusal is a toast with the retry time and the controls stay', async () => {
+  it('a rate refusal is a toast with the retry time and the list stays', async () => {
     translate.mockResolvedValue({ ok: false, reason: 'rate', retryAfterMs: 2500 });
     render(<ChatTab />);
     add(msg('a'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Translate this message' }));
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Translate this message to' }), 'fr');
+    await openTranslate();
+    await userEvent.selectOptions(await screen.findByRole('combobox', LIST), 'fr');
     await waitFor(() => { expect(toastQueue.getSnapshot().map((x) => x.message)).toEqual(['Too many requests. Try again in 3 s.']); });
-    expect(screen.getByRole('button', { name: 'Translate this message' })).toBeTruthy();
+    expect(await screen.findByRole('combobox', LIST)).toBeTruthy();
   });
 
   it('can translate again into the same language (the list keeps no chosen value)', async () => {
     render(<ChatTab />);
     add(msg('a'));
     for (let i = 1; i <= 2; i++) {
-      await userEvent.click(await screen.findByRole('button', { name: 'Translate this message' }));
-      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Translate this message to' }), 'it');
+      await openTranslate();
+      await userEvent.selectOptions(await screen.findByRole('combobox', LIST), 'it');
       await waitFor(() => { expect(translate).toHaveBeenCalledTimes(i); });
-      await waitFor(() => { expect(screen.queryByRole('combobox', { name: 'Translate this message to' })).toBeNull(); });
+      await waitFor(() => { expect(screen.queryByRole('combobox', LIST)).toBeNull(); });
     }
     expect(translate.mock.calls.map((c) => c[1])).toEqual(['it', 'it']);
   });
@@ -114,19 +146,19 @@ describe('translating a received message', () => {
   it('does not send a text longer than the server limit', async () => {
     render(<ChatTab />);
     add(msg('long', { text: 'x'.repeat(51) }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Translate this message' }));
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Translate this message to' }), 'it');
+    await openTranslate();
+    await userEvent.selectOptions(await screen.findByRole('combobox', LIST), 'it');
     expect(translate).not.toHaveBeenCalled();
   });
 
-  it('Escape closes the language list and returns the focus to the button', async () => {
+  it('Escape closes the language list and returns the focus to the message menu button', async () => {
     render(<ChatTab />);
     add(msg('a'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Translate this message' }));
-    screen.getByRole('combobox', { name: 'Translate this message to' }).focus();
+    await openTranslate();
+    (await screen.findByRole('combobox', LIST)).focus();
     await userEvent.keyboard('{Escape}');
-    expect(screen.queryByRole('combobox', { name: 'Translate this message to' })).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Translate this message' }));
+    expect(screen.queryByRole('combobox', LIST)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Message actions' }));
   });
 });
 

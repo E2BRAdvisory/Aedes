@@ -48,23 +48,21 @@ function useTranslator(onDone: (text: string, language: string) => void) {
 const nameOf = (languages: { code: string; name: string }[], code: string): string => languages.find((l) => l.code === code)?.name ?? code;
 
 /**
- * "Translate" under a message of somebody else: choose a language, the server translates the text (`translate.request`) and the
- * translation appears under the message, as plain text, with a way back to the original. Absent when translation is off.
+ * The translation of a message of somebody else. The entry point is the "Translate" item of the message menu (`MessageMenu`), which
+ * opens the language choice here (`open`); the server translates the text (`translate.request`) and the translation appears under the
+ * message, as plain text, with a way back to the original. Absent when translation is off.
  */
-export function MessageTranslate({ message }: { message: ChatMessage }) {
+export function MessageTranslate({ message, open, onClose }: { message: ChatMessage; open: boolean; onClose: () => void }) {
   const { t } = useI18n();
   const available = useTranslationAvailable();
-  const [open, setOpen] = useState(false);
   const [language, setLanguage] = useState('');
   const [shown, setShown] = useState(true);
-  const toggle = useRef<HTMLButtonElement>(null);
   const panelId = useId();
   const { languages, busy, run } = useTranslator((text, code) => {
     chatStore.getState().setTranslation(message.id, text);
     setLanguage(code);
     setShown(true);
-    setOpen(false);
-    toggle.current?.focus();
+    onClose();
   });
   if (!available || message.deleted || message.kind === 'gif' || languages.length === 0) return null;
   const translated = message.translated;
@@ -78,22 +76,8 @@ export function MessageTranslate({ message }: { message: ChatMessage }) {
           {translated}
         </p>
       )}
-      <div className="ae-chat__translate-bar">
-        <Button
-          ref={toggle}
-          variant="ghost"
-          size="sm"
-          startIcon={<LanguagesIcon size={14} />}
-          aria-label={t('Translate this message', { ns: 'labels' })}
-          aria-expanded={open}
-          aria-controls={open ? panelId : undefined}
-          onClick={() => {
-            setOpen((v) => !v);
-          }}
-        >
-          {t('Translate', { ns: 'buttons' })}
-        </Button>
-        {translated !== undefined && (
+      {translated !== undefined && (
+        <div className="ae-chat__translate-bar">
           <Button
             variant="ghost"
             size="sm"
@@ -103,14 +87,13 @@ export function MessageTranslate({ message }: { message: ChatMessage }) {
           >
             {shown ? t('Show original', { ns: 'buttons' }) : t('Show translation', { ns: 'buttons' })}
           </Button>
-        )}
-      </div>
+        </div>
+      )}
       {open && (
         <div id={panelId} className="ae-chat__translate-pick" onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation();
-            setOpen(false);
-            toggle.current?.focus();
+            onClose();
           }
         }}>
           <Select

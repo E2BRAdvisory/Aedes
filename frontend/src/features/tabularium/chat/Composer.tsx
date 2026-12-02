@@ -155,20 +155,6 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
 
   return (
     <form className="ae-chat__composer" onSubmit={onSubmit}>
-      {gifOpen && !disabled && (
-        <Suspense fallback={null}>
-        <GifPicker
-          conversation={conversation}
-          onClose={() => {
-            setGifOpen(false);
-            gifButton.current?.focus();
-          }}
-          onFailed={(code) => {
-            setNotice({ kind: 'error', text: failureText(code as ChatSendFailure) });
-          }}
-        />
-        </Suspense>
-      )}
       <label htmlFor={inputId} className="ae-visually-hidden">
         {t('Message', { ns: 'labels' })}
       </label>
@@ -200,6 +186,20 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
           }}
         />
       )}
+      {gifOpen && !disabled && (
+        <Suspense fallback={null}>
+          <GifPicker
+            conversation={conversation}
+            onClose={() => {
+              setGifOpen(false);
+              gifButton.current?.focus();
+            }}
+            onFailed={(code) => {
+              setNotice({ kind: 'error', text: failureText(code as ChatSendFailure) });
+            }}
+          />
+        </Suspense>
+      )}
       <div className="ae-chat__composer-bar">
         {canEmoji && (
           <IconButton
@@ -209,17 +209,10 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
             pressed={picking}
             disabled={disabled}
             onClick={() => {
+              setGifOpen(false);
               setPicking((v) => !v);
             }}
           />
-        )}
-        <p id={noteId} className="ae-chat__note" data-kind={tooLong ? 'error' : (notice?.kind ?? undefined)} role={notice?.kind === 'error' || tooLong ? 'alert' : 'status'}>
-          {tooLong ? t('The message is too long', { ns: 'labels' }) : (notice?.text ?? '')}
-        </p>
-        {(left <= COUNTER_FROM_LEFT || tooLong) && (
-          <span className="ae-chat__counter" data-over={tooLong ? '' : undefined}>
-            {length}/{ChatTextMaxLen}
-          </span>
         )}
         {gifAvailable && (
           <Button
@@ -229,6 +222,7 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
             disabled={disabled}
             aria-expanded={gifOpen}
             onClick={() => {
+              setPicking(false);
               setGifOpen((v) => !v);
             }}
           >
@@ -236,6 +230,14 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
           </Button>
         )}
         <ComposerTranslateLazy text={text} disabled={disabled} onTranslated={(out) => { change(out); area.current?.focus(); }} />
+        <p id={noteId} className="ae-chat__note" data-kind={tooLong ? 'error' : (notice?.kind ?? undefined)} role={notice?.kind === 'error' || tooLong ? 'alert' : 'status'}>
+          {tooLong ? t('The message is too long', { ns: 'labels' }) : (notice?.text ?? '')}
+        </p>
+        {(left <= COUNTER_FROM_LEFT || tooLong) && (
+          <span className="ae-chat__counter" data-over={tooLong ? '' : undefined}>
+            {length}/{ChatTextMaxLen}
+          </span>
+        )}
         <Button type="submit" variant="primary" size="sm" startIcon={<SendIcon size={14} />} disabled={!canSend}>
           {t('Send', { ns: 'buttons' })}
         </Button>

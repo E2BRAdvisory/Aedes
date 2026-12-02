@@ -121,16 +121,22 @@ const MessageItem = memo(function MessageItem({ message: m }: { message: ChatMes
   const author = own ? t('You', { ns: 'labels' }) : (live ?? t('Former participant', { ns: 'labels' }));
   const isPrivate = m.conversation !== 'all' && m.conversation !== 'ai';
   const [editing, setEditing] = useState(false);
+  const [translating, setTranslating] = useState(false); // P5-T03: opened by the "Translate" item of the menu
+  const item = useRef<HTMLLIElement>(null);
+  const closeTranslate = () => {
+    setTranslating(false);
+    item.current?.querySelector<HTMLElement>('.ae-chat__menu')?.focus(); // the focus returns to where the choice started
+  };
   const gifOk = m.kind === 'gif' && isGifCdnUrl(m.gifUrl); // P5-T03: only the CDN allow-list is ever fetched
   return (
-    <li className={cx('ae-chat__message', own && 'is-own')} data-own={own ? '' : undefined} data-private={isPrivate ? '' : undefined} data-failed={m.failed === true ? '' : undefined} data-kind={m.kind}>
+    <li ref={item} className={cx('ae-chat__message', own && 'is-own')} data-own={own ? '' : undefined} data-private={isPrivate ? '' : undefined} data-failed={m.failed === true ? '' : undefined} data-kind={m.kind}>
       <div className="ae-chat__meta">
         <span className="ae-chat__author">{author}</span>
         <time className="ae-chat__time" dateTime={new Date(m.ts).toISOString()}>
           {timeLabel(m.ts, language)}
         </time>
         {m.editedTs !== null && !m.deleted && <span className="ae-chat__flag">{t('(edited)', { ns: 'labels' })}</span>}
-        <MessageMenu message={m} own={own} onEdit={() => { setEditing(true); }} />
+        <MessageMenu message={m} own={own} onEdit={() => { setEditing(true); }} onTranslate={() => { setTranslating(true); }} />
       </div>
       {m.deleted ? (
         <p className="ae-chat__tombstone">{t('This message was deleted.', { ns: 'labels' })}</p>
@@ -142,7 +148,7 @@ const MessageItem = memo(function MessageItem({ message: m }: { message: ChatMes
             <img className="ae-chat__gif-image" src={m.gifUrl} alt={m.text} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
           )}
           {!gifOk && <MessageBody text={m.text} />}
-          {!own && <MessageTranslateLazy message={m} />}
+          {!own && <MessageTranslateLazy message={m} open={translating} onClose={closeTranslate} />}
         </>
       )}
       <Reactions message={m} />
