@@ -7,8 +7,13 @@
  */
 import { baseLanguage } from './rtl';
 
-/** Languages with a `public/lang/<lng>/` directory. Translation tasks extend this list together with their files. */
-export const SUPPORTED_LANGUAGES: readonly string[] = ['en'];
+/**
+ * Languages with a `public/lang/<lng>/` directory (P5-T29: English plus 26 translations). Add a language here together
+ * with its files; `scripts/i18n-extract.mjs --check --all-languages` fails when the two lists disagree.
+ */
+export const SUPPORTED_LANGUAGES: readonly string[] = [
+  'ar', 'bn', 'de', 'en', 'es', 'fa', 'fr', 'hi', 'hu', 'id', 'it', 'ja', 'ko', 'mr', 'pl', 'pt', 'ru', 'sr', 'sw', 'ta', 'te', 'th', 'tr', 'uk', 'ur', 'vi', 'zh',
+];
 
 export const FALLBACK_LANGUAGE = 'en';
 

@@ -187,7 +187,7 @@ export function TextTool({ api, owner, at, edit, rect, container, color, onClose
       <div className="ae-annotate__row" role="radiogroup" aria-label={t('Background', { ns: 'labels' })}>
         <Swatch value="transparent" label={t('No background', { ns: 'labels' })} selected={body.backgroundColor === 'transparent'} onSelect={() => { change({ backgroundColor: 'transparent' }); }} />
         {PALETTE.map((c) => (
-          <Swatch key={c.id} value={c.hex} label={`${t('Background', { ns: 'labels' })} ${colorName(t, c.id)}`} selected={body.backgroundColor === c.hex} onSelect={() => { change({ backgroundColor: c.hex }); }} />
+          <Swatch key={c.id} value={c.hex} label={t('Background {{colour}}', { ns: 'labels', vars: { colour: colorName(t, c.id) } })} selected={body.backgroundColor === c.hex} onSelect={() => { change({ backgroundColor: c.hex }); }} />
         ))}
       </div>
       <Slider

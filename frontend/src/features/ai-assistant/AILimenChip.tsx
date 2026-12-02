@@ -20,7 +20,7 @@ export function AILimenChip() {
   const clavis = useRoomStore((s) => s.clavis.enabled);
   if (streaming === null && !summarising && !transcribing) return null;
   const provider = streaming?.providerName ?? providerNow ?? t('AI provider', { ns: 'labels' });
-  const text = `${t('AI', { ns: 'labels' })} · ${provider}`;
+  const text = t('AI · {{provider}}', { ns: 'labels', vars: { provider } });
   return (
     <span className="ae-ai__limen" role="status">
       <SparklesIcon size={12} aria-hidden="true" />

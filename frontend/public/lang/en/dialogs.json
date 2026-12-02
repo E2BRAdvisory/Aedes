@@ -89,6 +89,8 @@
   "This room was closed. You can join again with a new session.": "This room was closed. You can join again with a new session.",
   "Too many wrong passwords from this connection.": "Too many wrong passwords from this connection.",
   "Too many wrong passwords. Try again in {{count}} minute.": "Too many wrong passwords. Try again in {{count}} minute.",
+  "Too many wrong passwords. Try again in {{count}} minute._one": "Too many wrong passwords. Try again in {{count}} minute.",
+  "Too many wrong passwords. Try again in {{count}} minute._other": "Too many wrong passwords. Try again in {{count}} minutes.",
   "Too many wrong passwords. Wait a while before trying again.": "Too many wrong passwords. Wait a while before trying again.",
   "Turn on live captions?": "Turn on live captions?",
   "Voice commands": "Voice commands",

@@ -50,7 +50,11 @@ function Row({ label, value, min, max, step, valueText, onChange }: RowProps) {
 
 export function GenerationParams({ value, onChange, maxTokensCap = 8192 }: GenerationParamsProps) {
   const { t } = useI18n();
-  const tempWord = (v: number): string => (v <= 0.3 ? t('precise', { ns: 'labels' }) : v <= 1 ? t('balanced', { ns: 'labels' }) : t('creative', { ns: 'labels' }));
+  const temperatureText = (v: number): string => {
+    const value = v.toFixed(1);
+    if (v <= 0.3) return t('Temperature {{value}}, precise', { ns: 'labels', vars: { value } });
+    return v <= 1 ? t('Temperature {{value}}, balanced', { ns: 'labels', vars: { value } }) : t('Temperature {{value}}, creative', { ns: 'labels', vars: { value } });
+  };
   return (
     <fieldset className="ae-ai__fieldset">
       <legend className="ae-ai__legend">{t('Generation', { ns: 'labels' })}</legend>
@@ -60,7 +64,7 @@ export function GenerationParams({ value, onChange, maxTokensCap = 8192 }: Gener
         min={0}
         max={2}
         step={0.1}
-        valueText={(v) => t('Temperature {{value}}, {{word}}', { ns: 'labels', vars: { value: v.toFixed(1), word: tempWord(v) } })}
+        valueText={temperatureText}
         onChange={(v) => {
           onChange({ temperature: Math.round(v * 10) / 10 });
         }}

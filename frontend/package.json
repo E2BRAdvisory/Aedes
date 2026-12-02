@@ -17,6 +17,8 @@
     "test": "vitest run",
     "i18n:extract": "node scripts/i18n-extract.mjs",
     "i18n:check": "node scripts/i18n-extract.mjs --check",
+    "i18n:check:all": "node scripts/i18n-extract.mjs --check --all-languages",
+    "i18n:sync": "node scripts/i18n-extract.mjs --all-languages",
     "playwright": "playwright"
   },
   "dependencies": {

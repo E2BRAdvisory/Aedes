@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { tNode } from '../../i18n/nodes';
 import { useI18n } from '../../i18n/react';
 import { Spinner } from '../../ui/Spinner';
 import { Link } from '../Link';
@@ -99,7 +100,7 @@ export function WaitingRoom({ roomId, onActive }: WaitingRoomProps) {
   return (
     <Page title={t('Waiting for the room')}>
       <p>
-        {t('The room')} <span className="ae-page__mono">{roomId}</span> {t('has not started yet. You will join as soon as it opens.')}
+        {tNode(t, 'The room {{slug}} has not started yet. You will join as soon as it opens.', {}, { slug: <span className="ae-page__mono">{roomId}</span> })}
       </p>
       <p className="ae-page__status" role="status">
         {active ? t('The room is open. Joining...') : <><Spinner /> {t('Checking every few seconds...')}</>}

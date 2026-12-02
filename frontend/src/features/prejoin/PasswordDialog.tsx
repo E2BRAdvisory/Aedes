@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject, type SyntheticEvent } from 'react';
 
+import { tNode } from '../../i18n/nodes';
 import { useI18n } from '../../i18n/react';
 import { Button } from '../../ui/Button';
 import { Dialog } from '../../ui/Dialog';
@@ -70,7 +71,7 @@ function BlockedCountdown({ durationMs, onUnblocked }: { durationMs: number; onU
 
   return (
     <p className="pj-password__countdown" data-testid="pj-countdown">
-      {t('Try again in')} <span className="pj-mono">{formatClock(remaining)}</span>
+      {tNode(t, 'Try again in {{time}}', {}, { time: <span className="pj-mono">{formatClock(remaining)}</span> })}
     </p>
   );
 }

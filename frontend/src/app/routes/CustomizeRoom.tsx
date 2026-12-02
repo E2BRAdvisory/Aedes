@@ -121,7 +121,7 @@ export function CustomizeRoom() {
     () => [
       ...DURATION_PRESETS_MIN.map((m) => ({
         value: m === null ? NONE : String(m),
-        label: m === null ? t('No time limit') : m < 60 ? t('{{count}} minutes', { vars: { count: m } }) : m % 60 === 0 ? t('{{count}} hours', { vars: { count: m / 60 } }) : t('{{count}} minutes', { vars: { count: m } }),
+        label: m === null ? t('No time limit') : m < 60 ? t('{{count}} minutes', { count: m, vars: { count: m } }) : m % 60 === 0 ? t('{{count}} hours', { count: m / 60, vars: { count: m / 60 } }) : t('{{count}} minutes', { count: m, vars: { count: m } }),
       })),
       { value: CUSTOM, label: t('Custom…') },
     ],

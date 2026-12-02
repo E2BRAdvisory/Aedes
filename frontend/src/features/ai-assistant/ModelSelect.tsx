@@ -34,8 +34,9 @@ export function ModelSelect({ value, onChange, list, fallback = [], label, allow
         </label>
         {list !== undefined && (
           <span className="ae-ai__badge" title={list.stale ? t('The list is cached and may be out of date', { ns: 'labels' }) : undefined}>
-            {list.source === 'upstream' ? t('discovered', { ns: 'labels' }) : t('static', { ns: 'labels' })}
-            {list.stale ? ` · ${t('cached', { ns: 'labels' })}` : ''}
+            {list.source === 'upstream'
+              ? list.stale ? t('discovered · cached', { ns: 'labels' }) : t('discovered', { ns: 'labels' })
+              : list.stale ? t('static · cached', { ns: 'labels' }) : t('static', { ns: 'labels' })}
           </span>
         )}
       </div>

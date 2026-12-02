@@ -1,6 +1,7 @@
 import { useId } from 'react';
 
 import { listShortcuts } from '../../app/services';
+import { tNode } from '../../i18n/nodes';
 import { useI18n } from '../../i18n/react';
 import { useSettingsStore, settingsStore } from '../../store/settingsStore';
 import { Switch } from '../../ui';
@@ -102,8 +103,7 @@ export function Shortcuts() {
         label={t('Push-to-talk', { ns: 'labels' })}
       />
       <p className="sc__hint">
-        {t('Hold', { ns: 'labels' })} <kbd className="sc__key">{t('Space', { ns: 'labels' })}</kbd>{' '}
-        {t('or press and hold the microphone button to talk; release to mute again.', { ns: 'labels' })}
+        {tNode(t, 'Hold {{key}} or press and hold the microphone button to talk; release to mute again.', { ns: 'labels' }, { key: <kbd className="sc__key">{t('Space', { ns: 'labels' })}</kbd> })}
       </p>
       <Switch
         checked={announcements}

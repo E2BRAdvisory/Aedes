@@ -346,10 +346,12 @@ jobs:
         working-directory: frontend
         run: yarn build
 
-      # Guard i18n: frontend/scripts/i18n-extract.mjs exists (P4-T03)
+      # Guard i18n: frontend/scripts/i18n-extract.mjs exists (P4-T03). --all-languages (P5-T29) also checks the 26
+      # translations: keys, plural categories, {{variables}}, normalisation; it prints the TODO count per language and
+      # fails on any untranslated entry (--max-todo 0).
       - name: i18n key check
         if: needs.detect.outputs.i18n == 'true'
-        run: node frontend/scripts/i18n-extract.mjs --check
+        run: node frontend/scripts/i18n-extract.mjs --check --all-languages --max-todo 0
 
       # Guard bundle_scan: frontend/scripts/bundle-secret-scan.mjs exists (P6-T08).
       # Scans the build output (precompressed .br/.gz files are decompressed) for the configured test keys (the secret-named values of

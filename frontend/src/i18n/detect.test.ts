@@ -70,9 +70,20 @@ describe('detectLanguage', () => {
     expect(detectLanguage({})).toEqual({ language: 'en', source: 'fallback' });
   });
 
-  it('only ever returns shipped languages: the default build ships English alone', () => {
-    expect(SUPPORTED_LANGUAGES).toEqual(['en']);
-    expect(detectLanguage({ search: '?lang=ar', navigatorLanguages: ['ar'] })).toEqual({ language: 'en', source: 'fallback' });
+  it('only ever returns shipped languages: English plus the 26 translations', () => {
+    expect(SUPPORTED_LANGUAGES).toHaveLength(27);
+    expect(SUPPORTED_LANGUAGES).toContain('en');
+    expect([...SUPPORTED_LANGUAGES].sort()).toEqual([...SUPPORTED_LANGUAGES]);
+    expect(detectLanguage({ search: '?lang=ar', navigatorLanguages: ['de'] })).toEqual({ language: 'ar', source: 'query' });
+    expect(detectLanguage({ navigatorLanguages: ['pt-BR', 'en'] })).toEqual({ language: 'pt', source: 'navigator' });
+    expect(detectLanguage({ navigatorLanguages: ['zh-Hant-TW'] })).toEqual({ language: 'zh', source: 'navigator' });
+    // regional and script variants map to the one shipped language (to be listed in the CHANGELOG): zh-TW -> zh, pt-PT -> pt, sr-Latn -> sr (Cyrillic)
+    expect(detectLanguage({ navigatorLanguages: ['zh-TW'] }).language).toBe('zh');
+    expect(detectLanguage({ navigatorLanguages: ['pt-PT'] }).language).toBe('pt');
+    expect(detectLanguage({ navigatorLanguages: ['sr-Latn'] }).language).toBe('sr');
+    expect(detectLanguage({ search: '?lang=sr-Latn-RS' }).language).toBe('sr');
+    // a language the build does not ship never reaches the loader, which builds URLs from the result
+    expect(detectLanguage({ search: '?lang=xx', navigatorLanguages: ['xx', 'he'] })).toEqual({ language: 'en', source: 'fallback' });
   });
 });
 
