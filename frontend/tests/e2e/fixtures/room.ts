@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test as base, type Browser, type BrowserContext, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 import { serverLogPath } from './serverPaths.mjs';
+import { installPeerConnectionTap } from './stats';
 
 /** Alphabet of the room slug generator of the app (no look-alike characters). */
 const SLUG_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -106,6 +107,7 @@ interface Fixtures {
 
 async function open(browser: Browser, name: string, all: Participant[]): Promise<Participant> {
   const context = await browser.newContext();
+  await installPeerConnectionTap(context);
   const page = await context.newPage();
   const messages: string[] = [];
   page.on('console', (m) => messages.push(`[${name}] ${m.type()}: ${m.text()}`));

@@ -11,6 +11,7 @@ import { defineConfig, devices } from '@playwright/test';
  *   AEDES_E2E_PORT     listen port (default 3100)
  *   AEDES_E2E_BINARY   prebuilt server binary; when unset the SPA and the server are built before each run
  *   AEDES_E2E_REUSE=1  reuse an already running server (local debugging)
+ *   AEDES_E2E_HEAVY=1    also run the specs tagged @heavy (6 and 8 browsers: nightly); left out by default
  *   AEDES_E2E_VERBOSE=1  echo the server log on the console (it is always kept in a file and attached to failing tests)
  */
 const port = Number(process.env['AEDES_E2E_PORT'] ?? 3100);
@@ -31,6 +32,8 @@ export default defineConfig({
   retries: isCI ? 1 : 0,
   workers: isCI ? 2 : '50%',
   reporter: isCI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  // @heavy = CPU-bound mesh cases (6 and 8 browsers), nightly only
+  ...(process.env['AEDES_E2E_HEAVY'] === '1' ? {} : { grepInvert: /@heavy/ }),
   timeout: 60_000,
   expect: { timeout: 10_000 },
   use: {
