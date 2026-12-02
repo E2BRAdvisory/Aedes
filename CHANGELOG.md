@@ -76,6 +76,9 @@ first end-to-end smoke test with two browsers through the real server.
   move keeps the user in a working room and the running file transfers; the collaborative editor session is closed when
   the room changes, so a document never syncs with the peers of another room.
 - A framed room hands its leave redirect to the embedding page instead of navigating itself.
+- Phase exits: a shared-screen tile no longer appears for a peer that is not sharing, and disappears when the share stops; after a join that timed out the room engine is rebuilt, so files, editor, whiteboard, annotations, geolocation and captions work on the retry; the reconnecting and warning notes no longer use the ochre of the TURN relay.
+- Whiteboard snapshot for slow clients: the hub paces its parts on the depth of the connection queue (live frames held behind it are released in order), so a slow client with a large board is no longer closed with 4008 in a resume loop; the client keeps waiting while parts arrive.
+- The E2E harness config logs at debug (the log attached to a failed smoke test carries session and close events).
 
 ### Known limitations
 - No test of this release ran in real browsers with real cameras, except the end-to-end smoke test, which runs in
