@@ -9,7 +9,7 @@ export const TABULARIUM_WIDTH_MIN = 280;
 export const TABULARIUM_WIDTH_MAX = 640;
 export const TOASTS_MAX = 20;
 
-export type TabulariumTab = 'chat' | 'files' | 'participants';
+export type TabulariumTab = 'chat' | 'files' | 'participants' | 'assistant';
 export type ToastKind = 'info' | 'success' | 'warn' | 'error';
 
 export interface ToastItem {

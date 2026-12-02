@@ -23,6 +23,7 @@ import { ChatSounds } from '../../features/tabularium/chat/ChatSounds'; // P5-T0
 import { ChatToasts } from '../../features/tabularium/chat/ChatToasts'; // P5-T01
 import { useOpenChatOnJoin } from '../../features/tabularium/chat/useOpenChatOnJoin'; // P5-T02
 import { FloatingReactions, RoomEmoji } from '../../features/reactions'; // P5-T02
+import { AILimenChip, useAITabulariumTabs } from '../../features/ai-assistant'; // P5-T26
 import { FilesTab } from '../../features/tabularium/files/FilesTab';
 import { useI18n } from '../../i18n/react';
 import { collabStore } from '../../store/collabStore';
@@ -112,6 +113,7 @@ export function Room({ request }: RoomProps) {
 
   const moderationItems = useTileMenuItems();
   const viewItems = useTileViewMenuItems();
+  const aiTabs = useAITabulariumTabs(); // P5-T26: the Assistant tab of the Tabularium (none while the assistant is off)
   const annotateItems = useAnnotateTileMenuItems(); // P5-T08 (P5 tiles): "Annotate this screen" on a shared-screen tile
   const playerItems = usePlayerTileMenuItems(); // P5-T09 (P5 tiles): "Share a video with {{name}}…" on a camera tile
   const geoItems = useGeoTileMenuItems(); // P5-T25 (P5 tiles): "Request location" on the camera tile of another participant, presenter-level only
@@ -242,6 +244,8 @@ export function Room({ request }: RoomProps) {
       <LimenHeader slug={request.roomId}>
         {/* P5-T12: the lobby panel and the count of who waits (presenter level) */}
         <LobbyButton />
+        {/* P5-T26: transparency chip while room data goes to an AI provider */}
+        <AILimenChip />
         <ModerationControls />
       </LimenHeader>
       <main id="main" ref={main} tabIndex={-1} className="ae-room__spatium" aria-label={t('Participants')}>
@@ -294,7 +298,7 @@ export function Room({ request }: RoomProps) {
         </PushToTalk>
       </div>
       <div className="ae-room__tabularium">
-        <Tabularium chatPanel={<Suspense fallback={null}><ChatTab /></Suspense>} filesPanel={<FilesTab />} participants={{ renderActions: renderParticipantActions, onRename }} />
+        <Tabularium chatPanel={<Suspense fallback={null}><ChatTab /></Suspense>} filesPanel={<FilesTab />} participants={{ renderActions: renderParticipantActions, onRename }} extraTabs={aiTabs} />
       </div>
       <Notices />
       {/* P5-T01: toasts for the messages that arrive while the chat is not on screen */}

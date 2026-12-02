@@ -9,7 +9,7 @@ import './tabularium.css';
 import { ParticipantsTab, type ParticipantsTabProps } from './participants/ParticipantsTab';
 import { TabulariumTabs, type TabulariumTabDef } from './Tabs';
 
-const STORE_TABS: readonly string[] = ['chat', 'files', 'participants'] satisfies TabulariumTab[];
+const STORE_TABS: readonly string[] = ['chat', 'files', 'participants', 'assistant'] satisfies TabulariumTab[];
 const isStoreTab = (id: string): id is TabulariumTab => STORE_TABS.includes(id);
 
 /** Keyboard resize step of the separator (px); Shift multiplies it. */

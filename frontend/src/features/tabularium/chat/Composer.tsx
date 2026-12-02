@@ -10,6 +10,7 @@ import { SendIcon, SmileIcon } from '../../../ui/icons';
 import { EmojiPicker } from './EmojiPicker';
 import { useGifAvailable } from './extrasState'; // P5-T03
 import { ComposerTranslateLazy } from './TranslateLazy'; // P5-T03
+import { askFromComposer, failureText as aiFailureText, interceptAI, useAIAccess } from '../../ai-assistant'; // P5-T26
 import { readDraft, writeDraft } from './drafts';
 import { peerNameNow, selfIdNow, usePeerName } from './names';
 
@@ -36,7 +37,8 @@ const codePoints = (s: string): number => Array.from(s).length;
  * text of each conversation is kept while the panel is away (`drafts.ts`). Mount with `key={conversation}`.
  */
 export function Composer({ conversation, disabledText }: ComposerProps) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const inputId = useId();
   const noteId = useId();
   const area = useRef<HTMLTextAreaElement>(null);
@@ -58,6 +60,7 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
   const [gifOpen, setGifOpen] = useState(false); // P5-T03
   const gifAvailable = useGifAvailable(); // P5-T03
   const gifButton = useRef<HTMLButtonElement>(null); // P5-T03
+  const aiAccess = useAIAccess(); // P5-T26: `@ai question` goes to the assistant while it is on for this participant
 
   const length = codePoints(text);
   const tooLong = length > ChatTextMaxLen;
@@ -101,6 +104,20 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
   const submit = () => {
     if (!canSend) return;
     const value = text;
+    // P5-T26: `@ai question` / `/ai question` is not a chat message: it is asked to the assistant, which answers in its own tab
+    const ai = interceptAI(value, aiAccess.chat && !isPrivate && conversation !== 'ai');
+    if (ai.kind === 'ask') {
+      setText('');
+      writeDraft(selfId, conversation, '');
+      void askFromComposer(ai.question).then((failure) => {
+        if (failure === null) return;
+        setText((current) => (current === '' ? value : current)); // nothing was asked: the text goes back
+        writeDraft(selfId, conversation, value);
+        setNotice({ kind: 'error', text: aiFailureText(i18n, failure.code, failure.retryAfterSeconds) });
+        area.current?.focus();
+      });
+      return;
+    }
     // the box empties at once: the engine shows the message in the list in the same tick, and gives the text back if it refuses it
     setText('');
     writeDraft(selfId, conversation, '');

@@ -6,6 +6,8 @@ import { useMarkdownBody } from './useMarkdownBody';
 export interface MessageBodyProps {
   /** Markdown source of the message (another participant's text). */
   text: string;
+  /** P5-T26: render headings (the meeting summary). */
+  headings?: boolean | undefined;
 }
 
 /**
@@ -14,7 +16,7 @@ export interface MessageBodyProps {
  * then it is replaced by the rendered message. When the operator switched `chat.markdown` off the message stays plain text for good
  * (the chunk is not even loaded). Memoised on the text.
  */
-export const MessageBody = memo(function MessageBody({ text }: MessageBodyProps) {
+export const MessageBody = memo(function MessageBody({ text, headings }: MessageBodyProps) {
   const markdown = useButtonFlag('chat', 'markdown');
   const Markdown = useMarkdownBody(markdown);
   if (!markdown || Markdown === null) {
@@ -24,5 +26,5 @@ export const MessageBody = memo(function MessageBody({ text }: MessageBodyProps)
       </div>
     );
   }
-  return <Markdown text={text} />;
+  return <Markdown text={text} headings={headings} />;
 });

@@ -33,15 +33,21 @@ const REMARK_PLUGINS = [[remarkGfm, { singleTilde: false }]] as const;
 export interface MarkdownBodyProps {
   /** Markdown source of the message (another participant's text: it is rendered through `react-markdown` + `rehype-sanitize`). */
   text: string;
+  /** P5-T26: keep headings (all shown as level 4 under the panel's own heading). A chat message never has them; the meeting summary does. */
+  headings?: boolean | undefined;
 }
+
+const HEADING_ELEMENTS = ['hr'];
 
 interface LinkProps {
   href?: string | undefined;
   children?: ReactNode;
 }
 
-function makeComponents(tools: Pick<UseI18n, 't' | 'translateError'>, canShare: boolean): Components {
+function makeComponents(tools: Pick<UseI18n, 't' | 'translateError'>, canShare: boolean, headings: boolean): Components {
+  const level4 = ({ children }: { children?: ReactNode }) => <h4 className="ae-chat__heading">{children}</h4>;
   return {
+    ...(headings ? { h1: level4, h2: level4, h3: level4, h4: level4, h5: level4, h6: level4 } : {}),
     a({ href, children }: LinkProps) {
       // `urlTransform` already dropped anything that is not an absolute http(s) URL: without an href it is only text
       if (href === undefined) return <span>{children}</span>;
@@ -89,14 +95,14 @@ function makeComponents(tools: Pick<UseI18n, 't' | 'translateError'>, canShare: 
  * `rehype-sanitize` stay out of the entry bundle). Policy of `./markdown.ts`. Memoised on the text, so a long conversation does not
  * re-parse every message when a new one arrives. A fenced code block is highlighted once the (lazy) highlighter chunk has loaded.
  */
-export const MarkdownBody = memo(function MarkdownBody({ text }: MarkdownBodyProps) {
+export const MarkdownBody = memo(function MarkdownBody({ text, headings = false }: MarkdownBodyProps) {
   const i18n = useI18n();
   const sharing = usePlayerSharingAvailable();
   const shareAllowed = useButtonFlag('chat', 'share_video');
   const canShare = sharing && shareAllowed;
   const highlight = useCodeHighlighter(hasCodeFence(text));
   const { t, translateError } = i18n;
-  const components = useMemo(() => makeComponents({ t, translateError }, canShare), [t, translateError, canShare]);
+  const components = useMemo(() => makeComponents({ t, translateError }, canShare, headings), [t, translateError, canShare, headings]);
   const rehypePlugins = useMemo(() => (highlight === null ? [[rehypeSanitize, SANITIZE_SCHEMA]] : [[rehypeSanitize, SANITIZE_SCHEMA], highlight]), [highlight]);
   return (
     <div className="ae-chat__markdown" dir="auto">
@@ -105,7 +111,7 @@ export const MarkdownBody = memo(function MarkdownBody({ text }: MarkdownBodyPro
         rehypePlugins={rehypePlugins as never}
         components={components}
         skipHtml
-        disallowedElements={DISALLOWED_ELEMENTS}
+        disallowedElements={headings ? HEADING_ELEMENTS : DISALLOWED_ELEMENTS}
         unwrapDisallowed
         urlTransform={safeLinkUrl}
       >

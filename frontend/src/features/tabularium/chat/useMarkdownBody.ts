@@ -2,6 +2,7 @@ import { useEffect, useState, type ComponentType } from 'react';
 
 export interface MarkdownBodyProps {
   text: string;
+  headings?: boolean | undefined;
 }
 type MarkdownBodyComponent = ComponentType<MarkdownBodyProps>;
 

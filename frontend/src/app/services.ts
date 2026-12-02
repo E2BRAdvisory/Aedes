@@ -101,6 +101,7 @@ import { REDIRECT_ACK_TIMEOUT_MS, requestRedirect, type RedirectOptions, type Re
 import { blockedMediaFeatures, isFramed, type EmbedMediaFeature } from '../embed/policy'; // P5-T27
 import { subscribeStatus, type RoomStatus } from '../embed/status'; // P5-T27
 import { buildWidgetPageView, loadWidgetPageView, widgetJoinPath, type WidgetPageView } from '../embed/widgetPage'; // P5-T27
+import type { AIExcerptLine, AIParams, ErrorCode } from '../core/signaling/protocol.gen'; // P5-T26
 import type { BreakoutBroadcastResult, BreakoutHelpResult, BreakoutMoveResult, BreakoutOpen, BreakoutOpenResult, BreakoutState } from '../core/signaling/protocol.gen'; // P5-T11
 import { createTicketStorage, type BreakoutPorts, type MoveNotice, type TicketBacking } from './roomFlow'; // P5-T11
 import { isTerminalStatus } from '../core/webrtc/FileTransfer'; // P5-T11
@@ -2394,6 +2395,9 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       const ice = (): unknown => iceConfig;
       setConnectivityAuthorization(auth);
       setConnectivityIceConfig(ice);
+      setAIAuthorization(auth); // P5-T26 (P5 life): the AI REST routes use the same room token
+      const aiBroadcast = buildAIBroadcast({ client }); // P5-T26
+      setAIBroadcast(aiBroadcast);
       let done: Promise<void> | null = null;
       return {
         mesh,
@@ -2435,6 +2439,8 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             if (breakoutService === breakoutEngine.service) setBreakoutService(null); // P5-T11
             if (connectivityAuth === auth) setConnectivityAuthorization(null);
             if (connectivityIce === ice) setConnectivityIceConfig(null);
+            if (aiAuth === auth) setAIAuthorization(null); // P5-T26
+            if (aiBroadcastApi === aiBroadcast) setAIBroadcast(null); // P5-T26
             await saved;
             if (recordingApi === recording.api) setRecording(null);
           })();
@@ -4439,3 +4445,85 @@ export function setChatExtras(extras: ChatExtras | null): ChatExtras {
   return previous;
 }
 // ---- end P5-T03 ----------------------------------------------------------------------------------------------------
+// ---- P5-T26: AI assistant (REST credential and the broadcast request; the panel, the modal and the summary are features/ai-assistant) -------
+let aiAuth: (() => string | undefined) | null = null;
+
+/** The room's api token for the AI REST routes (full header value). Inert by default; the room runtime registers it for one visit. */
+export function setAIAuthorization(getter: (() => string | undefined) | null): void {
+  aiAuth = getter;
+}
+
+/** `Bearer <apiToken>` while a room is joined, read at the moment of each request (the token is refreshed during the visit). */
+export function aiAuthorization(): string | undefined {
+  return aiAuth?.();
+}
+
+export type AIBroadcastResult = { ok: true; requestId: string; providerId: string; model: string } | { ok: false; code: ErrorCode; retryAfterMs?: number };
+
+/** The broadcast side of the assistant: `ai.request` / `ai.cancel` over the signaling socket (the chunks come back as `ai.chunk` events into `aiStore`). */
+export interface AIBroadcastApi {
+  /** False for the inert default. */
+  readonly active: boolean;
+  /** Never rejects. */
+  readonly request: (input: { prompt: string; providerId?: string; model?: string; excerpt?: AIExcerptLine[]; params?: AIParams }) => Promise<AIBroadcastResult>;
+  readonly cancel: (requestId: string) => Promise<{ ok: boolean }>;
+}
+
+const INERT_AI_BROADCAST: AIBroadcastApi = {
+  active: false,
+  request: () => Promise.resolve({ ok: false, code: 'client.disconnected' }),
+  cancel: () => Promise.resolve({ ok: false }),
+};
+let aiBroadcastApi: AIBroadcastApi = INERT_AI_BROADCAST;
+
+export function getAIBroadcast(): AIBroadcastApi {
+  return aiBroadcastApi;
+}
+
+/** Injection point (and test seam). Returns the previous API; `null` restores the inert one. */
+export function setAIBroadcast(api: AIBroadcastApi | null): AIBroadcastApi {
+  const previous = aiBroadcastApi;
+  aiBroadcastApi = api ?? INERT_AI_BROADCAST;
+  return previous;
+}
+
+/** Builds the broadcast commands over a signaling client. Nothing is held: the acknowledgement settles each request. */
+export function buildAIBroadcast(wiring: { client: Pick<SignalingClient, 'request'> }): AIBroadcastApi {
+  return {
+    active: true,
+    request: async (input) => {
+      try {
+        const response = await wiring.client.request('ai.request', {
+          prompt: input.prompt,
+          ...(input.providerId !== undefined ? { providerId: input.providerId } : {}),
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.excerpt !== undefined && input.excerpt.length > 0 ? { excerpt: input.excerpt } : {}),
+          ...(input.params !== undefined ? { params: input.params } : {}),
+        });
+        const result: unknown = response.kind === 'ack' ? response.result : undefined;
+        if (typeof result === 'object' && result !== null) {
+          const r = result as Record<string, unknown>;
+          if (typeof r['requestId'] === 'string' && r['requestId'] !== '') {
+            return { ok: true, requestId: r['requestId'], providerId: typeof r['providerId'] === 'string' ? r['providerId'] : '', model: typeof r['model'] === 'string' ? r['model'] : '' };
+          }
+        }
+        return { ok: false, code: 'internal' };
+      } catch (e) {
+        if (e instanceof SignalingRequestError) {
+          const retry = e.detail?.retryAfterMs;
+          return retry !== undefined ? { ok: false, code: e.code, retryAfterMs: retry } : { ok: false, code: e.code };
+        }
+        return { ok: false, code: 'internal' };
+      }
+    },
+    cancel: async (requestId) => {
+      try {
+        await wiring.client.request('ai.cancel', { requestId });
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+    },
+  };
+}
+// ---- end P5-T26 ----------------------------------------------------------------------------------------------------

@@ -53,6 +53,8 @@ export interface AIProviderInfo {
   defaultModel: string;
   models: string[];
   hasServerKey: boolean;
+  /** `chat`, `translate`, ... (absent on the older push of `ai.providers`). */
+  capabilities?: string[];
 }
 
 /**
