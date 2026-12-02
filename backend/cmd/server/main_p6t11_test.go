@@ -125,6 +125,29 @@ func TestMainWiringUmami(t *testing.T) {
 	}
 }
 
+// P6-T12 wiring (the sentry block continues the observability section of testConfig): observability.sentry.browser_dsn reaches /stats and the connect-src of the CSP, only while
+// set, and the server DSN reaches neither.
+func TestMainWiringSentryBrowserDSN(t *testing.T) {
+	const browser = "https://browserkey5678@o2.ingest.example.org/20"
+	on := startServer(t, "  sentry:\n    dsn: https://SERVERKEY1234@o1.ingest.example.com/10\n    browser_dsn: "+browser+"\n    environment: staging\n", hooks{})
+	resp, body := on.get("/stats")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `"sentry":{"dsn":"`+browser+`","environment":"staging"}`) {
+		t.Fatalf("/stats: %d %q", resp.StatusCode, body)
+	}
+	csp := resp.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "connect-src 'self' ws://127.0.0.1 https://o2.ingest.example.org;") || strings.Count(csp, "ingest.example") != 1 {
+		t.Fatalf("CSP: %s", csp)
+	}
+	if strings.Contains(body+csp, "SERVERKEY1234") || strings.Contains(body+csp, "o1.ingest") {
+		t.Fatalf("the server DSN leaked: %q %s", body, csp)
+	}
+	off := startServer(t, "  sentry:\n    dsn: https://SERVERKEY1234@o1.ingest.example.com/10\n", hooks{})
+	resp, body = off.get("/stats")
+	if strings.Contains(body, "sentry") || strings.Contains(body, "SERVERKEY1234") || strings.Contains(resp.Header.Get("Content-Security-Policy"), "ingest") {
+		t.Fatalf("unset browser_dsn leaks: %q %s", body, resp.Header.Get("Content-Security-Policy"))
+	}
+}
+
 // fakeTunnel is a tunnel.Tunnel that never touches the network.
 type fakeTunnel struct {
 	done   chan struct{}

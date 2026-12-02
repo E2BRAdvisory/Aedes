@@ -24,6 +24,10 @@ type SecurityHeadersConfig struct {
 	// AnalyticsOrigin is the Umami origin (scheme://host[:port], stats.*): the one extra source of
 	// script-src and connect-src. Empty (integration off) adds nothing.
 	AnalyticsOrigin string
+	// ErrorReportOrigin is the origin the web app's error reporter posts to (https://host[:port], the
+	// observability.sentry.browser_dsn host): one extra source of connect-src and nothing else. Empty (the
+	// reporter is off) adds nothing.
+	ErrorReportOrigin string
 	// TLS is true when the process terminates TLS itself (HSTS always).
 	TLS bool
 	// TrustedProxies is server.trusted_proxies: X-Forwarded-Proto=https is
@@ -161,6 +165,15 @@ func buildCSP(cfg SecurityHeadersConfig, embed []string, wss string) (string, er
 		}
 		scriptSrc = append(scriptSrc, cfg.AnalyticsOrigin)
 		connect = append(connect, cfg.AnalyticsOrigin)
+	}
+	if cfg.ErrorReportOrigin != "" { // P6-T12: only the POST of the error envelope, no script
+		if err := checkSource(cfg.ErrorReportOrigin); err != nil {
+			return "", fmt.Errorf("error report origin: %w", err)
+		}
+		if host, ok := strings.CutPrefix(cfg.ErrorReportOrigin, "https://"); !ok || host == "" || strings.ContainsAny(host, "*/?#@") {
+			return "", fmt.Errorf("error report origin: must be https://host[:port]")
+		}
+		connect = append(connect, cfg.ErrorReportOrigin)
 	}
 	dirs := []dir{
 		{name: "default-src", base: []string{"'self'"}},

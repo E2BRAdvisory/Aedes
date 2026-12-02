@@ -457,6 +457,11 @@ type SentryConfig struct {
 	TracesSampleRate float64 `yaml:"traces_sample_rate"`
 	// Environment tags the events ("production" when empty after defaults).
 	Environment string `yaml:"environment"`
+	// BrowserDSN is the DSN of the web app's own error reporter (P6-T12), a different Sentry project from
+	// DSN. It is public by design: GET /stats hands it to every browser, and the CSP opens connect-src for
+	// its origin, only while it is set. Empty (the default) keeps the browser silent. It is independent of
+	// Enabled and of the `sentry` build tag, and it never falls back to DSN. See BrowserReport.
+	BrowserDSN string `yaml:"browser_dsn"`
 }
 
 // StatsConfig is the Umami analytics snippet (P2).

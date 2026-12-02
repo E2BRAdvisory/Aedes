@@ -780,11 +780,12 @@ func newApp(rctx context.Context, live *config.Live, env []string, logger *slog.
 	}
 	secHeaders, err := middleware.SecurityHeaders(middleware.SecurityHeadersConfig{
 		PublicURL: cfg.Server.PublicURL, EmbedOrigins: cfg.HTTP.Embed.Origins, CSP: cfg.HTTP.CSP,
-		ImgHosts:        append([]string{"https://www.gravatar.com"}, gifImgHosts(cfg.GIF)...), // GIF CDN: protocol.GIFMediaHosts
-		FormActionHosts: oidcFormAction(cfg.Auth.OIDC),
-		TLS:             cfg.Server.TLS.CertFile != "" && cfg.Server.TLS.KeyFile != "",
-		TrustedProxies:  cfg.Server.TrustedProxies,
-		AnalyticsOrigin: cfg.Stats.AnalyticsOrigin(), // P6-T11: Umami, only while stats.enabled
+		ImgHosts:          append([]string{"https://www.gravatar.com"}, gifImgHosts(cfg.GIF)...), // GIF CDN: protocol.GIFMediaHosts
+		FormActionHosts:   oidcFormAction(cfg.Auth.OIDC),
+		TLS:               cfg.Server.TLS.CertFile != "" && cfg.Server.TLS.KeyFile != "",
+		TrustedProxies:    cfg.Server.TrustedProxies,
+		AnalyticsOrigin:   cfg.Stats.AnalyticsOrigin(),              // P6-T11: Umami, only while stats.enabled
+		ErrorReportOrigin: cfg.Observability.Sentry.BrowserOrigin(), // P6-T12: browser error reports, only while browser_dsn is set
 	})
 	if err != nil {
 		return nil, fmt.Errorf("http: security headers: %w", err)

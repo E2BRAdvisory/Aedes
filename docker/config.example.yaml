@@ -334,6 +334,7 @@ observability:
   sentry:
     enabled: false
     traces_sample_rate: 0
+    # browser_dsn: https://<public-key>@<host>/<project-id>   # the web app's own error reporter: a separate, public DSN, never the server one
 
 stats:                             # Umami snippet
   enabled: false

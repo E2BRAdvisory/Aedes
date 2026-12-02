@@ -643,6 +643,9 @@ func (v *validator) observability(c *Config) {
 	if s.Environment != "" && !sentryEnvRe.MatchString(s.Environment) {
 		v.errorf("observability.sentry.environment", "must be 1-64 characters of letters, digits, '.', '_' or '-'")
 	}
+	if err := checkBrowserDSN(*s); err != nil { // P6-T12: the public DSN of the web app's reporter
+		v.errorf("observability.sentry.browser_dsn", "%v", err)
+	}
 }
 
 func (v *validator) links(c *Config) {

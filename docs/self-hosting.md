@@ -512,7 +512,7 @@ start-up, like any other invalid setting.
 | `IP_LOOKUP_ENABLED` | `geoip.enabled` | Needs `geoip.url_template`: no third-party lookup service is built in. |
 | `EMAIL_ALERT`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USERNAME`, `EMAIL_PASSWORD`, `EMAIL_FROM`, `EMAIL_SEND_TO` | `notify.email.enabled`, `.smtp.host`, `.smtp.port`, `.smtp.user`, `.smtp.password`, `.smtp.from`, `.to` | |
 | `STATS_ENABLED`, `STATS_SCR`, `STATS_ID` | `stats.enabled`, `stats.src`, `stats.website_id` | Umami snippet. |
-| `SENTRY_*` | `observability.sentry.<name>` | Needs the `sentry` build tag. |
+| `SENTRY_*` | `observability.sentry.<name>` | The server reporter needs the `sentry` build tag. `SENTRY_BROWSER_DSN` (new, `observability.sentry.browser_dsn`) is the public DSN of the web app and needs no build tag: see [the browser telemetry section](#umami-and-sentry-in-the-browser). |
 | `BRAND_HTML_INJECTION`, `UI_LANGUAGE`, `UI_TRANSLATION_MODE` | `brand.html.injection`, `brand.default_language`, `brand.translation_fallback` | |
 | `APP_*`, `OG_*`, `SITE_*`, `WIDGET_*`, `WHO_ARE_YOU_*`, `SUPPORT_*`, `AUTHOR_*`, `LINKEDIN_URL`, `CONTACT_EMAIL`, `ABOUT_IMAGE_URL`, `COPYRIGHT_TEXT`, `EMAIL_LABEL`, `EMAIL_SUBJECT`, `APPLE_TOUCH_ICON_PATH` | `brand.app`, `brand.og`, `brand.site`, `brand.widget`, `brand.pages.who_are_you`, `brand.about`, ... | Plain text; the server escapes it. Page-text variables ending in `_TITLE`, `_LABEL`, `_DESCRIPTION` or `_HEADING` have no mapping yet: a warning lists each, set the text under `brand.*`. |
 
@@ -594,6 +594,96 @@ and flags the web app knows are:
 
 A flag outside this list has no effect: the server logs a WARN at start-up naming it. Some of the listed flags are not yet connected to a
 control (see the release notes), so switching them off changes nothing for now.
+
+## App switcher, translation fallback and telemetry
+
+Three optional features of the web app are off until you configure them. None of them contacts a third party before you do.
+
+### App switcher
+
+`brand.app_switcher` adds a menu to the room header (Limen) that opens the other apps of your deployment (a wiki, a status page) in
+a new tab. It is an open key/value section, and the web app reads it with this convention:
+
+| Key | Meaning |
+|---|---|
+| `enabled` | The text `"true"` switches the menu on; anything else, or no key, leaves it off. Quote it in YAML. |
+| `url`, `label` | The first app. |
+| `<id>_url`, `<id>_label` | More apps; `<id>` is 1 to 16 lowercase letters or digits (`wiki_url`, `wiki_label`). Entries are listed after the plain one, ordered by `<id>`. |
+
+A URL must be plain `http` or `https` without credentials; an entry whose URL is anything else is skipped. A missing or empty
+label shows the host, a label is cut at 40 characters, and the menu lists at most 8 apps. The menu is not shown when nothing valid
+remains. `GET /brand` returns the section as `appSwitcher`, so write nothing there that is not meant for visitors.
+
+```yaml
+brand:
+  app_switcher:
+    enabled: "true"
+    url: https://portal.example.com
+    label: Portal
+    wiki_url: https://wiki.example.com
+    wiki_label: Wiki
+```
+
+From the environment, each key is one variable: `AEDES_BRAND_APP_SWITCHER_ENABLED=true`, `AEDES_BRAND_APP_SWITCHER_WIKI_URL=https://wiki.example.com`.
+
+### Google Translate fallback
+
+The web app ships 27 languages. For a visitor whose browser asks for another one, `brand.translation_fallback: google` loads the
+Google Translate widget. Only the exact word `google` turns it on (the legacy variable `UI_TRANSLATION_MODE` sets the same key). It
+is skipped when the visitor chose a language in the app or with `?lang=`, and when the browser's first language is one the app ships.
+
+The widget is a third-party script that reads the text of the page, and the default Content-Security-Policy blocks it. Open the
+policy for its four hosts yourself, in the five directives it uses:
+
+```yaml
+brand:
+  translation_fallback: google
+http:
+  csp:
+    extra_script_src: [https://translate.google.com, https://translate.googleapis.com, https://translate-pa.googleapis.com, https://www.gstatic.com]
+    extra_connect_src: [https://translate.google.com, https://translate.googleapis.com, https://translate-pa.googleapis.com, https://www.gstatic.com]
+    extra_style_src: [https://translate.google.com, https://translate.googleapis.com, https://translate-pa.googleapis.com, https://www.gstatic.com]
+    extra_frame_src: [https://translate.google.com, https://translate.googleapis.com, https://translate-pa.googleapis.com, https://www.gstatic.com]
+    extra_img_src: [https://translate.google.com, https://translate.googleapis.com, https://translate-pa.googleapis.com, https://www.gstatic.com]
+```
+
+Without these entries the browser blocks the script and the page stays as it is, in English, with no error shown. Google receives the
+text of the page the visitor reads, including the room page, so tell your users before you switch it on.
+
+### Umami and Sentry in the browser
+
+Neither is on by default, neither is loaded unless the server says so, and a browser that sends Do Not Track or Global Privacy
+Control gets neither. They never receive the room key (the `#clavis` fragment), chat text or display names; page views are reduced
+to the route template, never a room name.
+
+**Umami** (page views) is the `stats` section: `stats.enabled`, `stats.src` (the script URL, `http` or `https`, no credentials) and
+`stats.website_id` (a UUID); the variables are `AEDES_STATS_ENABLED`, `AEDES_STATS_SRC` and `AEDES_STATS_WEBSITE_ID`. While it is on, the
+server adds the origin of `stats.src` to `script-src` and `connect-src` of the policy and to nothing else; do not repeat it under
+`http.csp`. The web app reads the settings from `GET /stats`.
+
+**Sentry** (errors in the browser) is a second DSN, `observability.sentry.browser_dsn` (`AEDES_OBSERVABILITY_SENTRY_BROWSER_DSN`). It is not
+`observability.sentry.dsn`, which belongs to the server and never leaves it:
+
+- Create a separate project for the browser and use its public DSN, `https://<public-key>@<host>/<project-id>`. The server refuses
+  `http`, a DSN with a secret key (`key:secret@`), a query or fragment, and the same value as `observability.sentry.dsn`.
+- It is independent of `observability.sentry.enabled` and of the `sentry` build tag: a default binary reports browser errors too once
+  the DSN is set. Empty (the default) keeps the browser silent.
+- `GET /stats` then answers with `sentry: {dsn, environment}` next to the Umami fields (`environment` is `observability.sentry.environment`),
+  and the server adds the origin of the DSN to `connect-src` and to nothing else.
+- The web app sends one small event per error (error class, code locations of the stack, the route template of the page and two tags)
+  with its own minimal reporter, not the Sentry SDK: no user, cookies, request data, messages or breadcrumbs, and at most five events
+  per page load.
+
+```yaml
+stats:
+  enabled: true
+  src: https://umami.example.com/script.js
+  website_id: 7d9c2a40-1f7e-4c55-9a51-0d2f4b6e8a13
+observability:
+  sentry:
+    environment: production
+    browser_dsn: https://0123456789abcdef@o1.ingest.example.com/42
+```
 
 ## Load testing
 

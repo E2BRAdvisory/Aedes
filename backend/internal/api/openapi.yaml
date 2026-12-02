@@ -3128,6 +3128,16 @@ components:
           format: uri
         id:
           type: string
+        sentry:
+          type: object
+          description: Public browser Sentry DSN (observability.sentry.browser_dsn); absent when not configured. Independent of enabled (Umami only). The server DSN is never exposed.
+          required: [dsn]
+          properties:
+            dsn:
+              type: string
+              format: uri
+            environment:
+              type: string
     HealthResponse:
       type: object
       required: [status]

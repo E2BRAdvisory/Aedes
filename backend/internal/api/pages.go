@@ -671,15 +671,29 @@ type analyticsView struct {
 	Enabled bool   `json:"enabled"`
 	Src     string `json:"src,omitempty"`
 	ID      string `json:"id,omitempty"`
+	// Sentry is the browser error reporter (P6-T12), absent while observability.sentry.browser_dsn is
+	// unset. It is independent of Enabled (Umami). Additive: [04] AnalyticsConfig lists only enabled/src/id.
+	Sentry *sentryView `json:"sentry,omitempty"`
 }
 
-// stats serves the Umami snippet configuration; disabled (or incomplete)
-// configuration reveals neither the script URL nor the website id.
+// sentryView is the public DSN of the web app's reporter and the environment tag. Never the server DSN.
+type sentryView struct {
+	DSN         string `json:"dsn"`
+	Environment string `json:"environment,omitempty"`
+}
+
+// stats serves the client-side telemetry configuration: the Umami snippet and, in sentry, the browser
+// error reporter. Disabled (or incomplete) configuration reveals neither the script URL, the website id
+// nor the DSN.
 func (p *pageHelpers) stats(w http.ResponseWriter, r *http.Request) {
 	out := analyticsView{}
 	if c := p.Config(); c != nil { // P6-T11: the same validation as the CSP origin (config.StatsConfig)
 		if src, id, ok := c.Stats.Analytics(); ok {
 			out = analyticsView{Enabled: true, Src: src, ID: id}
+		}
+		// P6-T12: BrowserReport reads observability.sentry.browser_dsn only; observability.sentry.dsn stays on the server.
+		if dsn, env, ok := c.Observability.Sentry.BrowserReport(); ok {
+			out.Sentry = &sentryView{DSN: dsn, Environment: env}
 		}
 	}
 	writeETagJSON(w, r, out)
