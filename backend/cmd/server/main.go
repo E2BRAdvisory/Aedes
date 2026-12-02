@@ -287,6 +287,7 @@ func serve(ctx context.Context, live *config.Live, env []string, logger *slog.Lo
 
 	logger.Info("aedes started", slog.String("version", buildinfo.String()), slog.String("addr", ln.Addr().String()))
 	a.closers = append(a.closers, startTunnel(rctx, cfg, logger, ln.Addr(), h.Tunnel)) // P6-T11
+	a.closers = append(a.closers, startLoadgenPprof(rctx, envLookup(env), logger))     // P6-T07, loadgen build only
 	if h.Ready != nil {
 		h.Ready(ln.Addr())
 	}
