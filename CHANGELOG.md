@@ -61,8 +61,8 @@ first end-to-end smoke test with two browsers through the real server.
   touched.
 - `GET /themes` serves `themes.default` even when there are no presets or custom tokens (it was `false` unless one of
   those was set); it is `false` only when nothing usable is configured.
-- `GET /brand` carries `embedOrigins`: `http.embed.origins` in canonical form (`scheme://host[:port]`, invalid entries
-  dropped, always an array).
+- `GET /brand` carries `embedOrigins`: `http.embed.origins` in canonical form (`scheme://host[:port]`, always an array;
+  an invalid origin in `http.embed.origins` is refused at start-up, as before).
 - Whisper captions are never offered or accepted in a room sealed with a `#clavis` key (the audio would reach the server
   in clear); a running Whisper capture stops when the key turns on.
 - The room key (`#clavis`) is not put in email invitations or in Web Share unless the user chooses an explicit "with the
@@ -84,7 +84,7 @@ first end-to-end smoke test with two browsers through the real server.
 - No test of this release ran in real browsers with real cameras, except the end-to-end smoke test, which runs in
   Docker on Linux with fake media. Run the two-device smoke of the release checklist before you rely on a deployment.
 - The phrases of the voice commands have not been reviewed by native speakers.
-- 38 of the 77 button flags are not yet connected to a control: setting them has no effect for now.
+- 28 of the 77 button flags are not yet connected to a control: setting them has no effect for now.
 - `getUserMedia` in the prejoin screen has no timeout: a device that never answers leaves the screen waiting.
 - The REST specification does not yet describe `embedOrigins` in `/brand` and the format of `/themes`.
 
