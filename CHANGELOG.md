@@ -5,6 +5,71 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
+## [1.17.0] - 2026-12-02
+
+This release closes Phase 5: the web app is available in 27 languages, the room page mounts the media controls that were still
+missing (snapshot, full screen, Picture-in-Picture, wake lock), and the end-to-end suite now covers resilience (resume, ICE restart,
+shutdown) and the room features, with an accessibility scan. The server did not change.
+
+### Added
+- Web app, languages: English plus 26 translations (ar, bn, de, es, fa, fr, hi, hu, id, it, ja, ko, mr, pl, pt, ru, sr, sw, ta, te,
+  th, tr, uk, ur, vi, zh), loaded lazily per language and namespace, so the initial bundle is unchanged (+490 B for the `tNode`
+  helper). The binary grows by about 5.6 MiB because the language files are embedded. Arabic, Persian and Urdu are right-to-left and
+  follow the document direction through logical CSS properties. A visitor can override the language per browser (Settings, Languages
+  tab). Plural strings carry the `Intl.PluralRules` categories of each language, and sentences built from pieces became whole keys;
+  `tNode` places a rendered element inside a translated sentence so each language orders the words itself. Regional variants map to
+  the shipped language: `zh-TW` to Simplified Chinese (`zh`), `pt-PT` to Brazilian Portuguese (`pt`), `sr-Latn` to Cyrillic Serbian
+  (`sr`). `frontend/scripts/i18n-extract.mjs --all-languages` completes the language files and checks keys, normalisation, plural
+  categories and `{{variables}}`; CI runs it with `--max-todo 0` (P5-T29).
+- Web app, room page: room snapshot, full screen, Document Picture-in-Picture and per-tile snapshot, full screen and PiP entries
+  (compact room view, off when embedded, all gated by the button flags; on a narrow header the snapshot and the floating window move
+  to the More menu). A "Keep screen on" row in the More menu and an audio-only policy on phones use the wake lock, released when the
+  room closes. Full screen is not offered when the browser says it is disabled, and the Document PiP window follows `lang` and `dir`
+  of the page (P5-T19).
+- Tests: resilience end-to-end specs. A 10 s outage keeps the session (same `peerId`, no peer connection created or closed, chat
+  arrives once); a longer one gives a clean rejoin as a new peer (`@heavy`); a killed WebSocket with a refused token mint backs off,
+  resumes and replays; a cloned session gets 4007; SIGTERM shows the restart banner and both clients rejoin by themselves; with
+  coturn, a short outage recovers with `restartIce` and a long one escalates to a rebuild. The ICE specs need `AEDES_E2E_TURN_*`
+  (skipped without them, failing when `CI` is set). `frontend/tests/e2e/fixtures/run-in-docker.sh` runs the suite in the Playwright
+  image on a dedicated network with coturn (`coturn.sh`, shared with CI) (P6-T05).
+- Tests: feature end-to-end specs for files (50 MB with completion ack and SHA-256, 3 x 50 MB in parallel with a memory budget),
+  breakout (no leaked peer connections), lobby, password, `#clavis` (the key never reaches the address bar, a frame, a request or a
+  log), whiteboard, polls, embed and the AI assistant against a fake OpenAI server. `@axe-core/playwright` is a new dev dependency:
+  the accessibility scan covers the prejoin, password, lobby, settings (every tab), polls and breakout dialogs and the AI settings in
+  both themes (P6-T06).
+
+### Changed
+- CI: the `e2e` job starts a coturn container on a dedicated Docker network so the ICE specs run, and its timeout is 40 minutes.
+  The nightly `e2e-heavy` job sets `AEDES_E2E_HEAVY=1` (without it the `@heavy` filter selected no test).
+- Contrast: text in the feature styles uses `--text-secondary` instead of `--text-muted` to pass the `color-contrast` rule of axe.
+  This departs from the brand document, which assigns the muted token to secondary text.
+- No signaling message type was added or changed (`ProtocolMinor` stays 0) and no REST path changed. No configuration key was added,
+  removed or renamed.
+
+### Fixed
+- "Use here" and "Join again" no longer leave the tab on "Connecting...": when the new join is answered `room.name_taken` (or
+  fails), the join page shows the prejoin again with the localized error and the name field focused (P6-T05).
+- AI settings: a custom endpoint typed as a private IP literal, `localhost` or `localhost.` reads "private network" when the server
+  answers `ip_literal` or gives no reason (P6-T06).
+- Restarting the room flow with a refused avatar now reports an error to the caller instead of ignoring it.
+
+### Known limitations
+- The translations were written with assistance and have **not** been reviewed by native speakers; expect wording to improve.
+  `zh-TW`, `pt-PT` and `sr-Latn` show the language named above, not a regional version.
+- The recipient of a translated message does not see "Translated from": it needs a field in the chat payload ([03] 5.2 and 7.3), so
+  the end-to-end test for it is `test.fixme`.
+- 15 of the 77 button flags are not yet connected to a control (`chat.attach`, `caption.language`, `position`, `maximize`, `save`
+  and `engine`, `settings.noise_suppression`, `settings.virtual_background` and the `whiteboard.*` tools): setting them has no effect
+  for now.
+- The captions end-to-end specs run with a stub of the speech recognition only.
+- The CI coturn step has not yet run on a hosted runner, and no test of this release ran on real devices; run the two-device smoke of
+  the release checklist before you rely on a deployment.
+
+### Upgrade note
+Aedes keeps room state in memory. Upgrading restarts the server: running meetings end, browsers reconnect and rejoin, and anything
+held only by the server is lost. Plan it for a quiet moment ("Upgrades and restarts" in `docs/self-hosting.md`). Nothing in the
+configuration changes with this release.
+
 ## [1.16.0] - 2026-12-02
 
 This release finishes the chat of the room page (reactions, GIFs, translation), adds the AI assistant, the snippet maker for
