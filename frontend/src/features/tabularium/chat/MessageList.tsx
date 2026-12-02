@@ -73,7 +73,7 @@ export function MessageList({ conversation }: MessageListProps) {
 
   return (
     <div className="ae-chat__log-wrap">
-      <div ref={box} className="ae-chat__log" role="log" aria-live="off" aria-label={t('Chat messages', { ns: 'labels' })} tabIndex={0} onScroll={onScroll}>
+      <div ref={box} className="ae-chat__log" translate="no" role="log" aria-live="off" aria-label={t('Chat messages', { ns: 'labels' })} tabIndex={0} onScroll={onScroll}>
         {hidden > 0 && (
           <Button
             variant="ghost"

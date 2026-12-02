@@ -111,8 +111,13 @@
 }
 .pj-field__row {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+}
+/* P6-T12: the emoji grid of the name field opens on its own line under the input */
+.pj-emoji {
+  flex: 1 0 100%;
 }
 .pj-field__hint {
   margin: 0;

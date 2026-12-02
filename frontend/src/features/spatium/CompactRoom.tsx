@@ -27,7 +27,7 @@ export function CompactRoom() {
   );
   const onPin = useCallback((): void => undefined, []);
   return (
-    <div className="sp-compact" role="region" aria-label={t('Floating room view', { ns: 'labels' })}>
+    <div className="sp-compact" translate="no" role="region" aria-label={t('Floating room view', { ns: 'labels' })}>
       {tiles.map((tile) => (
         <VideoTile key={tile.id} tile={tile} variant="compact" pinned={false} onPin={onPin} />
       ))}

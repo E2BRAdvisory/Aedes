@@ -181,6 +181,7 @@ export function Grid({ mediaUnlock, tileMenuItems, screenOverlay }: GridProps) {
       <div
         ref={rootRef}
         className="sp-root"
+        translate="no" // participant names are not text to translate
         data-testid="sp-root"
         data-mode={staged ? 'stage' : 'grid'}
         data-focus={focused ? 'true' : 'false'}

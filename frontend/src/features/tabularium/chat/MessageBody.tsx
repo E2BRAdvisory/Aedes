@@ -21,7 +21,7 @@ export const MessageBody = memo(function MessageBody({ text, headings }: Message
   const Markdown = useMarkdownBody(markdown);
   if (!markdown || Markdown === null) {
     return (
-      <div className="ae-chat__markdown ae-chat__markdown--plain" dir="auto">
+      <div className="ae-chat__markdown ae-chat__markdown--plain" dir="auto" translate="no">
         {text}
       </div>
     );

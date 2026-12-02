@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { useI18n } from '../../i18n/react';
 import { useRoomStore } from '../../store/roomStore';
+import { AppSwitcher } from './AppSwitcher'; // P6-T12
 import { ClavisFingerprint } from './ClavisFingerprint';
 import { ConnectionBanner } from './ConnectionBanner';
 import { IceStatus } from './IceStatus';
@@ -46,6 +47,7 @@ export function LimenHeader({ slug, children }: LimenHeaderProps) {
       <span className="ae-limen__spacer" />
       <ClavisFingerprint />
       <ShareMenu inviteSlug={mainRoomId ?? shown} />
+      <AppSwitcher />
       {children}
       <ConnectionBanner />
     </header>

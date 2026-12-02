@@ -32,6 +32,15 @@ const html = (text: string): HTMLElement => {
   return container;
 };
 
+describe('MessageBody: not text for an in-page translator', () => {
+  it('a message (rendered Markdown or plain source) carries translate="no"', () => {
+    expect(html('**bold**').querySelector('.ae-chat__markdown')?.getAttribute('translate')).toBe('no');
+    cleanup();
+    resetMarkdownBodyForTests();
+    expect(html('**bold**').querySelector('.ae-chat__markdown--plain')?.getAttribute('translate')).toBe('no'); // before the chunk arrives
+  });
+});
+
 describe('MessageBody: the lazy Markdown chunk', () => {
   it('shows the source as plain text until the chunk arrives, then the rendered message; nothing is loaded before the first message', async () => {
     resetMarkdownBodyForTests();

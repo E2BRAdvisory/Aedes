@@ -1,9 +1,11 @@
-import { useId, type Ref } from 'react';
+import { useId, useMemo, useRef, type Ref } from 'react';
 
 import { useI18n } from '../../i18n/react';
 import { DisplayNameMaxLen } from '../../core/signaling/protocol.gen';
 import { Button } from '../../ui/Button';
 import { LockIcon } from '../../ui/icons';
+import { mergeRefs } from '../../ui/internal/mergeRefs';
+import { EmojiName } from './EmojiName'; // P6-T12
 
 export interface NameFieldProps {
   value: string;
@@ -20,6 +22,8 @@ export interface NameFieldProps {
 export function NameField({ value, onChange, locked = false, error = null, onRandom, inputRef }: NameFieldProps) {
   const { t } = useI18n();
   const id = useId();
+  const local = useRef<HTMLInputElement>(null);
+  const mergedRef = useMemo(() => mergeRefs<HTMLInputElement>(local, inputRef), [inputRef]);
   const errorId = `${id}-error`;
   const hintId = `${id}-hint`;
   const describedBy = [error === null ? null : errorId, locked ? hintId : null].filter((x) => x !== null).join(' ');
@@ -30,7 +34,7 @@ export function NameField({ value, onChange, locked = false, error = null, onRan
       </label>
       <div className="pj-field__row">
         <input
-          ref={inputRef}
+          ref={mergedRef}
           id={id}
           className="pj-input"
           type="text"
@@ -41,6 +45,7 @@ export function NameField({ value, onChange, locked = false, error = null, onRan
           aria-describedby={describedBy === '' ? undefined : describedBy}
           maxLength={DisplayNameMaxLen * 2}
           autoComplete="nickname"
+          translate="no"
           spellCheck={false}
           onChange={(event) => {
             onChange(event.target.value);
@@ -51,11 +56,14 @@ export function NameField({ value, onChange, locked = false, error = null, onRan
             <LockIcon size={16} />
           </span>
         ) : (
-          onRandom !== undefined && (
-            <Button size="sm" variant="ghost" onClick={onRandom}>
-              {t('Random name', { ns: 'buttons' })}
-            </Button>
-          )
+          <>
+            <EmojiName value={value} onChange={onChange} getInput={() => local.current} />
+            {onRandom !== undefined && (
+              <Button size="sm" variant="ghost" onClick={onRandom}>
+                {t('Random name', { ns: 'buttons' })}
+              </Button>
+            )}
+          </>
         )}
       </div>
       {locked && (

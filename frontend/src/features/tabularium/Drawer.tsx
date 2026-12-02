@@ -95,7 +95,7 @@ export function Tabularium({ chatPanel, filesPanel, participants, extraTabs = []
   }, [width, open]);
 
   return (
-    <div ref={wrapperRef} className="ae-tabularium" data-open={open && !mobile ? '' : undefined}>
+    <div ref={wrapperRef} className="ae-tabularium" translate="no" data-open={open && !mobile ? '' : undefined}>
       {open && !mobile && <ResizeHandle wrapperRef={wrapperRef} width={width} max={max} rtl={dir === 'rtl'} onClose={close} />}
       <Drawer
         open={open}
@@ -103,6 +103,7 @@ export function Tabularium({ chatPanel, filesPanel, participants, extraTabs = []
         modal={mobile}
         title={t('Tabularium', { ns: 'labels' })}
         closeLabel={t('Close panel', { ns: 'buttons' })}
+        translate="no" // chat, names and files are the participants' own words: no in-page translator
         {...(mobile ? { className: 'ae-tabularium__sheet' } : {})}
       >
         <TabulariumTabs

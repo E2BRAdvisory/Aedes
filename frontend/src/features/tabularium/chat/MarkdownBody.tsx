@@ -105,7 +105,7 @@ export const MarkdownBody = memo(function MarkdownBody({ text, headings = false 
   const components = useMemo(() => makeComponents({ t, translateError }, canShare, headings), [t, translateError, canShare, headings]);
   const rehypePlugins = useMemo(() => (highlight === null ? [[rehypeSanitize, SANITIZE_SCHEMA]] : [[rehypeSanitize, SANITIZE_SCHEMA], highlight]), [highlight]);
   return (
-    <div className="ae-chat__markdown" dir="auto">
+    <div className="ae-chat__markdown" dir="auto" translate="no">
       <Markdown
         remarkPlugins={REMARK_PLUGINS as never}
         rehypePlugins={rehypePlugins as never}

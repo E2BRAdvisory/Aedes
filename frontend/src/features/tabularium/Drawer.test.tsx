@@ -36,6 +36,13 @@ describe('Tabularium drawer', () => {
     expect([...container.querySelectorAll('[style]')].filter((el) => !el.classList.contains('ae-tabularium'))).toEqual([]);
   });
 
+  it('is not text for an in-page translator: wrapper and panel carry translate="no" (chat, names, files)', () => {
+    const { container } = render(<Tabularium />);
+    open();
+    expect(container.querySelector('.ae-tabularium')?.getAttribute('translate')).toBe('no');
+    expect(screen.getByRole('complementary', { name: 'Tabularium' }).getAttribute('translate')).toBe('no');
+  });
+
   it('moves focus in on open, closes on Escape and returns focus to the opener', async () => {
     const user = userEvent.setup();
     render(

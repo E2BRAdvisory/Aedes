@@ -98,6 +98,7 @@
   "The location request is no longer open.": "位置情報のリクエストは終了しています。",
   "The message could not be deleted": "メッセージを削除できませんでした",
   "The move to the other room did not complete. You stay where you are.": "別のルームへの移動が完了しませんでした。現在の場所にとどまります。",
+  "The name is too long for another emoji.": "名前が長すぎて、これ以上絵文字を追加できません。",
   "The page is out of date. Reload it to continue.": "ページが古くなっています。続けるには再読み込みしてください。",
   "The presenter turned annotations off.": "発表者が注釈をオフにしました。",
   "The reaction could not be sent": "リアクションを送信できませんでした",

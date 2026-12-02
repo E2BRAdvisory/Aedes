@@ -27,6 +27,8 @@ export interface DrawerProps {
   children?: ReactNode;
   initialFocusRef?: RefObject<HTMLElement | null>;
   className?: string;
+  /** `no` keeps in-page translators (browser, Google widget) away from the content: user text, names. */
+  translate?: 'yes' | 'no';
 }
 
 /** Side panel. Escape closes it when focus is inside; focus moves in on open and returns to the opener on close. */
@@ -56,6 +58,7 @@ function Panel({
   children,
   onClose,
   className,
+  translate,
   hidden,
   modal,
 }: DrawerProps & { panelRef: RefObject<HTMLDivElement | null>; side: 'start' | 'end'; hidden: boolean; modal: boolean }) {
@@ -74,6 +77,7 @@ function Panel({
       aria-labelledby={titleId}
       tabIndex={-1}
       hidden={hidden}
+      translate={translate}
       className={cx('ae-drawer', `ae-drawer--${side}`, className)}
       onKeyDown={modal ? undefined : onKeyDown}
     >

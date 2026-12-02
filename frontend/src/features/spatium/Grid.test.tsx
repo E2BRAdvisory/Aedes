@@ -79,6 +79,12 @@ describe('Spatium Grid: layout', () => {
     expect(root().dataset['mode']).toBe('grid');
   });
 
+  it('is not text for an in-page translator: the Spatium carries translate="no" (names of participants)', () => {
+    join(['a']);
+    render(<Grid />);
+    expect(screen.getByTestId('sp-root').getAttribute('translate')).toBe('no');
+  });
+
   it('drives the grid through the CSSOM only: no style attribute on tiles or in the markup the components render', () => {
     join(['a', 'b']);
     render(<Grid />);

@@ -162,6 +162,7 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
         ref={area}
         id={inputId}
         className="ae-chat__input"
+        translate="no"
         rows={2}
         value={text}
         placeholder={disabled ? disabledText : placeholder}

@@ -158,3 +158,12 @@ describe('Drawer (modal)', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 });
+
+describe('Drawer translate', () => {
+  it('passes translate to the panel and leaves it out by default', () => {
+    const { rerender } = render(<Drawer open onClose={() => undefined} title="T" closeLabel="x" translate="no" />);
+    expect(screen.getByRole('complementary').getAttribute('translate')).toBe('no');
+    rerender(<Drawer open onClose={() => undefined} title="T" closeLabel="x" />);
+    expect(screen.getByRole('complementary').hasAttribute('translate')).toBe(false);
+  });
+});

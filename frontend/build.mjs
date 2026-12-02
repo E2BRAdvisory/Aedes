@@ -11,6 +11,7 @@
  *   dist/assets/workers/**-<hash>.js         every src/**\/*.worker.ts and src/**\/*.worklet.ts (classic-script safe iife)
  *   dist/embed/{iframe-api,widget}.js        third-party entries: STABLE names (they are public URLs), iife
  *   dist/asset-manifest.json                 logical entry name -> hashed URL (workers/worklets are looked up here)
+ *   dist/THIRD_PARTY_NOTICES.txt             licences of the npm packages in the bundle (legalComments stay off: tools/thirdPartyNotices.mjs)
  *   dist/**\/*.{br,gz}                        precompressed siblings of compressible files (not index.html: it is rendered per request)
  *   dist/<public/**>                         public/ copied verbatim (tokens.css, fonts, lang, wasm, ...)
  *
@@ -36,6 +37,7 @@ import { parseArgs } from 'node:util';
 import { build as esbuild, context as esbuildContext, formatMessages } from 'esbuild';
 
 import { createDevServer } from './tools/devServer.mjs';
+import { writeThirdPartyNotices } from './tools/thirdPartyNotices.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -377,6 +379,8 @@ export async function build(options = {}) {
     assetNames: 'assets/media/[name]-[hash]',
   });
   record(metafileOf(app), { app: entries.app });
+  /** @type {import('esbuild').Metafile[]} */
+  const metafiles = [metafileOf(app)];
 
   if (Object.keys(entries.workers).length > 0) {
     const workers = await esbuild({
@@ -387,6 +391,7 @@ export async function build(options = {}) {
       assetNames: 'assets/media/[name]-[hash]',
     });
     record(metafileOf(workers), entries.workers);
+    metafiles.push(metafileOf(workers));
   }
 
   if (Object.keys(entries.embed).length > 0) {
@@ -398,6 +403,7 @@ export async function build(options = {}) {
       assetNames: 'assets/media/[name]-[hash]',
     });
     record(metafileOf(embed), entries.embed);
+    metafiles.push(metafileOf(embed));
   }
 
   const appEntry = manifest['app'];
@@ -411,6 +417,9 @@ export async function build(options = {}) {
 
   const sorted = Object.fromEntries(Object.entries(manifest).sort(([a], [b]) => a.localeCompare(b)));
   await writeFile(path.join(outDir, 'asset-manifest.json'), `${JSON.stringify({ version: 1, entries: sorted }, null, 2)}\n`);
+
+  // the wasm runtime of the virtual background is copied, not bundled: its package is named explicitly
+  await writeThirdPartyNotices({ root, outDir, metafiles, extraPackages: existsSync(path.join(publicDir, 'vbg')) ? ['@mediapipe/tasks-vision'] : [] });
 
   await precompress(outDir);
   if (copyTo !== null) await copyToEmbedDir(outDir, copyTo);

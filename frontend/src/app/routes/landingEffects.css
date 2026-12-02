@@ -1,0 +1,42 @@
+/* Landing page effects. Painted behind the page content, never in the way of the pointer; colours come from the theme tokens. */
+.ae-fx {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ae-fx__spotlight {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0;
+  block-size: 70vh;
+  background: radial-gradient(ellipse 42rem 26rem at 50% 12%, var(--bg-surface), transparent 72%);
+}
+
+.ae-fx__cursor {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 240ms ease;
+  background: radial-gradient(circle 14rem at var(--ae-fx-x, 50%) var(--ae-fx-y, 50%), var(--accent-primary-bg), transparent 70%);
+}
+
+.ae-fx__cursor[data-active='true'] {
+  opacity: 1;
+}
+
+.ae-fx__snow {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ae-fx {
+    display: none;
+  }
+}

@@ -68,6 +68,13 @@ describe('build determinism', () => {
     const second = await hashTree(b);
     expect(Object.keys(first).length).toBeGreaterThan(3);
     expect(second).toEqual(first);
+    // the attribution that legalComments:'none' drops from the chunks: every bundled package, with its licence text
+    const notices = await readFile(path.join(a, 'THIRD_PARTY_NOTICES.txt'), 'utf8');
+    for (const pkg of ['react ', 'react-dom ', 'zustand ', 'yjs ', 'fabric ', '@tiptap/core ', 'react-markdown ', 'qrcode-generator ', '@mediapipe/tasks-vision ']) {
+      expect(notices, pkg).toContain(`\n${pkg}`);
+    }
+    expect(notices).toMatch(/Permission is hereby granted, free of charge/);
+    expect(first['THIRD_PARTY_NOTICES.txt.br']).toBeDefined(); // precompressed like any text file
     // two real esbuild runs of the whole app: ~27 s when the whole suite runs in parallel, so 60 s left little room on a loaded runner
   }, 120_000);
 

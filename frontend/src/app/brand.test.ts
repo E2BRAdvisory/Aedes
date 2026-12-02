@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { BRAND_READY_EVENT, BRAND_STORAGE_KEY, DEFAULT_BRAND, loadBrand, normalizeBrand } from './brand';
+import { BRAND_READY_EVENT, BRAND_STORAGE_KEY, DEFAULT_BRAND, loadBrand, normalizeBrand, parseAppSwitcher } from './brand';
 
 function store(initial?: string) {
   const data = new Map<string, string>();
@@ -54,5 +54,53 @@ describe('brand', () => {
 
   it('ignores unknown fields such as a waiting-room tune', () => {
     expect(normalizeBrand({ app: { name: 'X', waitingMusic: '/a.ogg' } })).toEqual({ ...DEFAULT_BRAND, name: 'X' });
+  });
+
+  describe('app switcher (brand.app_switcher)', () => {
+    it('is empty unless enabled is the word true', () => {
+      expect(parseAppSwitcher(undefined)).toEqual([]);
+      expect(parseAppSwitcher({ url: 'https://a.test' })).toEqual([]);
+      expect(parseAppSwitcher({ enabled: 'false', url: 'https://a.test' })).toEqual([]);
+      expect(parseAppSwitcher({ enabled: 'true', url: 'https://a.test', label: 'Docs' })).toEqual([{ label: 'Docs', url: 'https://a.test/' }]);
+      expect(parseAppSwitcher({ enabled: true, url: 'https://a.test' })).toEqual([{ label: 'a.test', url: 'https://a.test/' }]);
+    });
+
+    it('reads <id>_url / <id>_label pairs after the plain entry, sorted by id, and drops unsafe URLs', () => {
+      const entries = parseAppSwitcher({
+        enabled: 'TRUE',
+        zeta_url: 'https://z.test',
+        alpha_url: 'http://alpha.test:8080/x',
+        alpha_label: 'Alpha',
+        url: 'https://main.test',
+        js_url: 'javascript:alert(1)',
+        cred_url: 'https://user:pw@c.test',
+        bad_url: 'not a url',
+        'UPPER_url': 'https://u.test',
+        label: 'Main',
+      });
+      expect(entries).toEqual([
+        { label: 'Main', url: 'https://main.test/' },
+        { label: 'Alpha', url: 'http://alpha.test:8080/x' },
+        { label: 'z.test', url: 'https://z.test/' },
+      ]);
+    });
+
+    it('caps the number of entries and the label length, and flows through normalizeBrand', () => {
+      const many: Record<string, string> = { enabled: 'true' };
+      for (let i = 0; i < 20; i++) many[`a${String(i).padStart(2, '0')}_url`] = `https://h${i}.test`;
+      expect(parseAppSwitcher(many)).toHaveLength(8);
+      expect(parseAppSwitcher({ enabled: 'true', url: 'https://a.test', label: 'x'.repeat(100) })[0]?.label).toHaveLength(40);
+      const brand = normalizeBrand({ app: { name: 'X' }, appSwitcher: { enabled: 'true', url: 'https://a.test' } });
+      expect(brand.appSwitcher).toEqual([{ label: 'a.test', url: 'https://a.test/' }]);
+      expect(normalizeBrand({ appSwitcher: { enabled: 'true', url: 'https://a.test' } }).appSwitcher).toHaveLength(1);
+    });
+  });
+
+  describe('translation fallback (brand.translation_fallback)', () => {
+    it('is on only for the explicit word google', () => {
+      expect(normalizeBrand({ app: { name: 'X' }, translationFallback: 'google' }).translationFallback).toBe('google');
+      expect(normalizeBrand({ translationFallback: ' Google ' }).translationFallback).toBe('google');
+      for (const v of ['auto', '', 'none', true, 1, null, undefined]) expect(normalizeBrand({ app: { name: 'X' }, translationFallback: v }).translationFallback).toBe('none');
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { buildMailto, canWebShare, copyToClipboard, openMailto, shareWithSystem } from '../../features/limen';
+import { buildMailto, canWebShare, copyToClipboard, openMailto, RoomQrLazy, shareWithSystem } from '../../features/limen';
 import { useI18n } from '../../i18n/react';
 import { announce } from '../../ui/announcer';
 import { Button } from '../../ui/Button';
@@ -262,6 +262,7 @@ export function CustomizeRoom() {
             }}
           />
         </div>
+        {valid ? <RoomQrLazy getText={link} revision={`${roomId}|${name}|${String(durationMin)}|${JSON.stringify(tri)}|${String(e2ee)}`} /> : null}
         <div className="ae-page__actions">
           <Button
             disabled={!valid}

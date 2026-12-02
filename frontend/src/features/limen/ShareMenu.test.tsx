@@ -1,10 +1,14 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import jsQR from 'jsqr';
+
+import { buttonFlagsStore, NO_BUTTON_FLAGS, parseButtons } from '../../app/features';
 import { clavisService } from '../../app/services';
 import { resetI18n } from '../../i18n';
 import { announcer } from '../../ui/announcer';
+import { pixelSink } from './canvasTesting';
 import { ShareMenu } from './ShareMenu';
 
 const KEY = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
@@ -42,7 +46,7 @@ describe('ShareMenu', () => {
     const trigger = screen.getByRole('button', { name: 'Share invite' });
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
     await userEvent.click(trigger);
-    expect(screen.getAllByRole('menuitem').map((e) => e.textContent)).toEqual(['Send by email']);
+    expect(screen.getAllByRole('menuitem').map((e) => e.textContent)).toEqual(['Send by email', 'Show QR code']);
   });
 
   it('opens the mail client with a mailto: whose body holds the link; no key, no fragment in the link when none is held', async () => {
@@ -85,7 +89,7 @@ describe('ShareMenu', () => {
     Object.defineProperty(navigator, 'share', { value: () => Promise.resolve(), configurable: true });
     render(<ShareMenu inviteSlug="ae-room-1" />);
     await userEvent.click(screen.getByRole('button', { name: 'Share invite' }));
-    expect(screen.getAllByRole('menuitem').map((e) => e.textContent)).toEqual(['Share…', 'Send by email']);
+    expect(screen.getAllByRole('menuitem').map((e) => e.textContent)).toEqual(['Share…', 'Send by email', 'Show QR code']);
   });
 
   it('with a key and the Web Share API: the default share has no fragment, the "with the room key" item has it', async () => {
@@ -94,7 +98,7 @@ describe('ShareMenu', () => {
     Object.defineProperty(navigator, 'share', { value: share, configurable: true });
     render(<ShareMenu inviteSlug="ae-room-1" />);
     await userEvent.click(screen.getByRole('button', { name: 'Share invite' }));
-    expect(screen.getAllByRole('menuitem').map((e) => e.textContent)).toEqual(['Share…', 'Send by email', 'Share with the room key…', 'Send by email with the room key']);
+    expect(screen.getAllByRole('menuitem').map((e) => e.textContent)).toEqual(['Share…', 'Send by email', 'Show QR code', 'Share with the room key…', 'Send by email with the room key', 'Show QR code with the room key']);
     await userEvent.click(screen.getByRole('menuitem', { name: 'Share…' }));
     const plain = (share.mock.calls[0] as unknown[])[0] as { url: string; text: string; title: string };
     expect(JSON.stringify(plain)).not.toContain(KEY);
@@ -139,5 +143,69 @@ describe('ShareMenu', () => {
     await userEvent.keyboard('{Escape}');
     expect(document.activeElement).toBe(trigger);
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  describe('QR code (P6-T12)', () => {
+    const decode = (p: { width: number; data: Uint8ClampedArray }): string | undefined => jsQR(p.data, p.width, p.width)?.data;
+
+    it('"Show QR code" opens a dialog with a code that decodes to the plain invite link, drawn locally', async () => {
+      const sink = pixelSink();
+      const canvas = { pixels: () => sink.last };
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      render(<ShareMenu inviteSlug="ae-room-1" />);
+      await userEvent.click(screen.getByRole('button', { name: 'Share invite' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Show QR code' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Room QR code' });
+      await waitFor(() => {
+        expect(canvas.pixels()).not.toBeNull();
+      });
+      expect(decode(canvas.pixels() as { width: number; data: Uint8ClampedArray })).toBe(`${window.location.origin}/join/ae-room-1`);
+      expect(dialog.textContent).toContain('Scan it with a phone camera');
+      // the canvas says what it is, never what it encodes; nothing went out on the network
+      expect(screen.getByRole('img', { name: 'QR code of the room link' })).toBeTruthy();
+      expect(document.body.innerHTML).not.toContain('/join/ae-room-1');
+      expect(fetchSpy).not.toHaveBeenCalled();
+      await userEvent.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('with a room key the code carries #clavis, only in the canvas: not in the DOM, not in a request', async () => {
+      await withKey();
+      const sink = pixelSink();
+      const canvas = { pixels: () => sink.last };
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      render(<ShareMenu inviteSlug="ae-room-1" />);
+      await userEvent.click(screen.getByRole('button', { name: 'Share invite' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Show QR code with the room key' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Room QR code' });
+      await waitFor(() => {
+        expect(canvas.pixels()).not.toBeNull();
+      });
+      expect(decode(canvas.pixels() as { width: number; data: Uint8ClampedArray })).toBe(`${window.location.origin}/join/ae-room-1#clavis=${KEY}`);
+      expect(dialog.textContent).toContain('includes the room key');
+      expect(document.body.innerHTML).not.toContain(KEY);
+      expect(JSON.stringify(announcer.getSnapshot())).not.toContain(KEY);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('the plain code of a room that has a key does not carry the key', async () => {
+      await withKey();
+      const sink = pixelSink();
+      const canvas = { pixels: () => sink.last };
+      render(<ShareMenu inviteSlug="ae-room-1" />);
+      await userEvent.click(screen.getByRole('button', { name: 'Share invite' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Show QR code' }));
+      await waitFor(() => {
+        expect(canvas.pixels()).not.toBeNull();
+      });
+      expect(decode(canvas.pixels() as { width: number; data: Uint8ClampedArray })).not.toContain('clavis');
+    });
+
+    it('main.share_room off: no share menu at all, QR code included', () => {
+      buttonFlagsStore.setState({ status: 'ready', flags: parseButtons({ main: { share_room: false } }) });
+      render(<ShareMenu inviteSlug="ae-room-1" />);
+      expect(screen.queryByRole('button', { name: 'Share invite' })).toBeNull();
+      buttonFlagsStore.setState({ status: 'idle', flags: NO_BUTTON_FLAGS });
+    });
   });
 });

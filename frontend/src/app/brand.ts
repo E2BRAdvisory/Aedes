@@ -14,6 +14,16 @@ export interface Brand {
    * is framed (W15 integration). Empty when the server lists none.
    */
   embedOrigins: readonly string[];
+  /** P6-T12: the other apps of the deployment (`brand.app_switcher`), validated; empty when the section is off or has no valid entry. */
+  appSwitcher: readonly AppSwitcherEntry[];
+  /** P6-T12: `brand.translation_fallback`; only the exact word `google` turns the Google Translate widget on. */
+  translationFallback: 'google' | 'none';
+}
+
+/** One link of the app switcher: a label rendered as text and an http(s) URL without credentials. */
+export interface AppSwitcherEntry {
+  label: string;
+  url: string;
 }
 
 export const DEFAULT_BRAND: Brand = {
@@ -21,7 +31,42 @@ export const DEFAULT_BRAND: Brand = {
   title: 'Aedes Emmanuelis',
   description: 'Ephemeral peer-to-peer WebRTC rooms.',
   embedOrigins: Object.freeze([]),
+  appSwitcher: Object.freeze([]),
+  translationFallback: 'none',
 };
+
+const SWITCHER_MAX = 8;
+const SWITCHER_LABEL_MAX = 40;
+const SWITCHER_ID = /^[a-z0-9]{1,16}$/;
+
+/**
+ * `brand.app_switcher` is an open key/value section ([01] 6.3). Convention used by this UI: `enabled: "true"` switches it on; the other apps are
+ * `url` (+ optional `label`) and any number of `<id>_url` (+ `<id>_label`) pairs, `<id>` being 1-16 lowercase letters or digits. A URL that is
+ * not plain http(s) (credentials, other schemes) drops its entry; a missing label shows the host. At most 8 entries, the plain one first, then by id.
+ */
+export function parseAppSwitcher(section: unknown): readonly AppSwitcherEntry[] {
+  if (!isRecord(section)) return DEFAULT_BRAND.appSwitcher;
+  const enabled = section['enabled'];
+  if (!(enabled === true || (typeof enabled === 'string' && enabled.trim().toLowerCase() === 'true'))) return DEFAULT_BRAND.appSwitcher;
+  const ids = ['', ...Object.keys(section).flatMap((k) => (k.endsWith('_url') && SWITCHER_ID.test(k.slice(0, -4)) ? [k.slice(0, -4)] : [])).sort()];
+  const out: AppSwitcherEntry[] = [];
+  for (const id of ids) {
+    const rawUrl = section[id === '' ? 'url' : `${id}_url`];
+    if (typeof rawUrl !== 'string' || rawUrl.length > 2048) continue;
+    let url: URL;
+    try {
+      url = new URL(rawUrl.trim());
+    } catch {
+      continue;
+    }
+    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username !== '' || url.password !== '') continue;
+    const rawLabel = section[id === '' ? 'label' : `${id}_label`];
+    const label = typeof rawLabel === 'string' && rawLabel.trim() !== '' ? Array.from(rawLabel.trim()).slice(0, SWITCHER_LABEL_MAX).join('') : url.host;
+    out.push({ label, url: url.href });
+    if (out.length === SWITCHER_MAX) break;
+  }
+  return out.length === 0 ? DEFAULT_BRAND.appSwitcher : out;
+}
 
 const FIELD_MAX = 300;
 const ORIGINS_MAX = 64;
@@ -56,13 +101,18 @@ function text(v: unknown, fallback: string): string {
 export function normalizeBrand(message: unknown): Brand {
   if (!isRecord(message)) return DEFAULT_BRAND;
   const embedOrigins = embedOriginsOf(message['embedOrigins']);
-  if (!isRecord(message['app'])) return embedOrigins.length === 0 ? DEFAULT_BRAND : { ...DEFAULT_BRAND, embedOrigins };
+  const appSwitcher = parseAppSwitcher(message['appSwitcher']);
+  const translationFallback = typeof message['translationFallback'] === 'string' && message['translationFallback'].trim().toLowerCase() === 'google' ? 'google' : DEFAULT_BRAND.translationFallback;
+  const extras = { embedOrigins, appSwitcher, translationFallback } as const;
+  if (!isRecord(message['app'])) {
+    return embedOrigins.length === 0 && appSwitcher.length === 0 && translationFallback === 'none' ? DEFAULT_BRAND : { ...DEFAULT_BRAND, ...extras };
+  }
   const app = message['app'];
   return {
     name: text(app['name'], DEFAULT_BRAND.name),
     title: text(app['title'], DEFAULT_BRAND.title),
     description: text(app['description'], DEFAULT_BRAND.description),
-    embedOrigins,
+    ...extras,
   };
 }
 

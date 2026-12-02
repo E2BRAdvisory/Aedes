@@ -1,5 +1,6 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { useButtonFlag } from '../../app/features';
 import { clavisService } from '../../app/services';
 import { useI18n } from '../../i18n/react';
 import { announce } from '../../ui/announcer';
@@ -8,6 +9,9 @@ import { LinkIcon } from '../../ui/icons';
 import { Menu, MenuItem, MenuSeparator } from '../../ui/Menu';
 import { buildInviteLink } from './inviteLink';
 import { buildMailto, canWebShare, openMailto, shareWithSystem } from './shareLink';
+
+// P6-T12: the QR dialog (and the QR generator behind it) is fetched only when somebody asks for a code
+const RoomQrDialog = lazy(() => import('./RoomQrDialog').then((m) => ({ default: m.RoomQrDialog })));
 
 export interface ShareMenuProps {
   /** Room the invite points at (the main room: the room key is bound to it). */
@@ -26,6 +30,8 @@ export interface ShareMenuProps {
  */
 export function ShareMenu({ inviteSlug }: ShareMenuProps) {
   const { t } = useI18n();
+  const shareAllowed = useButtonFlag('main', 'share_room'); // P6-T12: with the flag off there is no way to the invite link, QR code included
+  const [qr, setQr] = useState<'plain' | 'key' | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -50,43 +56,74 @@ export function ShareMenu({ inviteSlug }: ShareMenuProps) {
     openMailto(buildMailto(t('Invitation to the room {{slug}}', { ns: 'labels', vars: { slug: inviteSlug } }), `${intro()}\n\n${link(withKey)}`));
   };
 
+  if (!shareAllowed) return null;
   return (
-    <Menu label={label} trigger={<IconButton data-testid="limen-share" label={label} title={label} icon={<LinkIcon size={16} />} size="sm" />}>
-      {share ? (
+    <>
+      <Menu label={label} trigger={<IconButton data-testid="limen-share" label={label} title={label} icon={<LinkIcon size={16} />} size="sm" />}>
+        {share ? (
+          <MenuItem
+            onSelect={() => {
+              void system(false);
+            }}
+          >
+            {t('Share…', { ns: 'buttons' })}
+          </MenuItem>
+        ) : null}
         <MenuItem
           onSelect={() => {
-            void system(false);
+            email(false);
           }}
         >
-          {t('Share…', { ns: 'buttons' })}
+          {t('Send by email', { ns: 'buttons' })}
         </MenuItem>
-      ) : null}
-      <MenuItem
-        onSelect={() => {
-          email(false);
-        }}
-      >
-        {t('Send by email', { ns: 'buttons' })}
-      </MenuItem>
-      {hasKey ? <MenuSeparator /> : null}
-      {hasKey && share ? (
         <MenuItem
           onSelect={() => {
-            void system(true);
+            setQr('plain');
           }}
         >
-          {t('Share with the room key…', { ns: 'buttons' })}
+          {t('Show QR code', { ns: 'buttons' })}
         </MenuItem>
-      ) : null}
-      {hasKey ? (
-        <MenuItem
-          onSelect={() => {
-            email(true);
-          }}
-        >
-          {t('Send by email with the room key', { ns: 'buttons' })}
-        </MenuItem>
-      ) : null}
-    </Menu>
+        {hasKey ? <MenuSeparator /> : null}
+        {hasKey && share ? (
+          <MenuItem
+            onSelect={() => {
+              void system(true);
+            }}
+          >
+            {t('Share with the room key…', { ns: 'buttons' })}
+          </MenuItem>
+        ) : null}
+        {hasKey ? (
+          <MenuItem
+            onSelect={() => {
+              email(true);
+            }}
+          >
+            {t('Send by email with the room key', { ns: 'buttons' })}
+          </MenuItem>
+        ) : null}
+        {hasKey ? (
+          <MenuItem
+            onSelect={() => {
+              setQr('key');
+            }}
+          >
+            {t('Show QR code with the room key', { ns: 'buttons' })}
+          </MenuItem>
+        ) : null}
+      </Menu>
+      {qr === null ? null : (
+        <Suspense fallback={null}>
+          <RoomQrDialog
+            open
+            withKey={qr === 'key'}
+            inviteSlug={inviteSlug}
+            onClose={() => {
+              setQr(null);
+            }}
+          />
+        </Suspense>
+      )}
+    </>
   );
 }
