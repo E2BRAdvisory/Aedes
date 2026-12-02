@@ -3,7 +3,10 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { getChat, subscribeChatEngine } from '../../../app/services';
 import { useI18n } from '../../../i18n/react';
 import { CONVERSATION_AI, chatStore, useChatStore } from '../../../store/chatStore';
+import { ChatTools } from './ChatTools';
 import { ConversationList } from './ConversationList';
+import { Pinned } from './Pinned';
+import { stopSpeaking } from './tts';
 import { Composer } from './Composer';
 import { MessageList } from './MessageList';
 import { usePeerName, usePeerPresent } from './names';
@@ -27,6 +30,7 @@ export function ChatTab() {
     chatStore.getState().setViewing(true);
     return () => {
       chatStore.getState().setViewing(false);
+      stopSpeaking(); // a message being read aloud stops with the panel (drawer closed, another tab, unmount)
     };
   }, []);
 
@@ -42,7 +46,9 @@ export function ChatTab() {
 
   return (
     <section className="ae-chat" aria-label={t('Chat', { ns: 'labels' })}>
+      <ChatTools />
       <ConversationList active={active} onSelect={select} />
+      <Pinned conversation={active} />
       <MessageList conversation={active} />
       <Composer key={active} conversation={active} disabledText={disabledText} />
     </section>

@@ -1,10 +1,13 @@
-import { useId, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
+import { useButtonFlag } from '../../../app/features';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 
 import { getChat, type ChatSendFailure } from '../../../app/services';
 import { useI18n } from '../../../i18n/react';
 import { ChatTextMaxLen } from '../../../core/signaling/protocol.gen';
 import { Button } from '../../../ui/Button';
-import { SendIcon } from '../../../ui/icons';
+import { IconButton } from '../../../ui/IconButton';
+import { SendIcon, SmileIcon } from '../../../ui/icons';
+import { EmojiPicker } from './EmojiPicker';
 import { readDraft, writeDraft } from './drafts';
 import { peerNameNow, selfIdNow, usePeerName } from './names';
 
@@ -37,6 +40,16 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
   const peerName = usePeerName(conversation);
   const [text, setText] = useState(() => readDraft(selfId, conversation));
   const [notice, setNotice] = useState<Notice | null>(null);
+  const canEmoji = useButtonFlag('chat', 'emoji');
+  const [picking, setPicking] = useState(false);
+  const caret = useRef<number | null>(null);
+  // the caret goes after the emoji that was inserted, once the new text is in the box
+  useEffect(() => {
+    const at = caret.current;
+    if (at === null) return;
+    caret.current = null;
+    area.current?.setSelectionRange(at, at);
+  }, [text]);
 
   const length = codePoints(text);
   const tooLong = length > ChatTextMaxLen;
@@ -65,6 +78,16 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
       case 'empty':
         return t('Write a message first', { ns: 'labels' });
     }
+  };
+
+  /** Inserts at the selection (or the end), never inside a surrogate pair: the selection of a textarea always sits between code units of whole characters the user placed it on. */
+  const insert = (emoji: string) => {
+    const el = area.current;
+    const from = el?.selectionStart ?? text.length;
+    const to = el?.selectionEnd ?? text.length;
+    caret.current = from + emoji.length;
+    change(text.slice(0, from) + emoji + text.slice(to));
+    el?.focus();
   };
 
   const submit = () => {
@@ -127,7 +150,30 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
         }}
         onKeyDown={onKeyDown}
       />
+      {picking && canEmoji && !disabled && (
+        <EmojiPicker
+          className="ae-chat__emoji-panel"
+          label={t('Emoji', { ns: 'labels' })}
+          onPick={insert}
+          onClose={() => {
+            setPicking(false);
+            area.current?.focus();
+          }}
+        />
+      )}
       <div className="ae-chat__composer-bar">
+        {canEmoji && (
+          <IconButton
+            size="sm"
+            label={t('Insert an emoji', { ns: 'tooltips' })}
+            icon={<SmileIcon size={14} />}
+            pressed={picking}
+            disabled={disabled}
+            onClick={() => {
+              setPicking((v) => !v);
+            }}
+          />
+        )}
         <p id={noteId} className="ae-chat__note" data-kind={tooLong ? 'error' : (notice?.kind ?? undefined)} role={notice?.kind === 'error' || tooLong ? 'alert' : 'status'}>
           {tooLong ? t('The message is too long', { ns: 'labels' }) : (notice?.text ?? '')}
         </p>

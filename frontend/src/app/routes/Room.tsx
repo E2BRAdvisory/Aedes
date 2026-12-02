@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import { AnnotateTileOverlay, useAnnotateTileMenuItems } from '../../features/annotate'; // P5-T08
@@ -19,7 +19,10 @@ import { openShareVideoDialog, Player, ShareVideoDialog, usePlayerTileMenuItems 
 import { PANEL_POLLS, PollsDialog, PollsIcon, PollsNotices } from '../../features/polls'; // P5-T10
 import { EmbedNotice } from './EmbedNotice'; // P5-T27
 import { Tabularium } from '../../features/tabularium/Drawer';
-import { ChatTab, ChatToasts } from '../../features/tabularium/chat'; // P5-T01
+import { ChatSounds } from '../../features/tabularium/chat/ChatSounds'; // P5-T02
+import { ChatToasts } from '../../features/tabularium/chat/ChatToasts'; // P5-T01
+import { useOpenChatOnJoin } from '../../features/tabularium/chat/useOpenChatOnJoin'; // P5-T02
+import { FloatingReactions, RoomEmoji } from '../../features/reactions'; // P5-T02
 import { FilesTab } from '../../features/tabularium/files/FilesTab';
 import { useI18n } from '../../i18n/react';
 import { collabStore } from '../../store/collabStore';
@@ -28,7 +31,7 @@ import { useRoomStore } from '../../store/roomStore';
 import { uiStore } from '../../store/uiStore';
 import { Button } from '../../ui/Button';
 import { announce } from '../../ui/announcer';
-import { LinkIcon, MessageSquareIcon, PencilIcon, RecordIcon, SettingsIcon, WifiIcon, XIcon } from '../../ui/icons';
+import { LinkIcon, MessageSquareIcon, PencilIcon, SmileIcon, RecordIcon, SettingsIcon, WifiIcon, XIcon } from '../../ui/icons';
 import { Spinner } from '../../ui/Spinner'; // P5-T30: LeavingWait
 import type { JoinParams } from '../joinParams';
 import { controlMap, filterHandlers, gateTileMenu, useButtonFlags } from '../features'; // P5-T24
@@ -46,6 +49,9 @@ const OVERLAY_CACHE_MAX = 32;
 const open = (panel: string) => (): void => {
   uiStore.getState().open(panel);
 };
+
+// P5-T02: the chat tab (emoji picker, menus, reactions, export) is a chunk of its own, loaded when the drawer first shows it
+const ChatTab = lazy(() => import('../../features/tabularium/chat/ChatTab').then((m) => ({ default: m.ChatTab })));
 
 /**
  * The room page: Limen (header), Spatium (video grid), Instrumenta (dock), Tabularium (chat, files, participants).
@@ -93,6 +99,15 @@ export function Room({ request }: RoomProps) {
     announce(t('You joined the room', { ns: 'toasts' }));
   }, [connection, t]);
 
+  useOpenChatOnJoin(request.chat, connection); // P5-T02: `chat=1` opens the Tabularium on the Chat tab when the room is joined
+  // P5-T02: the room reactions bar (More menu or the `e` shortcut)
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const toggleEmoji = useCallback(() => {
+    setEmojiOpen((v) => !v);
+  }, []);
+  const closeEmoji = useCallback(() => {
+    setEmojiOpen(false);
+  }, []);
   useAdmissionNotice(request.roomId); // P5-T12: a sound and the tab title when a waiting participant is let in while the tab is in the background
 
   const moderationItems = useTileMenuItems();
@@ -131,6 +146,7 @@ export function Room({ request }: RoomProps) {
   const moreSlots = useMemo<MoreMenuSlot[]>(
     () => [
       { id: 'chat', label: t('Chat and files', { ns: 'buttons' }), icon: <MessageSquareIcon size={16} />, onSelect: () => { uiStore.getState().openTabularium(); } },
+      { id: 'emoji', label: t('Reactions', { ns: 'buttons' }), icon: <SmileIcon size={16} />, pressed: emojiOpen, onSelect: toggleEmoji }, // P5-T02
       { id: 'editor', feature: 'editor', label: t('Shared document', { ns: 'buttons' }), icon: <PencilIcon size={16} />, pressed: editorOpen, onSelect: toggleEditor },
       { id: 'recording', feature: 'recording', label: t('Recording', { ns: 'buttons' }), icon: <RecordIcon size={16} />, onSelect: open(PANEL_RECORDING) },
       { id: 'network', label: t('Network', { ns: 'buttons' }), icon: <WifiIcon size={16} />, onSelect: open(PANEL_NETWORK) },
@@ -144,7 +160,7 @@ export function Room({ request }: RoomProps) {
       breakoutSlot, // P5-T11
       // P5 more: annotations, geolocation
     ],
-    [t, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard, captionsSlot, voiceSlot, breakoutSlot],
+    [t, emojiOpen, toggleEmoji, editorOpen, toggleEditor, whiteboardOpen, canControlBoard, toggleWhiteboard, captionsSlot, voiceSlot, breakoutSlot],
   );
 
   const shortcutExtra = useMemo(
@@ -154,13 +170,14 @@ export function Room({ request }: RoomProps) {
       },
       record: () => getRecording().toggle(),
       editor: toggleEditor,
+      emoji: toggleEmoji, // P5-T02
       ...(canControlBoard ? { whiteboard: toggleWhiteboard } : {}), // P5-T06
       leave: () => {
         services.room.leave();
         if (!savePending.current) void completeLeave(); // P5-T30: survey / redirect on leave, else the landing page
       },
     }, buttonFlags),
-    [toggleEditor, canControlBoard, toggleWhiteboard, buttonFlags],
+    [toggleEditor, toggleEmoji, canControlBoard, toggleWhiteboard, buttonFlags],
   );
 
   // the last holder of the shared document is asked to save it before leaving (`services.room.leave` asks the guard first)
@@ -264,6 +281,9 @@ export function Room({ request }: RoomProps) {
         <YouSay />
         {/* P5-T27: a room framed by a page that withholds camera/microphone says so */}
         <EmbedNotice />
+        {/* P5-T02: the floating reactions and the reactions bar */}
+        <FloatingReactions />
+        <RoomEmoji open={emojiOpen} onClose={closeEmoji} />
         {/* P5 overlay: the other overlays mount here */}
       </main>
       <div className="ae-room__instrumenta">
@@ -274,11 +294,13 @@ export function Room({ request }: RoomProps) {
         </PushToTalk>
       </div>
       <div className="ae-room__tabularium">
-        <Tabularium chatPanel={<ChatTab />} filesPanel={<FilesTab />} participants={{ renderActions: renderParticipantActions, onRename }} />
+        <Tabularium chatPanel={<Suspense fallback={null}><ChatTab /></Suspense>} filesPanel={<FilesTab />} participants={{ renderActions: renderParticipantActions, onRename }} />
       </div>
       <Notices />
       {/* P5-T01: toasts for the messages that arrive while the chat is not on screen */}
       <ChatToasts />
+      {/* P5-T02: the message and reaction tones, and the notification sounds switch */}
+      <ChatSounds />
       <ModerationDialogs />
       {/* P5-T13: the start dialog (More menu) and the consent dialog (a presenter asked the room to caption) */}
       <CaptionsStartDialog />

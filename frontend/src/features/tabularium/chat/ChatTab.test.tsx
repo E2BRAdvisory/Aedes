@@ -34,7 +34,8 @@ interface Fake {
 }
 function fakeChat(answer: ChatSendResult = { ok: true, msgId: 'm', missed: [] }): Fake {
   const send = vi.fn<ChatApi['send']>(() => Promise.resolve(answer));
-  return { api: { active: true, send }, send };
+  const nothing = () => Promise.resolve({ ok: true as const, missed: [] });
+  return { api: { active: true, send, edit: nothing, remove: nothing, react: nothing, roomEmoji: () => ({ ok: true, missed: [] }) }, send };
 }
 
 let chat: Fake;

@@ -3,9 +3,11 @@ import Markdown, { type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 
+import { useButtonFlag } from '../../../app/features';
 import { useI18n, type UseI18n } from '../../../i18n/react';
 import { Button } from '../../../ui/Button';
 import { usePlayerSharingAvailable, resolvePlayerSource, shareVideoFromChat } from '../../player';
+import { LinkPreview } from './LinkPreview';
 import { DISALLOWED_ELEMENTS, SANITIZE_SCHEMA, hasCodeFence, safeLinkUrl } from './markdown';
 import { useCodeHighlighter } from './useCodeHighlighter';
 
@@ -65,8 +67,10 @@ function makeComponents(tools: Pick<UseI18n, 't' | 'translateError'>, canShare: 
       );
     },
     // images are never fetched (a remote image would tell its host who reads the chat): the alt text stands in for them
-    img({ alt }) {
+    img({ alt, src }) {
       const text = typeof alt === 'string' ? alt.trim() : '';
+      // the address is shown with its host and opens only on a click; `LinkPreview` never requests it
+      if (typeof src === 'string' && src !== '') return <LinkPreview href={src} label={text === '' ? tools.t('(image)', { ns: 'labels' }) : text} />;
       return <span className="ae-chat__image">{text === '' ? tools.t('(image)', { ns: 'labels' }) : text}</span>;
     },
     // a table never widens the 340 px drawer: it scrolls inside its own box
@@ -87,7 +91,9 @@ function makeComponents(tools: Pick<UseI18n, 't' | 'translateError'>, canShare: 
  */
 export const MarkdownBody = memo(function MarkdownBody({ text }: MarkdownBodyProps) {
   const i18n = useI18n();
-  const canShare = usePlayerSharingAvailable();
+  const sharing = usePlayerSharingAvailable();
+  const shareAllowed = useButtonFlag('chat', 'share_video');
+  const canShare = sharing && shareAllowed;
   const highlight = useCodeHighlighter(hasCodeFence(text));
   const { t, translateError } = i18n;
   const components = useMemo(() => makeComponents({ t, translateError }, canShare), [t, translateError, canShare]);

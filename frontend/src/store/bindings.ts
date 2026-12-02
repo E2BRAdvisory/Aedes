@@ -352,6 +352,23 @@ export function bindStores(bus: EventBus, options: BindOptions = {}): () => void
   on('dc.chat.reaction', (p) => {
     chat.getState().react(p.reaction.msgId, p.peerId, p.reaction.emoji, p.reaction.op === 'add');
   });
+  // P5-T02: the local user's own edits, deletions and reactions (the author is the local peer: the controller checked ownership first)
+  on('chat.edited', (p) => {
+    const self = room.getState().selfPeerId;
+    if (self) chat.getState().editMessage(p.msgId, self, p.text, now());
+  });
+  on('chat.removed', (p) => {
+    const self = room.getState().selfPeerId;
+    if (self) chat.getState().deleteMessage(p.msgId, self);
+  });
+  on('chat.reacted', (p) => {
+    const self = room.getState().selfPeerId;
+    if (self) chat.getState().react(p.msgId, self, p.emoji, p.op === 'add');
+  });
+  // the server pushes a room emoji to everybody, the sender included; the sender id is the server's
+  on('chat.room_emoji', (env) => {
+    if (env.senderId) chat.getState().addBurst(env.payload.emoji, env.senderId, now());
+  });
 
   // ---- collaboration ------------------------------------------------------------------------------------------
   // ---- P5-T05: the whiteboard version, object count and sync state come from the model (core/collab/whiteboard/sync.ts, through

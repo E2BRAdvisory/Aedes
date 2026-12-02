@@ -110,8 +110,23 @@ export interface ChatMessage {
   failed?: boolean;
 }
 
+/** A floating room reaction (`chat.room_emoji`), until the animation drops it. */
+export interface EmojiBurst {
+  id: number;
+  emoji: string;
+  /** peerId of the sender (set by the server). */
+  from: string;
+  ts: number;
+}
+/** Bursts kept at once: a flood of reactions never grows the list. */
+export const EMOJI_BURSTS_MAX = 24;
+
 export interface ChatState {
   messages: ChatMessage[];
+  bursts: EmojiBurst[];
+  /** Adds a floating reaction; a text that is not an emoji (by the server's rule) is ignored. */
+  addBurst(emoji: string, from: string, ts: number): boolean;
+  dropBurst(id: number): void;
   unread: Record<ConversationId, number>;
   activeConversation: ConversationId;
   /** True while the chat panel is on screen: a message of the active conversation counts as read only then. */
@@ -143,6 +158,7 @@ function withoutKey<V>(rec: Record<string, V>, key: string): Record<string, V> {
 
 const initial = () => ({
   messages: [] as ChatMessage[],
+  bursts: [] as EmojiBurst[],
   unread: {} as Record<ConversationId, number>,
   activeConversation: CONVERSATION_ALL,
   viewing: false,
@@ -160,8 +176,18 @@ export const chatStore = createStore<ChatState>()((set, get) => {
     return true;
   };
 
+  let burstSeq = 0;
   return {
     ...initial(),
+    addBurst: (rawEmoji, from, ts) => {
+      const emoji = normalizeChatEmoji(rawEmoji);
+      if (emoji === null) return false;
+      set((s) => ({ bursts: [...s.bursts, { id: ++burstSeq, emoji, from, ts }].slice(-EMOJI_BURSTS_MAX) }));
+      return true;
+    },
+    dropBurst: (id) => {
+      set((s) => (s.bursts.some((b) => b.id === id) ? { bursts: s.bursts.filter((b) => b.id !== id) } : s));
+    },
     addMessage: (message, opts) => {
       if (!isValidChatText(message.text)) return false;
       if (message.gifUrl !== undefined && !isHttpsUrl(message.gifUrl)) return false;

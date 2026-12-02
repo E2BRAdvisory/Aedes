@@ -146,7 +146,20 @@ export const CONTROL_FLAGS: Readonly<Record<string, FlagRef>> = {
  * Flags that a component reads directly with `useButtonFlag(group, flag)` (no control id in the table above). A test keeps this list equal to the
  * `useButtonFlag` calls found in the sources.
  */
-export const COMPONENT_FLAGS: readonly string[] = ['main.share_room', 'settings.room_background', 'settings.styling'];
+export const COMPONENT_FLAGS: readonly string[] = [
+  'main.share_room',
+  'settings.room_background',
+  'settings.styling',
+  // P5-T02: the chat controls
+  'chat.emoji',
+  'chat.markdown',
+  'chat.export',
+  'chat.clear',
+  'chat.private',
+  'chat.reactions',
+  'chat.edit_delete',
+  'chat.share_video',
+];
 
 /** Flags (`group.flag`) that no control table entry and no component reads yet: the operator can set them, nothing happens. Debt made visible. */
 export function unwiredFlags(): string[] {

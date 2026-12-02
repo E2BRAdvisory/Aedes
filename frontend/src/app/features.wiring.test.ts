@@ -40,7 +40,7 @@ describe('button flags wiring', () => {
    */
   it('lists the flags that nothing obeys yet', () => {
     expect(unwiredFlags()).toEqual([
-      'chat.emoji', 'chat.gif', 'chat.markdown', 'chat.translate', 'chat.attach', 'chat.export', 'chat.clear', 'chat.private', 'chat.reactions', 'chat.edit_delete', 'chat.share_video',
+      'chat.gif', 'chat.translate', 'chat.attach',
       'caption.language', 'caption.position', 'caption.maximize', 'caption.save', 'caption.engine',
       'settings.noise_suppression', 'settings.virtual_background',
       'whiteboard.draw', 'whiteboard.shapes', 'whiteboard.text', 'whiteboard.image', 'whiteboard.undo_redo', 'whiteboard.import', 'whiteboard.export',

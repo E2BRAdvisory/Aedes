@@ -1,0 +1,88 @@
+@import '../../ui/base.css';
+
+/* Room reactions: the bar (non-modal, above the dock) and the floating emoji (over the Spatium, never taking a click). */
+.ae-room-emoji {
+  position: absolute;
+  inset-block-end: 0.75rem;
+  inset-inline: 0;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.25rem;
+  inline-size: fit-content;
+  margin-inline: auto;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface);
+}
+
+.ae-room-emoji__item {
+  min-inline-size: 2.25rem;
+  min-block-size: 2.25rem;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  font-size: 1.375rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ae-room-emoji__item:hover {
+  background-color: var(--bg-surface-hover);
+}
+
+.ae-room-emoji__item:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: 1px;
+}
+
+.ae-burst-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ae-burst {
+  position: absolute;
+  inset-block-end: 12%;
+  font-size: 2.5rem;
+  line-height: 1;
+  animation: ae-burst-rise 3.2s ease-out forwards;
+}
+
+.ae-burst--x0 { inset-inline-start: 12%; }
+.ae-burst--x1 { inset-inline-start: 24%; }
+.ae-burst--x2 { inset-inline-start: 38%; }
+.ae-burst--x3 { inset-inline-start: 52%; }
+.ae-burst--x4 { inset-inline-start: 66%; }
+.ae-burst--x5 { inset-inline-start: 80%; }
+
+@keyframes ae-burst-rise {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-55vh);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ae-burst {
+    animation: ae-burst-fade 3.2s linear forwards;
+  }
+
+  @keyframes ae-burst-fade {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+}

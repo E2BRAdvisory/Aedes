@@ -63,9 +63,10 @@ const incoming = async (payload: Record<string, unknown>, extra: Record<string, 
     await settle(30);
   });
 };
-const openChat = (): void => {
-  act(() => {
+const openChat = async (): Promise<void> => {
+  await act(async () => {
     uiStore.getState().openTabularium('chat');
+    await import('../../features/tabularium/chat/ChatTab'); // the chat tab is a lazy chunk (P5-T02)
   });
 };
 const user = (): ReturnType<typeof userEvent.setup> => userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
@@ -103,7 +104,7 @@ afterEach(async () => {
 describe('Room: chat, sending', () => {
   it('a public message to a peer whose DataChannel is not open goes through the server, to that peer only, and shows at once in the list', async () => {
     await mountRoom();
-    openChat();
+    await openChat();
     await send(user(), 'hello **room**');
     const frames = relays();
     expect(frames).toHaveLength(1);
@@ -118,7 +119,7 @@ describe('Room: chat, sending', () => {
 
   it('a private message is addressed to its recipient with no list of recipients, and lands in the conversation with them', async () => {
     await mountRoom();
-    openChat();
+    await openChat();
     const u = user();
     await u.selectOptions(screen.getByRole('combobox', { name: 'Start a private conversation' }), OTHER_PEER);
     await send(u, 'psst');
@@ -136,7 +137,7 @@ describe('Room: chat, sending', () => {
   it('a relay the server refuses leaves the message in the list marked as not delivered, with the reason', async () => {
     relayAnswer = 'refuse';
     await mountRoom();
-    openChat();
+    await openChat();
     await send(user(), 'anyone there?');
     expect(within(screen.getByRole('log')).getByText('Not delivered')).toBeTruthy();
     expect(document.querySelector('.ae-chat__composer [role="alert"]')?.textContent).toBe('The message was not delivered to anybody');
@@ -151,7 +152,7 @@ describe('Room: chat, sending', () => {
     await act(async () => {
       await settle(100);
     });
-    openChat();
+    await openChat();
     await send(user(), 'note');
     expect(relays()).toEqual([]);
     expect(chatStore.getState().messages).toHaveLength(1);
@@ -163,7 +164,7 @@ describe('Room: chat, receiving', () => {
     await mountRoom();
     await incoming({ body: { msgId: MSG, text: 'hi from **bold**', kind: 'text', private: false } });
     expect(toastQueue.getSnapshot().map((t) => t.message)).toEqual(['Bo: hi from **bold**']);
-    openChat();
+    await openChat();
     const log = screen.getByRole('log');
     expect(within(log).getByText('Bo')).toBeTruthy();
     expect(log.querySelector('strong')?.textContent).toBe('bold');
@@ -172,7 +173,7 @@ describe('Room: chat, receiving', () => {
 
   it('a private relayed message opens its own conversation and counts as unread there', async () => {
     await mountRoom();
-    openChat();
+    await openChat();
     await incoming({ body: { msgId: MSG, text: 'just you', kind: 'text', private: true } }, { targetPeerId: SELF_PEER });
     expect(within(screen.getByRole('log')).queryByText('just you')).toBeNull();
     const conversation = within(screen.getByRole('navigation', { name: 'Conversations' })).getByRole('button', { name: /Bo/ });
@@ -183,7 +184,7 @@ describe('Room: chat, receiving', () => {
 
   it('hostile text in a relayed message is rendered inert', async () => {
     await mountRoom();
-    openChat();
+    await openChat();
     await incoming({ body: { msgId: MSG, text: '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script> [a](javascript:window.__xss=3)', kind: 'text', private: false } });
     const log = screen.getByRole('log');
     expect(log.querySelector('img, script, a[href^="javascript"]')).toBeNull();
@@ -208,7 +209,7 @@ describe('Room: chat with #clavis', () => {
 
   it('the relayed body leaves sealed, bound to its frame: the text is not on the wire', async () => {
     await mountWithKey();
-    openChat();
+    await openChat();
     await send(user(), 'a secret');
     await vi.waitFor(() => {
       expect(relays()).toHaveLength(1);
@@ -223,7 +224,7 @@ describe('Room: chat with #clavis', () => {
 
   it('a sealed relayed message is opened and shown', async () => {
     await mountWithKey();
-    openChat();
+    await openChat();
     const key = await ClavisKey.derive(parseClavisValue(KEY) as Uint8Array, ROOM);
     const sealed = (await createSealingRelayCodec(key).wrap?.({ id: REQ, type: 'chat.relay', payload: { body: { msgId: MSG, text: 'opened', kind: 'text', private: false } }, timestamp: 1 } as never)) as unknown as { payload: Record<string, unknown> };
     await incoming(sealed.payload, { id: REQ });

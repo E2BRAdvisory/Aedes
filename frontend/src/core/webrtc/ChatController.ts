@@ -20,7 +20,7 @@ import type { EventBus } from '../events/EventBus';
 import { uuidV7 } from '../signaling/codec';
 import { normalizeText } from '../signaling/normalize';
 import { codePointLength } from '../signaling/payloads';
-import { ChatRecipientsMax, ChatTextMaxLen, type ChatBody } from '../signaling/protocol.gen';
+import { ChatEmojiMaxLen, ChatRecipientsMax, ChatTextMaxLen, type ChatBody } from '../signaling/protocol.gen';
 import type { SignalingClient } from '../signaling/SignalingClient';
 import type { CollabMessage, DataChannelMux } from './DataChannelMux';
 
@@ -29,12 +29,14 @@ export interface ChatEnv {
   selfId(): string | null;
   /** The OTHER participants of the room. */
   peers(): readonly string[];
+  /** What the store knows of a message (author and conversation: `all`, `ai` or the peer id of a private one); `null` when unknown. */
+  message(msgId: string): { from: string; conversation: string; deleted: boolean } | null;
 }
 
 export interface ChatOptions {
   bus: EventBus;
   mux: Pick<DataChannelMux, 'on' | 'send' | 'fallbackActive' | 'isOpen'>;
-  client: Pick<SignalingClient, 'request'>;
+  client: Pick<SignalingClient, 'request' | 'send'>;
   env: ChatEnv;
   now?: () => number;
   /** Test seam: the id of the next message. */
@@ -59,6 +61,11 @@ export type ChatSendResult =
       missed: string[];
     }
   | { ok: false; code: ChatSendFailure; msgId?: string };
+
+export type ChatActionFailure = 'not_in_room' | 'not_found' | 'not_own' | 'deleted' | 'empty' | 'too_long' | 'invalid' | 'not_sent';
+
+/** Edit, delete, reaction and room emoji: the local change is applied at once; `missed` are the recipients whose channel was not open. */
+export type ChatActionResult = { ok: true; missed: string[] } | { ok: false; code: ChatActionFailure };
 
 function randomBytes10(): Uint8Array {
   return globalThis.crypto.getRandomValues(new Uint8Array(10));
@@ -154,6 +161,86 @@ export class ChatController {
       return { ok: false, code: 'undelivered', msgId };
     }
     return { ok: true, msgId, missed };
+  }
+
+  /**
+   * Replaces the text of an OWN message. Authorship is read from the store through `env.message`; a receiver checks it again against the
+   * owner of the channel. There is no server relay for these frames (02 section 7.2.1): a peer whose collab channel is not open misses them.
+   */
+  edit(msgId: string, text: string): Promise<ChatActionResult> {
+    const known = this.own(msgId);
+    if (!('m' in known)) return Promise.resolve(known);
+    const clean = normalizeText(text, { min: 1, max: ChatTextMaxLen, multiline: true });
+    if (clean === null) {
+      if (text.trim() === '') return Promise.resolve({ ok: false, code: 'empty' });
+      return Promise.resolve({ ok: false, code: codePointLength(text) > ChatTextMaxLen ? 'too_long' : 'invalid' });
+    }
+    this.o.bus.emit('chat.edited', { msgId, text: clean });
+    return this.fanOut(known.audience, { t: 'chat.edit', msgId, text: clean });
+  }
+
+  /** Deletes an OWN message (every copy becomes a tombstone). */
+  remove(msgId: string): Promise<ChatActionResult> {
+    const known = this.own(msgId);
+    if (!('m' in known)) return Promise.resolve(known);
+    this.o.bus.emit('chat.removed', { msgId });
+    return this.fanOut(known.audience, { t: 'chat.delete', msgId });
+  }
+
+  /** Adds or removes the reaction of the local user (idempotent: the same call twice leaves the same state, on every receiver). */
+  react(msgId: string, emoji: string, op: 'add' | 'remove'): Promise<ChatActionResult> {
+    const self = this.o.env.selfId();
+    if (this.disposed || self === null) return Promise.resolve({ ok: false, code: 'not_in_room' });
+    const m = this.o.env.message(msgId);
+    if (m === null || m.conversation === 'ai') return Promise.resolve({ ok: false, code: 'not_found' });
+    if (m.deleted) return Promise.resolve({ ok: false, code: 'deleted' });
+    const clean = normalizeText(emoji, { min: 1, max: ChatEmojiMaxLen });
+    if (clean === null) return Promise.resolve({ ok: false, code: 'invalid' });
+    this.o.bus.emit('chat.reacted', { msgId, emoji: clean, op });
+    return this.fanOut(this.audience(m.conversation), { t: 'chat.reaction', msgId, emoji: clean, op });
+  }
+
+  /** A floating reaction for the whole room. The server pushes it back to everybody (the sender included), so nothing is shown from here. */
+  roomEmoji(emoji: string): ChatActionResult {
+    if (this.disposed || this.o.env.selfId() === null) return { ok: false, code: 'not_in_room' };
+    const clean = normalizeText(emoji, { min: 1, max: ChatEmojiMaxLen });
+    if (clean === null) return { ok: false, code: 'invalid' };
+    return this.o.client.send('chat.room_emoji', { emoji: clean }) ? { ok: true, missed: [] } : { ok: false, code: 'not_sent' };
+  }
+
+  private audience(conversation: string): string[] {
+    const self = this.o.env.selfId();
+    const everyone = this.o.env.peers().filter((id) => id !== self);
+    if (conversation === 'all') return everyone;
+    return everyone.includes(conversation) ? [conversation] : [];
+  }
+
+  private own(msgId: string): { ok: false; code: ChatActionFailure } | { m: true; audience: string[] } {
+    const self = this.o.env.selfId();
+    if (this.disposed || self === null) return { ok: false, code: 'not_in_room' };
+    const m = this.o.env.message(msgId);
+    if (m === null || m.conversation === 'ai') return { ok: false, code: 'not_found' };
+    if (m.from !== self) return { ok: false, code: 'not_own' };
+    if (m.deleted) return { ok: false, code: 'deleted' };
+    return { m: true, audience: this.audience(m.conversation) };
+  }
+
+  private async fanOut(audience: string[], msg: CollabMessage): Promise<ChatActionResult> {
+    const missed: string[] = [];
+    await Promise.all(
+      audience.map(async (peerId) => {
+        if (this.o.mux.fallbackActive(peerId) || !this.o.mux.isOpen(peerId)) {
+          missed.push(peerId);
+          return;
+        }
+        try {
+          await this.o.mux.send(peerId, msg);
+        } catch {
+          missed.push(peerId);
+        }
+      }),
+    );
+    return { ok: true, missed };
   }
 
   private async relayTo(body: ChatBody, target?: string, recipients?: string[]): Promise<boolean> {

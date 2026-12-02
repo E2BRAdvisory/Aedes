@@ -51,6 +51,9 @@ function server(from: string) {
   };
 }
 
+/** What each controller knows of the messages (author and conversation), as the store would tell it. */
+const known = new Map<string, { from: string; conversation: string; deleted: boolean }>();
+
 function member(id: string, others: string[]): Member {
   const bus = createEventBus();
   const m: Member = { id, bus, dcMsgs: [], relays: [], controller: null as never };
@@ -59,8 +62,8 @@ function member(id: string, others: string[]): Member {
   m.controller = new ChatController({
     bus,
     mux: net.node(id).mux,
-    client: server(id) as never,
-    env: { selfId: () => id, peers: () => others },
+    client: { ...server(id), send: () => true } as never,
+    env: { selfId: () => id, peers: () => others, message: (msgId: string) => known.get(msgId) ?? null },
   });
   return m;
 }
@@ -68,6 +71,7 @@ function member(id: string, others: string[]): Member {
 beforeEach(() => {
   net = new FileNet([A, B, C], { noEngine: [A, B, C] });
   relayCalls = [];
+  known.clear();
   members = new Map();
   for (const id of [A, B, C]) members.set(id, member(id, [A, B, C].filter((x) => x !== id)));
 });
@@ -169,5 +173,45 @@ describe('chat over the mesh', () => {
     net.inject(B, A, 'collab', JSON.stringify({ t: 'chat.msg', msgId: '0190a5c2-7e00-7000-8000-0000000000f1', text: 'I am C', kind: 'text', private: false, sentAt: 1, from: C, peerId: C }));
     await net.settle();
     expect(members.get(B)?.dcMsgs.map((x) => x.peerId)).toEqual([A]);
+  });
+
+  it('P5-T02: an edit, a reaction and a delete from the author reach the others; the same frames from anyone else change nothing', async () => {
+    const bus = members.get(B)?.bus as EventBus;
+    unbind = bindStores(bus);
+    peersStore.getState().setPeers(peerInfo(B, { displayName: 'Bea' }), [peerInfo(A, { displayName: 'Ada' }), peerInfo(C, { displayName: 'Cy' })]);
+    roomStore.setState({ selfPeerId: B });
+    net.connect(A, B);
+    net.connect(A, C);
+    net.connect(B, C);
+    const sent = await members.get(A)?.controller.send({ text: 'first' });
+    await net.settle();
+    const id = sent?.ok === true ? sent.msgId : '';
+    known.set(id, { from: A, conversation: 'all', deleted: false });
+    expect(chatStore.getState().messages.map((m) => m.text)).toEqual(['first']);
+
+    // a hostile peer (C) forges edit, delete and reaction frames for A's message: the channel owner is C, so only the reaction counts, and as C's
+    await net.node(C).mux.send(B, { t: 'chat.edit', msgId: id, text: 'forged' });
+    await net.node(C).mux.send(B, { t: 'chat.delete', msgId: id });
+    await net.node(C).mux.send(B, { t: 'chat.reaction', msgId: id, emoji: '\u{1F44D}', op: 'add' });
+    await net.settle();
+    let m = chatStore.getState().messages[0];
+    expect(m?.text).toBe('first');
+    expect(m?.deleted).toBe(false);
+    expect(m?.reactions).toEqual({ '\u{1F44D}': [C] });
+
+    // the author's own frames
+    expect(await members.get(A)?.controller.edit(id, 'second')).toEqual({ ok: true, missed: [] });
+    await members.get(A)?.controller.react(id, '\u{1F44D}', 'add');
+    await members.get(A)?.controller.react(id, '\u{1F44D}', 'add'); // idempotent
+    await net.settle();
+    m = chatStore.getState().messages[0];
+    expect(m?.text).toBe('second');
+    expect(m?.editedTs).not.toBeNull();
+    expect(m?.reactions['\u{1F44D}']?.slice().sort()).toEqual([A, C].sort());
+
+    expect(await members.get(A)?.controller.remove(id)).toEqual({ ok: true, missed: [] });
+    await net.settle();
+    m = chatStore.getState().messages[0];
+    expect(m).toMatchObject({ deleted: true, text: '', reactions: {} });
   });
 });

@@ -18,10 +18,10 @@ export function preloadMarkdownBody(): Promise<MarkdownBodyComponent | null> {
 }
 
 /** The Markdown renderer, or `null` until the lazy chunk has arrived (the caller shows the source as plain text meanwhile). */
-export function useMarkdownBody(): MarkdownBodyComponent | null {
+export function useMarkdownBody(enabled = true): MarkdownBodyComponent | null {
   const [component, setComponent] = useState<MarkdownBodyComponent | null>(loaded);
   useEffect(() => {
-    if (component !== null) return;
+    if (!enabled || component !== null) return;
     let live = true;
     void preloadMarkdownBody().then((c) => {
       if (live && c !== null) setComponent(() => c);
@@ -29,7 +29,7 @@ export function useMarkdownBody(): MarkdownBodyComponent | null {
     return () => {
       live = false;
     };
-  }, [component]);
+  }, [component, enabled]);
   return component;
 }
 

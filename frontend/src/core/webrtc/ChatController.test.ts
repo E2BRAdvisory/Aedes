@@ -69,7 +69,12 @@ function rig(peers: string[] = [BOB, CARA], open: string[] = peers) {
   const sent = record('chat.sent');
   const failed = record('chat.failed');
   const relays: Relay[] = [];
-  const env = { self: SELF as string | null, peers };
+  const env = { self: SELF as string | null, peers, messages: new Map<string, { from: string; conversation: string; deleted: boolean }>() };
+  const events: { type: string; payload: unknown }[] = [];
+  const sendEvent = vi.fn((type: string, payload: unknown) => {
+    events.push({ type, payload });
+    return true;
+  });
   const answer: { value: () => Promise<unknown> } = { value: () => Promise.resolve({ kind: 'ack', result: { delivered: 1 } }) };
   const request = vi.fn((type: string, payload: Relay['payload'], options: Relay['options'] = {}) => {
     if (type === 'chat.relay') relays.push({ payload, options });
@@ -78,12 +83,12 @@ function rig(peers: string[] = [BOB, CARA], open: string[] = peers) {
   const controller = new ChatController({
     bus,
     mux: mux as never,
-    client: { request } as never,
-    env: { selfId: () => env.self, peers: () => env.peers },
+    client: { request, send: sendEvent } as never,
+    env: { selfId: () => env.self, peers: () => env.peers, message: (id: string) => env.messages.get(id) ?? null },
     now: () => 1_700_000_000_000,
     newMsgId: () => MSG,
   });
-  return { bus, mux, controller, sent, failed, relays, request, env, answer, record };
+  return { bus, mux, controller, sent, failed, relays, request, env, answer, record, events, sendEvent };
 }
 
 const ok = (r: ChatSendResult) => {
@@ -325,5 +330,104 @@ describe('ChatController: inbound', () => {
     r.mux.deliver('chat.msg', BOB, { msgId: MSG, text: 'late', kind: 'text', private: false, sentAt: 1 });
     expect(msgs).toEqual([]);
     expect(await r.controller.send({ text: 'x' })).toEqual({ ok: false, code: 'not_in_room' });
+  });
+});
+
+describe('ChatController: edit, delete, reactions, room emoji (P5-T02)', () => {
+  const OWN = '0190a5c2-7e00-7000-8000-0000000000b1';
+  const THEIRS = '0190a5c2-7e00-7000-8000-0000000000b2';
+  const PRIV = '0190a5c2-7e00-7000-8000-0000000000b3';
+  const seed = (r: ReturnType<typeof rig>) => {
+    r.env.messages.set(OWN, { from: SELF, conversation: 'all', deleted: false });
+    r.env.messages.set(THEIRS, { from: BOB, conversation: 'all', deleted: false });
+    r.env.messages.set(PRIV, { from: SELF, conversation: BOB, deleted: false });
+  };
+
+  it('edits an own message: local event first, then the open channels of the room', async () => {
+    const r = rig();
+    seed(r);
+    const edited = r.record('chat.edited');
+    expect(await r.controller.edit(OWN, '  better  ')).toEqual({ ok: true, missed: [] });
+    expect(edited).toEqual([{ msgId: OWN, text: 'better' }]);
+    expect(r.mux.sent.map((s) => [s.peerId, s.msg])).toEqual([
+      [BOB, { t: 'chat.edit', msgId: OWN, text: 'better' }],
+      [CARA, { t: 'chat.edit', msgId: OWN, text: 'better' }],
+    ]);
+  });
+
+  it('never edits or deletes the message of another peer, nor a deleted or unknown one', async () => {
+    const r = rig();
+    seed(r);
+    r.env.messages.set('gone', { from: SELF, conversation: 'all', deleted: true });
+    const edited = r.record('chat.edited');
+    const removed = r.record('chat.removed');
+    expect(await r.controller.edit(THEIRS, 'mine now')).toEqual({ ok: false, code: 'not_own' });
+    expect(await r.controller.remove(THEIRS)).toEqual({ ok: false, code: 'not_own' });
+    expect(await r.controller.edit('gone', 'x')).toEqual({ ok: false, code: 'deleted' });
+    expect(await r.controller.remove('nope')).toEqual({ ok: false, code: 'not_found' });
+    expect(edited).toEqual([]);
+    expect(removed).toEqual([]);
+    expect(r.mux.sent).toEqual([]);
+  });
+
+  it('refuses an empty or over-long edit before anything changes', async () => {
+    const r = rig();
+    seed(r);
+    expect(await r.controller.edit(OWN, '   ')).toEqual({ ok: false, code: 'empty' });
+    expect(await r.controller.edit(OWN, 'x'.repeat(ChatTextMaxLen + 1))).toEqual({ ok: false, code: 'too_long' });
+    expect(r.mux.sent).toEqual([]);
+  });
+
+  it('a private message edit or delete goes only to its recipient', async () => {
+    const r = rig();
+    seed(r);
+    await r.controller.edit(PRIV, 'psst');
+    await r.controller.remove(PRIV);
+    expect(r.mux.sent.map((s) => [s.peerId, s.msg['t']])).toEqual([
+      [BOB, 'chat.edit'],
+      [BOB, 'chat.delete'],
+    ]);
+  });
+
+  it('lists the peers whose channel is not open instead of pretending', async () => {
+    const r = rig([BOB, CARA], [BOB]);
+    seed(r);
+    const removed = r.record('chat.removed');
+    expect(await r.controller.remove(OWN)).toEqual({ ok: true, missed: [CARA] });
+    expect(removed).toEqual([{ msgId: OWN }]);
+  });
+
+  it('reactions: any visible message, normalised emoji, add and remove frames', async () => {
+    const r = rig();
+    seed(r);
+    const reacted = r.record('chat.reacted');
+    await r.controller.react(THEIRS, '\u{1F44D}', 'add');
+    await r.controller.react(THEIRS, '\u{1F44D}', 'remove');
+    expect(reacted.map((e) => e.op)).toEqual(['add', 'remove']);
+    expect(r.mux.sent.filter((s) => s.peerId === CARA).map((s) => s.msg)).toEqual([
+      { t: 'chat.reaction', msgId: THEIRS, emoji: '\u{1F44D}', op: 'add' },
+      { t: 'chat.reaction', msgId: THEIRS, emoji: '\u{1F44D}', op: 'remove' },
+    ]);
+    expect(await r.controller.react('nope', '\u{1F44D}', 'add')).toEqual({ ok: false, code: 'not_found' });
+    expect(await r.controller.react(THEIRS, '', 'add')).toEqual({ ok: false, code: 'invalid' });
+  });
+
+  it('a room emoji is one event to the server and nothing local', () => {
+    const r = rig();
+    expect(r.controller.roomEmoji('\u{1F389}')).toEqual({ ok: true, missed: [] });
+    expect(r.events).toEqual([{ type: 'chat.room_emoji', payload: { emoji: '\u{1F389}' } }]);
+    r.sendEvent.mockReturnValueOnce(false);
+    expect(r.controller.roomEmoji('\u{1F389}')).toEqual({ ok: false, code: 'not_sent' });
+    r.env.self = null;
+    expect(r.controller.roomEmoji('\u{1F389}')).toEqual({ ok: false, code: 'not_in_room' });
+  });
+
+  it('after dispose every action is refused', async () => {
+    const r = rig();
+    seed(r);
+    r.controller.dispose();
+    expect(await r.controller.edit(OWN, 'x')).toEqual({ ok: false, code: 'not_in_room' });
+    expect(await r.controller.react(THEIRS, '\u{1F44D}', 'add')).toEqual({ ok: false, code: 'not_in_room' });
+    expect(r.controller.roomEmoji('\u{1F389}')).toEqual({ ok: false, code: 'not_in_room' });
   });
 });

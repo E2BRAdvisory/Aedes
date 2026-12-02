@@ -266,6 +266,23 @@ describe('chat', () => {
     expect(chatStore.getState().messages.find((x) => x.id === 'theirs')).toMatchObject({ text: 'fixed', reactions: { '\u{1F44D}': ['p2'] } });
   });
 
+  it('P5-T02: own edit, delete and reaction land under the local peer id; a room emoji becomes a burst with the server sender', () => {
+    bus.emit('chat.sent', { msg: m('mine') });
+    bus.emit('chat.edited', { msgId: 'mine', text: 'changed' });
+    bus.emit('chat.reacted', { msgId: 'mine', emoji: '\u{1F44D}', op: 'add' });
+    bus.emit('chat.reacted', { msgId: 'mine', emoji: '\u{1F44D}', op: 'add' });
+    expect(chatStore.getState().messages[0]).toMatchObject({ text: 'changed', reactions: { '\u{1F44D}': ['me'] } });
+    bus.emit('chat.reacted', { msgId: 'mine', emoji: '\u{1F44D}', op: 'remove' });
+    expect(chatStore.getState().messages[0]?.reactions).toEqual({});
+    bus.emit('chat.removed', { msgId: 'mine' });
+    expect(chatStore.getState().messages[0]).toMatchObject({ deleted: true, text: '' });
+
+    bus.emit('chat.room_emoji', srv('chat.room_emoji', { emoji: '\u{1F389}' }, { senderId: 'p1' }));
+    bus.emit('chat.room_emoji', srv('chat.room_emoji', { emoji: '\u{1F389}' })); // no sender: dropped
+    bus.emit('chat.room_emoji', srv('chat.room_emoji', { emoji: 'plain text' }, { senderId: 'p1' })); // not an emoji: dropped
+    expect(chatStore.getState().bursts.map((b) => [b.emoji, b.from])).toEqual([['\u{1F389}', 'p1']]);
+  });
+
   it('keeps the name the peers list had when the message arrived, from the list and never from the payload', () => {
     bus.emit('dc.chat.msg', { peerId: 'p1', msg: m('a', { fromName: 'Mallory', name: 'Mallory' }), encrypted: false });
     bus.emit('chat.relay', srv('chat.relay', { body: { msgId: 'b', text: 'b', kind: 'text', private: false } }, { senderId: 'p1' }));

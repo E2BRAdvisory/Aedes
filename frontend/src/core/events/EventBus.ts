@@ -111,6 +111,10 @@ export interface LocalEvents {
   'chat.sent': { msg: DCChatMsg; to?: string };
   /** P5-T01: a message of the local user that no path (DataChannel or relay) accepted. */
   'chat.failed': { msgId: string };
+  /** P5-T02: the local user edited / deleted one of their own messages, or added / removed a reaction (applied to the store with the local peer id). */
+  'chat.edited': { msgId: string; text: string };
+  'chat.removed': { msgId: string };
+  'chat.reacted': { msgId: string; emoji: string; op: 'add' | 'remove' };
 
   'transfer.progress': {
     transferId: string;

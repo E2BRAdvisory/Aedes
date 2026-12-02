@@ -1,5 +1,6 @@
 import { memo } from 'react';
 
+import { useButtonFlag } from '../../../app/features';
 import { useMarkdownBody } from './useMarkdownBody';
 
 export interface MessageBodyProps {
@@ -10,11 +11,13 @@ export interface MessageBodyProps {
 /**
  * The body of one chat message. The Markdown pipeline (`react-markdown`, `remark-gfm`, `rehype-sanitize`, see `MarkdownBody`) is a lazy
  * chunk, loaded when the first message is shown; until it arrives the source is shown as plain text (React text, never markup), and
- * then it is replaced by the rendered message. Memoised on the text.
+ * then it is replaced by the rendered message. When the operator switched `chat.markdown` off the message stays plain text for good
+ * (the chunk is not even loaded). Memoised on the text.
  */
 export const MessageBody = memo(function MessageBody({ text }: MessageBodyProps) {
-  const Markdown = useMarkdownBody();
-  if (Markdown === null) {
+  const markdown = useButtonFlag('chat', 'markdown');
+  const Markdown = useMarkdownBody(markdown);
+  if (!markdown || Markdown === null) {
     return (
       <div className="ae-chat__markdown ae-chat__markdown--plain" dir="auto">
         {text}

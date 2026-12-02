@@ -38,6 +38,7 @@ import { DEFAULT_FILE_MAX_BYTES, FileTransfer, type AcceptResult, type FileTrans
 import { DataChannelMux } from '../core/webrtc/DataChannelMux'; // P5-T04, P4-T19
 import type { SignalingClient as FileSignalingClient } from '../core/signaling/SignalingClient'; // P5-T04
 import { transferStore } from '../store/transferStore'; // P5-T04
+import { chatStore } from '../store/chatStore'; // P5-T02
 import { peersStore } from '../store/peersStore'; // P5-T04
 import type { EditorSession, EditorSessionOptions, EditorSignals } from '../core/collab/yjs/EditorSession';
 import { isSafeHttpsUrl, isSafeMediaUrl } from '../core/signaling/safeUrl';
@@ -85,7 +86,7 @@ import { VOICE_GROUPS, VOICE_LANGUAGES, VoiceCommandController, voiceLangOfTag, 
 import { WhisperEngine, createWhisperTranscriber, type WhisperEngineOptions } from '../core/speech/whisper'; // P5-T15
 import type { CaptionEngine, Features } from '../core/signaling/protocol.gen'; // P5-T13
 import type { SessionClock } from '../core/webrtc/PeerSession'; // P5-T13
-import { ChatController, type ChatSendInput, type ChatSendResult } from '../core/webrtc/ChatController'; // P5-T01
+import { ChatController, type ChatActionResult, type ChatSendInput, type ChatSendResult } from '../core/webrtc/ChatController'; // P5-T01
 import type { SignalingClient as ChatSignalingClient } from '../core/signaling/SignalingClient'; // P5-T01
 import { PollsController, type PollCreateOutcome, type PollDraft, type PollOutcome } from '../core/collab/polls/session'; // P5-T10
 import { analyzePollDraft, pollLimitsOf, type DraftAnalysis, type OptionAnalysis, type PollLimits } from '../core/collab/polls/rules'; // P5-T10
@@ -3444,7 +3445,7 @@ export function buildGeo(wiring: GeoWiring): GeoHandle {
 
 // ---- P5-T01: chat core (DataChannel chat, private messages, relay fallback; the panel is features/tabularium/chat) ----------------
 
-export type { ChatSendFailure, ChatSendInput, ChatSendResult } from '../core/webrtc/ChatController';
+export type { ChatActionFailure, ChatActionResult, ChatSendFailure, ChatSendInput, ChatSendResult } from '../core/webrtc/ChatController';
 
 /**
  * What the chat panel needs. The default is inert (every send is refused with `not_in_room`); `buildChat` + `setChat` make it real
@@ -3456,9 +3457,24 @@ export interface ChatApi {
   readonly active: boolean;
   /** Sends a message to the room, or to one participant when `to` is set. Never rejects. */
   readonly send: (input: ChatSendInput) => Promise<ChatSendResult>;
+  /** P5-T02: own messages only (the controller reads the author from the store). Never reject. */
+  readonly edit: (msgId: string, text: string) => Promise<ChatActionResult>;
+  readonly remove: (msgId: string) => Promise<ChatActionResult>;
+  /** Idempotent per (owner, message, emoji). */
+  readonly react: (msgId: string, emoji: string, op: 'add' | 'remove') => Promise<ChatActionResult>;
+  /** A floating reaction for the room. */
+  readonly roomEmoji: (emoji: string) => ChatActionResult;
 }
 
-const INERT_CHAT: ChatApi = { active: false, send: () => Promise.resolve({ ok: false, code: 'not_in_room' }) };
+const NOT_IN_ROOM: ChatActionResult = { ok: false, code: 'not_in_room' };
+const INERT_CHAT: ChatApi = {
+  active: false,
+  send: () => Promise.resolve({ ok: false, code: 'not_in_room' }),
+  edit: () => Promise.resolve(NOT_IN_ROOM),
+  remove: () => Promise.resolve(NOT_IN_ROOM),
+  react: () => Promise.resolve(NOT_IN_ROOM),
+  roomEmoji: () => NOT_IN_ROOM,
+};
 let chatApi: ChatApi = INERT_CHAT;
 const chatListeners = new Set<() => void>();
 
@@ -3486,7 +3502,7 @@ export interface ChatWiring {
   bus: EventBus;
   mux: Pick<DataChannelMux, 'on' | 'send' | 'fallbackActive' | 'isOpen'>;
   /** The signaling client: `chat.relay` goes through its relay codec, which seals the body when the room has a `#clavis`. */
-  client: Pick<ChatSignalingClient, 'request'>;
+  client: Pick<ChatSignalingClient, 'request' | 'send'>;
   /** Test seams. */
   now?: () => number;
   newMsgId?: (now: number) => string;
@@ -3507,13 +3523,24 @@ export function buildChat(wiring: ChatWiring): ChatHandle {
     env: {
       selfId: () => roomStore.getState().selfPeerId,
       peers: () => [...peersStore.getState().peers.keys()],
+      message: (msgId) => {
+        const m = chatStore.getState().messages.find((x) => x.id === msgId);
+        return m === undefined ? null : { from: m.from, conversation: m.conversation, deleted: m.deleted };
+      },
     },
   };
   if (wiring.now) options.now = wiring.now;
   if (wiring.newMsgId) options.newMsgId = wiring.newMsgId;
   const controller = new ChatController(options);
   return {
-    api: { active: true, send: (input) => controller.send(input) },
+    api: {
+      active: true,
+      send: (input) => controller.send(input),
+      edit: (msgId, text) => controller.edit(msgId, text),
+      remove: (msgId) => controller.remove(msgId),
+      react: (msgId, emoji, op) => controller.react(msgId, emoji, op),
+      roomEmoji: (emoji) => controller.roomEmoji(emoji),
+    },
     dispose: () => {
       controller.dispose();
     },

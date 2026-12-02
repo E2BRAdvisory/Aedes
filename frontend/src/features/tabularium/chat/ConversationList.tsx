@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
+import { useButtonFlag } from '../../../app/features';
 import { useI18n } from '../../../i18n/react';
 import { CONVERSATION_AI, CONVERSATION_ALL, selectConversationIds, useChatStore } from '../../../store/chatStore';
 import { usePeersStore } from '../../../store/peersStore';
@@ -23,6 +24,7 @@ export interface ConversationListProps {
  */
 export function ConversationList({ active, onSelect }: ConversationListProps) {
   const { t } = useI18n();
+  const canStartPrivate = useButtonFlag('chat', 'private');
   const withMessages = useChatStore(useShallow(selectConversationIds));
   // "id NUL name" strings: compared by value, so the audio-level updates of the peers never re-render the list
   const peerKeys = usePeersStore(useShallow((s) => [...s.peers.values()].map((p) => `${p.peerId}${SEP}${p.name}`)));
@@ -49,7 +51,7 @@ export function ConversationList({ active, onSelect }: ConversationListProps) {
           </li>
         ))}
       </ul>
-      {fresh.length > 0 && (
+      {canStartPrivate && fresh.length > 0 && (
         <Select
           value=""
           onValueChange={(peerId) => {

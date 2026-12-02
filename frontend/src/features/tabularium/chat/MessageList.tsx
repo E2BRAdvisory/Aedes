@@ -6,7 +6,9 @@ import { Button } from '../../../ui/Button';
 import { ArrowRightIcon, CircleAlertIcon } from '../../../ui/icons';
 import { cx } from '../../../ui/internal/cx';
 import { MessageBody } from './MessageBody';
+import { EditBox, MessageMenu } from './MessageMenu';
 import { usePeerName, useSelfId } from './names';
+import { Reactions } from './Reactions';
 
 /** Messages rendered at first; older ones come with "Show earlier messages" (the store keeps up to 2000, each is a Markdown tree). */
 export const MESSAGES_PAGE = 200;
@@ -116,6 +118,7 @@ const MessageItem = memo(function MessageItem({ message: m }: { message: ChatMes
   const live = usePeerName(m.from);
   const author = own ? t('You', { ns: 'labels' }) : (live ?? t('Former participant', { ns: 'labels' }));
   const isPrivate = m.conversation !== 'all' && m.conversation !== 'ai';
+  const [editing, setEditing] = useState(false);
   return (
     <li className={cx('ae-chat__message', own && 'is-own')} data-own={own ? '' : undefined} data-private={isPrivate ? '' : undefined} data-failed={m.failed === true ? '' : undefined} data-kind={m.kind}>
       <div className="ae-chat__meta">
@@ -124,12 +127,16 @@ const MessageItem = memo(function MessageItem({ message: m }: { message: ChatMes
           {timeLabel(m.ts, language)}
         </time>
         {m.editedTs !== null && !m.deleted && <span className="ae-chat__flag">{t('(edited)', { ns: 'labels' })}</span>}
+        <MessageMenu message={m} own={own} onEdit={() => { setEditing(true); }} />
       </div>
       {m.deleted ? (
         <p className="ae-chat__tombstone">{t('This message was deleted.', { ns: 'labels' })}</p>
+      ) : editing && own ? (
+        <EditBox message={m} onDone={() => { setEditing(false); }} />
       ) : (
         <MessageBody text={m.text} />
       )}
+      <Reactions message={m} />
       {m.failed === true && (
         <p className="ae-chat__failed" role="status">
           <CircleAlertIcon size={14} aria-hidden="true" /> {t('Not delivered', { ns: 'labels' })}
