@@ -13,8 +13,8 @@ shutdown) and the room features, with an accessibility scan. The server did not 
 
 ### Added
 - Web app, languages: English plus 26 translations (ar, bn, de, es, fa, fr, hi, hu, id, it, ja, ko, mr, pl, pt, ru, sr, sw, ta, te,
-  th, tr, uk, ur, vi, zh), loaded lazily per language and namespace, so the initial bundle is unchanged (+490 B for the `tNode`
-  helper). The binary grows by about 5.6 MiB because the language files are embedded. Arabic, Persian and Urdu are right-to-left and
+  th, tr, uk, ur, vi, zh), loaded lazily per language and namespace, so the translations do not grow the initial bundle (+490 B for
+  the `tNode` helper; the media controls of P5-T19 add about 6 KB, `app.js` 541 KB raw / 140 KB brotli). The binary grows by about 5.6 MiB because the language files are embedded. Arabic, Persian and Urdu are right-to-left and
   follow the document direction through logical CSS properties. A visitor can override the language per browser (Settings, Languages
   tab). Plural strings carry the `Intl.PluralRules` categories of each language, and sentences built from pieces became whole keys;
   `tNode` places a rendered element inside a translated sentence so each language orders the words itself. Regional variants map to
