@@ -10,7 +10,7 @@
  *
  * Never in a room: the room routes (`/join`, the prejoin and the room itself, breakout rooms included) are where people type their own words, and a
  * machine translation of live chat, names and shared text is not something to do behind their back. `TelemetryHost` does not mount the widget there
- * and calls `stopGoogleFallback` when the visitor walks into a room with it running; the room's own user text also carries `translate="no"`.
+ * and calls `stopGoogleFallback` when the visitor walks into a room with it running or still loading (a start that has not heard from the script yet is cancelled); the room's own user text also carries `translate="no"`.
  *
  * The page language selector is the one choice the visitor already has; this adds none of its own UI.
  */
@@ -60,7 +60,11 @@ export interface StartOptions {
   comboTimeoutMs?: number;
 }
 
-/** Called by the app once the brand is known. Resolves with what happened; never rejects. Idempotent: a second call is `skipped`. */
+/** The start in flight or running; `stopGoogleFallback` cancels it, whatever stage it is at. */
+let current: { cancel: () => void } | null = null;
+
+/** Called by the app once the brand is known. Resolves with what happened; never rejects. Idempotent: a second call is `skipped`.
+ * `stopGoogleFallback` before the script has called back cancels the start: nothing is built, the outcome is `skipped`. */
 export function startGoogleFallback(target: string, options: StartOptions = {}): Promise<FallbackOutcome> {
   const doc = options.doc ?? document;
   const win = options.win ?? window;
@@ -73,18 +77,35 @@ export function startGoogleFallback(target: string, options: StartOptions = {}):
     const w = win as unknown as Record<string, unknown>;
     const script = doc.createElement('script');
     let settled = false;
+    let cancelled = false;
+    let stopPicking = (): void => undefined;
     const done = (outcome: FallbackOutcome) => {
       if (settled) return;
       settled = true;
       Reflect.deleteProperty(w, CALLBACK);
       resolve(outcome);
     };
+    const run = {
+      cancel: () => {
+        cancelled = true;
+        stopPicking();
+        if (!settled) {
+          // The script may still arrive (a script that is already loading runs even when its element is gone): it finds a callback that does nothing.
+          script.remove();
+          holder.remove();
+          done('skipped');
+          w[CALLBACK] = (): void => undefined;
+        }
+      },
+    };
+    current = run;
     const fail = () => {
       script.remove();
       holder.remove();
       done('blocked');
     };
     w[CALLBACK] = () => {
+      if (cancelled || settled) return;
       try {
         const api = w['google'] as GoogleTranslateApi | undefined;
         const Element = api?.translate?.TranslateElement;
@@ -93,7 +114,7 @@ export function startGoogleFallback(target: string, options: StartOptions = {}):
           return;
         }
         new Element({ pageLanguage: 'en', includedLanguages: target, autoDisplay: false }, holder.id);
-        chooseLanguage(doc, target, options.comboTimeoutMs ?? 8000);
+        stopPicking = chooseLanguage(doc, target, options.comboTimeoutMs ?? 8000, () => cancelled);
         done('loaded');
       } catch {
         fail();
@@ -109,22 +130,27 @@ export function startGoogleFallback(target: string, options: StartOptions = {}):
 }
 
 /** The widget builds its language list a moment after it starts: wait for the `select` and set the visitor's language on it. */
-function chooseLanguage(doc: Document, target: string, timeoutMs: number): void {
+function chooseLanguage(doc: Document, target: string, timeoutMs: number, cancelled: () => boolean): () => void {
   const pick = (): boolean => {
+    if (cancelled()) return true; // nothing to choose any more: stop waiting
     const combo = doc.querySelector<HTMLSelectElement>('select.goog-te-combo');
     if (combo === null || ![...combo.options].some((o) => o.value === target)) return false;
     combo.value = target;
     combo.dispatchEvent(new Event('change'));
     return true;
   };
-  if (pick()) return;
+  if (pick()) return () => undefined;
   const observer = new MutationObserver(() => {
     if (pick()) observer.disconnect();
   });
   observer.observe(doc.body, { childList: true, subtree: true });
-  setTimeout(() => {
+  const timer = setTimeout(() => {
     observer.disconnect();
   }, timeoutMs);
+  return () => {
+    observer.disconnect();
+    clearTimeout(timer);
+  };
 }
 
 /**
@@ -132,6 +158,13 @@ function chooseLanguage(doc: Document, target: string, timeoutMs: number): void 
  * translates once the combo is reset. Best effort, never throws.
  */
 export function stopGoogleFallback(doc: Document = document): void {
+  const run = current;
+  current = null;
+  try {
+    run?.cancel();
+  } catch {
+    /* nothing to undo */
+  }
   try {
     const combo = doc.querySelector<HTMLSelectElement>('select.goog-te-combo');
     if (combo !== null) {

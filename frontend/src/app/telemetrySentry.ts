@@ -40,13 +40,14 @@ export function buildEvent(thrown: unknown, source: 'error' | 'unhandledrejectio
   const isError = thrown instanceof Error;
   const name = isError ? thrown.name : 'Error';
   const stack = isError ? thrown.stack : undefined;
+  const message = isError ? thrown.message : undefined; // only to cut it out of the stack text: it never goes into the event
   const event: SentryEvent = {
     event_id: crypto.randomUUID().replaceAll('-', ''),
     timestamp: Math.floor(now / 1000),
     platform: 'javascript',
     level: 'error',
     environment: options.environment ?? 'production',
-    exception: { values: [{ type: TYPE.test(name) ? name : 'Error', value: '', stacktrace: { frames: scrubStack(stack) } }] },
+    exception: { values: [{ type: TYPE.test(name) ? name : 'Error', value: '', stacktrace: { frames: scrubStack(stack, message) } }] },
     request: { url: scrubUrl(pageUrl) },
     tags: { source },
   };

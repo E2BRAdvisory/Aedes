@@ -56,12 +56,13 @@ export function Telemetry() {
 
 /**
  * Renders nothing. When the brand asks for the Google Translate fallback and the visitor's language is not shipped, loads the widget
- * (`i18n/googleFallback`) on the entry pages. NOT on a room route (`/join`, `/join/<room>`: prejoin, room, breakout): there the widget is never
- * started, and one started before the visitor walked in is stopped.
+ * (`i18n/googleFallback`) on the entry pages. NOT on a room route (`/join`, `/join/<room>`: prejoin, room, breakout) and NOT on `/activeRooms` (a list of room
+ * names): there the widget is never started, and one started or still loading before the visitor walked in is stopped.
  */
 export function GoogleFallback() {
   const brand = useBrand();
-  const inRoom = useRoute().name === 'join';
+  const page = useRoute().name;
+  const inRoom = page === 'join' || page === 'activeRooms'; // /activeRooms lists room names: no more for Google than a room page
   const mode = brand.translationFallback;
   useEffect(() => {
     if (mode !== 'google') return;

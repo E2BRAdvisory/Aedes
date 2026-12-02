@@ -35,6 +35,14 @@ describe('what an event carries', () => {
     return error;
   }
 
+  it('a message that imitates a frame (several lines) adds no frame to the event', () => {
+    const error = new Error('x\n    at Alice (https://evil.test/secret-room.js:1:1)');
+    error.stack = `Error: ${error.message}\n    at sendMessage (https://aedes.example.org/assets/app-HASH.js:11:22)`;
+    const event = buildEvent(error, 'error', 'https://aedes.example.org/join/room', {});
+    expect(event.exception.values[0].stacktrace.frames).toEqual([{ function: 'sendMessage', filename: 'https://aedes.example.org/assets/app-HASH.js', lineno: 11, colno: 22 }]);
+    expect(JSON.stringify(event)).not.toMatch(/evil|Alice|secret-room/);
+  });
+
   it('has the error class, code locations, the route template and two tags: nothing of the message, the name, the chat or the key', () => {
     const event = buildEvent(hostile(), 'error', 'https://aedes.example.org/join/secret-room?name=Alice#clavis=SECRETKEY', { environment: 'prod', release: '1.2.3' });
     const wire = JSON.stringify(event) + toEnvelope(event);

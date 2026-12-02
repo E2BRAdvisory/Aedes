@@ -647,8 +647,11 @@ http:
     extra_img_src: [https://translate.google.com, https://translate.googleapis.com, https://translate-pa.googleapis.com, https://www.gstatic.com]
 ```
 
-Without these entries the browser blocks the script and the page stays as it is, in English, with no error shown. Google receives the
-text of the page the visitor reads, including the room page, so tell your users before you switch it on.
+Without these entries the browser blocks the script and the page stays as it is, in English, with no error shown. The widget never starts on a
+room route (`/join`, the prejoin, the room, breakout rooms) and never on `/activeRooms`, which lists room names; if the visitor walks
+into one of them while it is running or still loading, it is stopped and the page goes back to its own language. It does run on the other
+entry pages (the landing page, `/newcall`, `/login`, `/privacy`, `/about`, `/customizeRoom`, `/icetest`), and a page there can show a room name
+that the visitor typed or that is in the address, so Google may see such a name. Tell your users before you switch it on.
 
 ### Umami and Sentry in the browser
 

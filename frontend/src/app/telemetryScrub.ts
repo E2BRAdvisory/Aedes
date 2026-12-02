@@ -45,11 +45,25 @@ const FRAME_V8 = /^\s*at\s+(?:(.+?)\s+\()?((?:https?:|blob:|file:|chrome-extensi
 const FRAME_GECKO = /^\s*(.*?)@(.+?):(\d+):(\d+)\s*$/;
 export const MAX_FRAMES = 50;
 
-/** Frames of a `Error.stack` as code locations only. Lines that are not a frame (the message line of a V8 stack) are dropped. */
-export function scrubStack(stack: string | undefined): ScrubbedFrame[] {
+/**
+ * The stack without the error message. V8 puts `Name: message` ahead of the frames and a message can span lines, so a line of it can look like a
+ * frame (`    at Alice (https://x.test/a.js:1:1)`). The message is cut out before anything is parsed; Gecko and WebKit stacks have no header.
+ * A message that was reassigned after the stack was captured is not in the text any more and cannot be cut: the stack keeps the original one.
+ */
+function withoutMessage(stack: string, message: string | undefined): string {
+  if (message === undefined || message === '') return stack;
+  const at = stack.indexOf(message);
+  return at < 0 ? stack : `${stack.slice(0, at)}${stack.slice(at + message.length)}`;
+}
+
+/**
+ * Frames of a `Error.stack` as code locations only. Lines that are not a frame (the message line of a V8 stack) are dropped, and `message`
+ * (the `Error.message` the stack was taken from) is removed from the text first, so that no line of it can be read as a frame.
+ */
+export function scrubStack(stack: string | undefined, message?: string): ScrubbedFrame[] {
   if (stack === undefined) return [];
   const frames: ScrubbedFrame[] = [];
-  for (const line of stack.split('\n').slice(0, 200)) {
+  for (const line of withoutMessage(stack, message).split('\n').slice(0, 200)) {
     const m = FRAME_V8.exec(line) ?? FRAME_GECKO.exec(line);
     if (m === null) continue;
     const [, fn, file, l, c] = m;

@@ -150,7 +150,7 @@ describe('GoogleFallback', () => {
       });
     };
 
-    it.each(['/join', '/join/standup-1'])('%s: the widget script is never added, even for a language we do not ship', async (path) => {
+    it.each(['/join', '/join/standup-1', '/activeRooms'])('%s: the widget script is never added, even for a language we do not ship', async (path) => {
       await setBrand('google');
       vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['nl-NL']);
       window.history.replaceState(null, '', path);
@@ -158,6 +158,25 @@ describe('GoogleFallback', () => {
       await new Promise((r) => setTimeout(r, 30));
       expect(scripts).toHaveLength(0);
       expect(document.getElementById('aedes-google-translate')).toBeNull();
+    });
+
+    it('walking into a room while the widget is still loading cancels the start: the late callback builds nothing', async () => {
+      await setBrand('google');
+      vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['nl-NL']);
+      window.history.replaceState(null, '', '/');
+      render(<GoogleFallback />);
+      await vi.waitFor(() => {
+        expect(scripts).toHaveLength(1);
+      });
+      const Element = vi.fn();
+      (window as unknown as Record<string, unknown>)['google'] = { translate: { TranslateElement: Element } };
+      enter('/activeRooms');
+      await vi.waitFor(() => {
+        expect(document.getElementById('aedes-google-translate')).toBeNull();
+      });
+      (window as unknown as { __aedesGoogleTranslateInit?: () => void }).__aedesGoogleTranslateInit?.();
+      expect(Element).not.toHaveBeenCalled();
+      Reflect.deleteProperty(window, 'google');
     });
 
     it('walking into a room with the widget running stops it (the page goes back to its own language); out of the room it may start again', async () => {

@@ -109,6 +109,49 @@ describe('startGoogleFallback', () => {
     });
   });
 
+  it('a stop before the script calls back cancels the start: nothing is built, and a late callback does nothing', async () => {
+    const started = startGoogleFallback('nl');
+    const Element = vi.fn();
+    w['google'] = { translate: { TranslateElement: Element } };
+    stopGoogleFallback();
+    expect(await started).toBe('skipped');
+    expect(document.getElementById('aedes-google-translate')).toBeNull();
+    init(); // the script was already on its way
+    expect(Element).not.toHaveBeenCalled();
+    scripts[0]?.dispatchEvent(new Event('error')); // a late error does not matter either
+    expect(document.getElementById('aedes-google-translate')).toBeNull();
+  });
+
+  it('a stop while the language list is awaited ends the wait: the language is never chosen', async () => {
+    const started = startGoogleFallback('nl', { comboTimeoutMs: 1000 });
+    w['google'] = { translate: { TranslateElement: vi.fn() } };
+    init();
+    expect(await started).toBe('loaded');
+    stopGoogleFallback();
+    const select = document.createElement('select');
+    select.className = 'goog-te-combo';
+    for (const value of ['', 'nl']) {
+      const option = document.createElement('option');
+      option.value = value;
+      select.append(option);
+    }
+    document.body.append(select);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(select.value).not.toBe('nl');
+  });
+
+  it('after a cancelled start a new one works', async () => {
+    const first = startGoogleFallback('nl');
+    stopGoogleFallback();
+    expect(await first).toBe('skipped');
+    const second = startGoogleFallback('nl');
+    const Element = vi.fn();
+    w['google'] = { translate: { TranslateElement: Element } };
+    init();
+    expect(await second).toBe('loaded');
+    expect(Element).toHaveBeenCalledTimes(1);
+  });
+
   it('a blocked script (CSP, ad blocker, network) leaves the page as it was and throws nothing', async () => {
     const remove = vi.spyOn(Element.prototype, 'remove');
     const started = startGoogleFallback('nl');

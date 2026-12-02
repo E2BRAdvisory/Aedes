@@ -55,6 +55,20 @@ describe('scrubStack', () => {
     expect(JSON.stringify(scrubStack(stack))).not.toMatch(/Alice|SECRET|hello|token/);
   });
 
+  it('a multi-line message that imitates a frame never becomes one', () => {
+    const message = 'boom\n    at Alice says hi (https://evil.test/chat/secret-room.js:1:1)\n    at https://evil.test/leak?x=SECRET:2:2';
+    const stack = `Error: ${message}\n    at realFn (https://aedes.example.org/assets/app-ABC.js:10:20)`;
+    const frames = scrubStack(stack, message);
+    expect(frames).toEqual([{ function: 'realFn', filename: 'https://aedes.example.org/assets/app-ABC.js', lineno: 10, colno: 20 }]);
+    expect(JSON.stringify(frames)).not.toMatch(/evil|Alice|SECRET|secret-room/);
+  });
+
+  it('a message that is a lone frame line, or that sits in the middle of the header, is cut as well', () => {
+    const message = '    at Bob (https://evil.test/x.js:3:3)';
+    expect(scrubStack(`TypeError: ${message}\n    at f (https://a.test/a.js:1:1)`, message)).toEqual([{ function: 'f', filename: 'https://a.test/a.js', lineno: 1, colno: 1 }]);
+    expect(scrubStack('Error: x', '')).toEqual([]);
+  });
+
   it('reads Firefox and Safari frames too', () => {
     expect(scrubStack('render@https://a.test/assets/app.js:5:6\n@https://a.test/assets/app.js:9:1')).toEqual([
       { filename: 'https://a.test/assets/app.js', lineno: 9, colno: 1 },
