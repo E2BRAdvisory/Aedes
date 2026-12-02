@@ -1,5 +1,5 @@
 import { useButtonFlag } from '../../../app/features';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 
 import { getChat, type ChatSendFailure } from '../../../app/services';
 import { useI18n } from '../../../i18n/react';
@@ -8,8 +8,13 @@ import { Button } from '../../../ui/Button';
 import { IconButton } from '../../../ui/IconButton';
 import { SendIcon, SmileIcon } from '../../../ui/icons';
 import { EmojiPicker } from './EmojiPicker';
+import { useGifAvailable } from './extrasState'; // P5-T03
+import { ComposerTranslateLazy } from './TranslateLazy'; // P5-T03
 import { readDraft, writeDraft } from './drafts';
 import { peerNameNow, selfIdNow, usePeerName } from './names';
+
+// P5-T03: the picker is fetched when it is first opened
+const GifPicker = lazy(() => import('./GifPicker').then((m) => ({ default: m.GifPicker })));
 
 /** The counter appears when fewer than this many code points are left. */
 const COUNTER_FROM_LEFT = 400;
@@ -50,6 +55,9 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
     caret.current = null;
     area.current?.setSelectionRange(at, at);
   }, [text]);
+  const [gifOpen, setGifOpen] = useState(false); // P5-T03
+  const gifAvailable = useGifAvailable(); // P5-T03
+  const gifButton = useRef<HTMLButtonElement>(null); // P5-T03
 
   const length = codePoints(text);
   const tooLong = length > ChatTextMaxLen;
@@ -130,6 +138,20 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
 
   return (
     <form className="ae-chat__composer" onSubmit={onSubmit}>
+      {gifOpen && !disabled && (
+        <Suspense fallback={null}>
+        <GifPicker
+          conversation={conversation}
+          onClose={() => {
+            setGifOpen(false);
+            gifButton.current?.focus();
+          }}
+          onFailed={(code) => {
+            setNotice({ kind: 'error', text: failureText(code as ChatSendFailure) });
+          }}
+        />
+        </Suspense>
+      )}
       <label htmlFor={inputId} className="ae-visually-hidden">
         {t('Message', { ns: 'labels' })}
       </label>
@@ -182,6 +204,21 @@ export function Composer({ conversation, disabledText }: ComposerProps) {
             {length}/{ChatTextMaxLen}
           </span>
         )}
+        {gifAvailable && (
+          <Button
+            ref={gifButton}
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            aria-expanded={gifOpen}
+            onClick={() => {
+              setGifOpen((v) => !v);
+            }}
+          >
+            {t('GIF', { ns: 'buttons' })}
+          </Button>
+        )}
+        <ComposerTranslateLazy text={text} disabled={disabled} onTranslated={(out) => { change(out); area.current?.focus(); }} />
         <Button type="submit" variant="primary" size="sm" startIcon={<SendIcon size={14} />} disabled={!canSend}>
           {t('Send', { ns: 'buttons' })}
         </Button>

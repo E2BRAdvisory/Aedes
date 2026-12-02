@@ -9,6 +9,8 @@ import { MessageBody } from './MessageBody';
 import { EditBox, MessageMenu } from './MessageMenu';
 import { usePeerName, useSelfId } from './names';
 import { Reactions } from './Reactions';
+import { isGifCdnUrl } from '../../../app/services'; // P5-T03
+import { MessageTranslateLazy } from './TranslateLazy'; // P5-T03
 
 /** Messages rendered at first; older ones come with "Show earlier messages" (the store keeps up to 2000, each is a Markdown tree). */
 export const MESSAGES_PAGE = 200;
@@ -119,6 +121,7 @@ const MessageItem = memo(function MessageItem({ message: m }: { message: ChatMes
   const author = own ? t('You', { ns: 'labels' }) : (live ?? t('Former participant', { ns: 'labels' }));
   const isPrivate = m.conversation !== 'all' && m.conversation !== 'ai';
   const [editing, setEditing] = useState(false);
+  const gifOk = m.kind === 'gif' && isGifCdnUrl(m.gifUrl); // P5-T03: only the CDN allow-list is ever fetched
   return (
     <li className={cx('ae-chat__message', own && 'is-own')} data-own={own ? '' : undefined} data-private={isPrivate ? '' : undefined} data-failed={m.failed === true ? '' : undefined} data-kind={m.kind}>
       <div className="ae-chat__meta">
@@ -134,7 +137,13 @@ const MessageItem = memo(function MessageItem({ message: m }: { message: ChatMes
       ) : editing && own ? (
         <EditBox message={m} onDone={() => { setEditing(false); }} />
       ) : (
-        <MessageBody text={m.text} />
+        <>
+          {gifOk && (
+            <img className="ae-chat__gif-image" src={m.gifUrl} alt={m.text} loading="lazy" decoding="async" referrerPolicy="no-referrer" />
+          )}
+          {!gifOk && <MessageBody text={m.text} />}
+          {!own && <MessageTranslateLazy message={m} />}
+        </>
       )}
       <Reactions message={m} />
       {m.failed === true && (

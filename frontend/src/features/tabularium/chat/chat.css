@@ -554,3 +554,111 @@
 .ae-emoji__item:hover {
   background-color: var(--bg-surface-hover);
 }
+
+/* P5-T03: GIF picker and translation */
+.ae-chat__gif {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+}
+
+.ae-chat__gif-search {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--text-secondary);
+}
+
+.ae-chat__gif-input {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: var(--ae-control-md);
+  padding: 0 0.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.ae-chat__gif-input:focus-visible,
+.ae-chat__gif-pick:focus-visible {
+  outline: var(--ae-focus-width) solid var(--border-active);
+  outline-offset: 1px;
+}
+
+.ae-chat__gif-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.25rem;
+  max-block-size: 14rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.ae-chat__gif-pick {
+  display: block;
+  inline-size: 100%;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface-hover);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.ae-chat__gif-pick img {
+  display: block;
+  inline-size: 100%;
+  block-size: 6rem;
+  object-fit: cover;
+}
+
+.ae-chat__gif-empty,
+.ae-chat__gif-attribution {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.ae-chat__gif-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ae-chat__gif-image {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: 14rem;
+  border-radius: var(--radius-sm);
+}
+
+.ae-chat__translate-bar,
+.ae-chat__translate-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.ae-chat__translated {
+  margin: 0.25rem 0 0;
+  padding-inline-start: 0.5rem;
+  border-inline-start: 2px solid var(--border-subtle);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ae-chat__translated-label {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}

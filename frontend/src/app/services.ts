@@ -87,6 +87,8 @@ import { WhisperEngine, createWhisperTranscriber, type WhisperEngineOptions } fr
 import type { CaptionEngine, Features } from '../core/signaling/protocol.gen'; // P5-T13
 import type { SessionClock } from '../core/webrtc/PeerSession'; // P5-T13
 import { ChatController, type ChatActionResult, type ChatSendInput, type ChatSendResult } from '../core/webrtc/ChatController'; // P5-T01
+import { createChatExtras, GIF_PAGE_SIZE, type ChatExtras } from '../core/webrtc/ChatExtras'; // P5-T03
+import { isGifCdnUrl } from '../core/webrtc/gifUrl'; // P5-T03
 import type { SignalingClient as ChatSignalingClient } from '../core/signaling/SignalingClient'; // P5-T01
 import { PollsController, type PollCreateOutcome, type PollDraft, type PollOutcome } from '../core/collab/polls/session'; // P5-T10
 import { analyzePollDraft, pollLimitsOf, type DraftAnalysis, type OptionAnalysis, type PollLimits } from '../core/collab/polls/rules'; // P5-T10
@@ -2379,6 +2381,8 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
       setCaptions(captions.api);
       const chat = buildChat({ bus, mux, client }); // P5-T01 (P5 life): after `bindStores` (the DataChannel frames reach the store as `dc.chat.*`)
       setChat(chat.api);
+      const extras = createChatExtras({ client, authorization: () => (apiToken === null ? undefined : `Bearer ${apiToken.token}`) }); // P5-T03
+      setChatExtras(extras);
       const voice = buildVoice(); // P5-T14 (P5 life): the voice commands share the tab's speech engine with the captions
       setVoice(voice.api);
       const breakoutEngine = buildBreakout({ bus, client }); // P5-T11 (P5 life): the commands and the notices of the breakout session
@@ -2426,6 +2430,7 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
             if (pollsApi === polls.api) setPolls(null); // P5-T10
             if (captionsApi === captions.api) setCaptions(null); // P5-T13
             if (chatApi === chat.api) setChat(null); // P5-T01
+            if (chatExtras === extras) setChatExtras(null); // P5-T03
             if (voiceApi === voice.api) setVoice(null); // P5-T14
             if (breakoutService === breakoutEngine.service) setBreakoutService(null); // P5-T11
             if (connectivityAuth === auth) setConnectivityAuthorization(null);
@@ -4410,3 +4415,27 @@ export function buildBreakout(wiring: BreakoutWiring): BreakoutHandle {
   };
 }
 // ---- end P5-T11 ----------------------------------------------------------------------------------------------------
+
+// ---- P5-T03: GIF picker and chat translation (features/tabularium/chat/{GifPicker,Translate}) -------------------------------------
+
+export type { ExtraOutcome, GifItem, GifPage } from '../core/webrtc/ChatExtras';
+export { GIF_PAGE_SIZE, isGifCdnUrl };
+
+/** What the GIF picker and the translation controls call. Inert (every call fails) outside a room visit. */
+const INERT_CHAT_EXTRAS: ChatExtras = {
+  gifs: () => Promise.resolve({ ok: false, reason: 'failed', code: null }),
+  translate: () => Promise.resolve({ ok: false, reason: 'failed', code: null }),
+};
+let chatExtras: ChatExtras = INERT_CHAT_EXTRAS;
+
+export function getChatExtras(): ChatExtras {
+  return chatExtras;
+}
+
+/** Injection point (and test seam). Returns the previous one; `null` restores the inert one. */
+export function setChatExtras(extras: ChatExtras | null): ChatExtras {
+  const previous = chatExtras;
+  chatExtras = extras ?? INERT_CHAT_EXTRAS;
+  return previous;
+}
+// ---- end P5-T03 ----------------------------------------------------------------------------------------------------

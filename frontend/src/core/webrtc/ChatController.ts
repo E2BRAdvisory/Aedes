@@ -23,6 +23,7 @@ import { codePointLength } from '../signaling/payloads';
 import { ChatEmojiMaxLen, ChatRecipientsMax, ChatTextMaxLen, type ChatBody } from '../signaling/protocol.gen';
 import type { SignalingClient } from '../signaling/SignalingClient';
 import type { CollabMessage, DataChannelMux } from './DataChannelMux';
+import { isGifCdnUrl } from './gifUrl';
 
 export interface ChatEnv {
   /** The local peer id (`null` outside a room). */
@@ -49,6 +50,8 @@ export interface ChatSendInput {
   to?: string;
   /** msgId of the message this one answers. */
   replyTo?: string;
+  /** Sends a GIF (`kind: "gif"`; `text` is its caption). Only a URL of the GIF CDN allow-list is accepted. */
+  gifUrl?: string;
 }
 
 export type ChatSendFailure = 'not_in_room' | 'empty' | 'too_long' | 'invalid' | 'peer_not_found' | 'undelivered';
@@ -108,6 +111,7 @@ export class ChatController {
       if (input.text.trim() === '') return { ok: false, code: 'empty' };
       return { ok: false, code: codePointLength(input.text) > ChatTextMaxLen ? 'too_long' : 'invalid' };
     }
+    if (input.gifUrl !== undefined && !isGifCdnUrl(input.gifUrl)) return { ok: false, code: 'invalid' };
     const everyone = o.env.peers().filter((id) => id !== self);
     const to = input.to;
     if (to !== undefined && !everyone.includes(to)) return { ok: false, code: 'peer_not_found' };
@@ -115,15 +119,17 @@ export class ChatController {
 
     const now = (o.now ?? Date.now)();
     const msgId = (o.newMsgId ?? ((ms: number) => uuidV7(ms, randomBytes10())))(now);
-    const msg: CollabMessage<'chat.msg'> = { t: 'chat.msg', msgId, text, kind: 'text', private: to !== undefined, sentAt: now };
+    const msg: CollabMessage<'chat.msg'> = { t: 'chat.msg', msgId, text, kind: input.gifUrl === undefined ? 'text' : 'gif', private: to !== undefined, sentAt: now };
     if (input.replyTo !== undefined) msg.replyTo = input.replyTo;
+    if (input.gifUrl !== undefined) msg.gifUrl = input.gifUrl;
 
     // shown at once; a total failure is marked below
     o.bus.emit('chat.sent', to === undefined ? { msg } : { msg, to });
     if (recipients.length === 0) return { ok: true, msgId, missed: [] };
 
-    const body: ChatBody = { msgId, text, kind: 'text', private: to !== undefined };
+    const body: ChatBody = { msgId, text, kind: msg.kind, private: to !== undefined };
     if (input.replyTo !== undefined) body.replyTo = input.replyTo;
+    if (input.gifUrl !== undefined) body.gifUrl = input.gifUrl;
     const reached = new Set<string>();
     const relay = async (peers: string[]): Promise<void> => {
       if (this.closed || peers.length === 0) return;

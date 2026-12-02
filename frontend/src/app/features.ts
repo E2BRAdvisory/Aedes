@@ -159,6 +159,9 @@ export const COMPONENT_FLAGS: readonly string[] = [
   'chat.reactions',
   'chat.edit_delete',
   'chat.share_video',
+  // P5-T03: GIF picker and translation
+  'chat.gif',
+  'chat.translate',
 ];
 
 /** Flags (`group.flag`) that no control table entry and no component reads yet: the operator can set them, nothing happens. Debt made visible. */

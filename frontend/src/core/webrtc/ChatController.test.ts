@@ -431,3 +431,22 @@ describe('ChatController: edit, delete, reactions, room emoji (P5-T02)', () => {
     expect(r.controller.roomEmoji('\u{1F389}')).toEqual({ ok: false, code: 'not_in_room' });
   });
 });
+
+describe('ChatController: GIFs (P5-T03)', () => {
+  const GIF = 'https://static.klipy.com/a/b.gif';
+
+  it('sends kind "gif" with the URL on the channel and over the relay body', async () => {
+    const r = rig([BOB, CARA], [BOB]);
+    ok(await r.controller.send({ text: 'cat', gifUrl: GIF }));
+    expect(r.mux.sent[0]?.msg).toMatchObject({ t: 'chat.msg', kind: 'gif', gifUrl: GIF, text: 'cat' });
+    expect(r.relays[0]?.payload.body).toMatchObject({ kind: 'gif', gifUrl: GIF });
+    expect(r.sent[0]?.msg).toMatchObject({ kind: 'gif', gifUrl: GIF });
+  });
+
+  it('refuses a URL outside the CDN allow-list without sending anything', async () => {
+    const r = rig();
+    expect(await r.controller.send({ text: 'x', gifUrl: 'https://evil.example/x.gif' })).toEqual({ ok: false, code: 'invalid' });
+    expect(r.mux.sent).toEqual([]);
+    expect(r.sent).toEqual([]);
+  });
+});
