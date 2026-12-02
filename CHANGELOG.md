@@ -49,8 +49,11 @@ embedding, the multi-browser end-to-end suite and the load generator. The server
 - The new interface texts exist in English only; the other languages follow with P5-T29.
 - 15 of the 77 button flags are not yet connected to a control (`chat.attach`, `caption.language`, `position`, `maximize`, `save` and `engine`, `settings.noise_suppression`,
   `settings.virtual_background` and the `whiteboard.*` tools): setting them has no effect for now.
-- The SLO run (500 rooms x 6) and the soak (1000 rooms x 6) are **to be run**; `docs/benchmarks/` holds only reduced validation runs
-  (50 x 6 and 30 x 6 churn on a development machine).
+
+- The SLO run (500 rooms x 6, 10 min), a churn run (100 x 6) and the soak (1000 rooms x 6, 30 min) were run on one development machine
+  with the server at `GOMAXPROCS=4` (not a 4 vCPU quota) and the generator on the same host: relay p99 1.94 ms (SLO) and 2.36 ms (soak),
+  no `server.busy`, peak RSS 674 MiB and 1,288 MiB, flat RSS and goroutines during the soak (with isolated 10 s windows above 50 ms p99, cause not investigated); during join/resume storms the relay p99
+  reaches 63.59 ms. A run on a 4 vCPU VM with a separate generator is still to be made. See `docs/benchmarks/`.
 - No test of this release ran on real devices; run the two-device smoke of the release checklist before you rely on a deployment.
 
 ### Upgrade note
