@@ -4527,3 +4527,8 @@ export function buildAIBroadcast(wiring: { client: Pick<SignalingClient, 'reques
   };
 }
 // ---- end P5-T26 ----------------------------------------------------------------------------------------------------
+// ---- P5-T28: embed snippet maker -----------------------------------------------------------------------------------------
+/** The snippet generator of /maker, loaded with the page (a chunk of its own, not part of the first load). */
+export type EmbedMakerModule = Awaited<ReturnType<typeof loadEmbedMaker>>;
+export const loadEmbedMaker = () => import('../embed/maker/snippet');
+// ---- end P5-T28 ----

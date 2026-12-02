@@ -1,0 +1,38 @@
+/* The embed maker page (/maker). Tokens only. */
+.ae-maker {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+.ae-maker__group {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem 1rem;
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+}
+.ae-maker__group > legend {
+  padding-inline: 0.5rem;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.ae-maker__code {
+  inline-size: 100%;
+  min-block-size: 12rem;
+  resize: vertical;
+  white-space: pre;
+  overflow: auto;
+}
+.ae-maker__hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+.ae-maker__url {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}

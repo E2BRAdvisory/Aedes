@@ -1,3 +1,5 @@
+import { Suspense, lazy } from 'react';
+
 import { useRoute } from './navigation';
 import { ActiveRooms } from './routes/ActiveRooms'; // P5-T30
 import { CustomizeRoom } from './routes/CustomizeRoom'; // P5-T30
@@ -9,7 +11,14 @@ import { NewCall } from './routes/NewCall';
 import { NotFound } from './routes/NotFound';
 import { WidgetView } from './routes/WidgetView'; // P5-T27
 import { Privacy } from './routes/Privacy';
+import { loadEmbedMaker } from './services';
 import { About, Logged, Pending } from './routes/Shell';
+
+// P5-T28: the maker and its snippet generator load on demand (a page few visitors open)
+const Maker = lazy(async () => {
+  const [page, snippet] = await Promise.all([import('./routes/Maker'), loadEmbedMaker()]);
+  return { default: () => <page.Maker snippet={snippet} /> };
+});
 
 /** Renders the page of the current location. Anything the table does not know is the NotFound page. */
 export function Router() {
@@ -37,6 +46,12 @@ export function Router() {
       return <ActiveRooms />; // P5-T30
     case 'customizeRoom':
       return <CustomizeRoom />; // P5-T30
+    case 'maker': // P5-T28
+      return (
+        <Suspense fallback={null}>
+          <Maker />
+        </Suspense>
+      );
     case 'pending':
       return <Pending />;
     case 'notFound':

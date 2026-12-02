@@ -41,6 +41,7 @@ async function renderAt(url: string, state: unknown = null) {
   await act(async () => {
     await Promise.resolve();
   });
+  if (url.startsWith('/maker')) await screen.findByRole('heading', { level: 1 }); // the maker page is a lazy chunk (P5-T28)
   return view;
 }
 
@@ -74,7 +75,7 @@ describe('App routing', () => {
     ['/login', 'Sign in'],
     ['/privacy', 'Privacy'],
     ['/about', 'About'],
-    ['/maker', 'Page not available'],
+    ['/maker', 'Embed maker'],
   ])('%s renders its page inside a main landmark with a focused heading', async (url, title) => {
     setPagesApi(fakeApi());
     await renderAt(url);
