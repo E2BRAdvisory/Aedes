@@ -12,7 +12,7 @@ import {
 } from '../../app/services';
 import { useI18n } from '../../i18n/react';
 import { useMediaStore } from '../../store/mediaStore';
-import { useRoomStore } from '../../store/roomStore';
+import { useRoomStore, type RejoinRefusal } from '../../store/roomStore';
 import { settingsStore } from '../../store/settingsStore';
 import { Button } from '../../ui/Button';
 import { IconButton } from '../../ui/IconButton';
@@ -42,6 +42,11 @@ export interface PrejoinProps {
   redirectToLogin?: (loginUrl: string, roomId: string) => boolean;
   /** Test seam for the upload pipeline. */
   avatarCanvasDeps?: AvatarCanvasDeps;
+  /**
+   * Why the user is back here after being in the room: a "Use here" whose join was refused (`name_taken`: another session of the
+   * room holds the name; `error`: the request failed). Shown as the usual name / form error, with the name field focused.
+   */
+  refusal?: RejoinRefusal;
 }
 
 type Dialog = { mode: PasswordDialogMode; retryAfterMs?: number } | null;
@@ -56,7 +61,7 @@ function initialAvatar(avatar: string | undefined): AvatarChoice {
  * with its outcomes (password dialog, name already taken, login required, refused avatar). Joining with the camera and
  * microphone off is always possible: a failed device only produces an explanation and a retry.
  */
-export function Prejoin({ params, onJoin, media, join, redirectToLogin, avatarCanvasDeps }: PrejoinProps) {
+export function Prejoin({ params, onJoin, media, join, redirectToLogin, avatarCanvasDeps, refusal }: PrejoinProps) {
   const { t, translateError } = useI18n();
   const mediaApi = media ?? getPrejoinMedia();
   const joinApi = join ?? getPrejoinJoin();
@@ -72,7 +77,7 @@ export function Prejoin({ params, onJoin, media, join, redirectToLogin, avatarCa
 
   const [typedName, setTypedName] = useState(() => params.name ?? settingsStore.getState().displayName);
   const name = nameLocked ? (identity.displayName ?? '') : typedName;
-  const [nameError, setNameError] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(() => (refusal === 'name_taken' ? t('That name is already used in this room. Choose another.') : null));
   const [avatar, setAvatar] = useState<AvatarChoice>(() => initialAvatar(params.avatar));
   const [micWanted, setMicWanted] = useState(params.audio ?? true);
   const [camWanted, setCamWanted] = useState(params.video ?? true);
@@ -80,7 +85,7 @@ export function Prejoin({ params, onJoin, media, join, redirectToLogin, avatarCa
   const [retrying, setRetrying] = useState<ReadonlySet<MediaIssueSource>>(new Set());
   const [dialog, setDialog] = useState<Dialog>(null);
   const [busy, setBusy] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(() => (refusal === 'error' ? t('Could not join the room. Try again.') : null));
 
   const nameInput = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
@@ -96,6 +101,12 @@ export function Prejoin({ params, onJoin, media, join, redirectToLogin, avatarCa
     });
     return unsubscribe;
   }, [mediaApi]);
+
+  // back from a refused "Use here": the name is what to fix
+  useEffect(() => {
+    // `Page` leaves the focus alone when a child already has it (child effects run first): no timing involved
+    if (refusal === 'name_taken') nameInput.current?.focus();
+  }, [refusal]);
 
   const initialWants = useRef({ mic: micWanted, cam: camWanted });
   useEffect(() => {

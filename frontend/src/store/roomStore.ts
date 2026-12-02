@@ -59,6 +59,9 @@ export interface BreakoutView {
   myRoom: { index: number; name: string } | null;
 }
 
+/** `name_taken`: the display name is held by another session of the room; `error`: any other refusal of the join. */
+export type RejoinRefusal = 'name_taken' | 'error';
+
 export interface RoomState {
   roomId: string | null;
   mainRoomId: string | null;
@@ -85,8 +88,14 @@ export interface RoomState {
   /** serverTime - localTime measured at `session.welcome` (milliseconds). */
   clockOffsetMs: number;
   serverInfo: ServerInfo | null;
+  /**
+   * Why a "Use here" / "Join again" (a fresh session that joins again) came back refused: the user must go back to the prejoin and fix it.
+   * Set by the room runtime AFTER the visit was released, read and cleared by the join page. Not part of the room (`resetRoom` keeps it).
+   */
+  rejoinRefusal: RejoinRefusal | null;
 
   setSession(selfPeerId: string, serverInfo: ServerInfo, clockOffsetMs: number): void;
+  setRejoinRefusal(refusal: RejoinRefusal | null): void;
   setConnection(connection: RoomConnection): void;
   /** P4-T13: marks the pending reconnection as an announced server shutdown (the hint is clamped). */
   setShutdown(reconnectAfterMs: number): void;
@@ -135,7 +144,11 @@ export const roomStore = createStore<RoomState>()((set) => ({
   clavis: { enabled: false, fingerprint: null },
   clockOffsetMs: 0,
   serverInfo: null,
+  rejoinRefusal: null,
 
+  setRejoinRefusal: (rejoinRefusal) => {
+    set({ rejoinRefusal });
+  },
   setSession: (selfPeerId, serverInfo, clockOffsetMs) => {
     set({ selfPeerId, serverInfo, clockOffsetMs });
   },

@@ -498,6 +498,13 @@ export interface FlowPorts {
   onEnded(reason: EndReason): void;
   /** Releases every engine, listener, timer and track of the visit. Idempotent; the flow waits for it. */
   teardown(): void | Promise<void>;
+  /**
+   * The join of a "Use here" / "Join again" (`restart()`) was refused for a reason the user can fix or retry: the name is taken by another
+   * session (the one that superseded this tab still holds it), or the request failed. There is no prejoin in that path, so without this the
+   * tab would sit on "Connecting..." for good. The owner takes the user back to the prejoin. Not called for a denial (the end screen
+   * says it), nor when the wait was replaced or the flow left.
+   */
+  onRestartRefused?(outcome: Extract<FlowJoinOutcome, { kind: 'name_taken' } | { kind: 'error' }>): void;
   /** Close 4003 (stale bundle): tell the user. Nothing reloads by itself. */
   onReloadNeeded?(): void;
   /** The user asked to rejoin after 4003: reload the page. */
@@ -684,7 +691,11 @@ export class RoomFlow {
       this.ports.reload?.();
       return;
     }
-    this.newWaiter();
+    const waiter = this.newWaiter();
+    void waiter.promise.then((outcome) => {
+      // `client.disconnected` is how a replaced, abandoned or left wait ends: not a refusal
+      if (outcome.kind === 'name_taken' || (outcome.kind === 'error' && outcome.code !== 'client.disconnected')) this.ports.onRestartRefused?.(outcome);
+    });
     this.dispatch({ type: 'restart' });
   }
 

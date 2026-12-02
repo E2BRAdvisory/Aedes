@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n/react';
 import { Spinner } from '../../ui/Spinner';
 import { Prejoin } from '../../features/prejoin';
+import { roomStore, useRoomStore, type RejoinRefusal } from '../../store/roomStore';
 import { parseJoinParams, stripTokenFromUrl, type JoinParams } from '../joinParams';
 import { getJoinToken, setJoinToken } from '../joinToken';
 import { Link } from '../Link';
@@ -68,6 +69,18 @@ function JoinFlow({ params }: { params: JoinParams }) {
   const token = params.token ?? getJoinToken(roomId);
   const [phase, setPhase] = useState<Phase>(() => (skipsWait(token) ? 'prejoin' : 'checking'));
   const [request, setRequest] = useState<JoinParams | null>(null);
+  const [refusal, setRefusal] = useState<RejoinRefusal | undefined>(undefined);
+  // A "Use here" / "Join again" whose join was refused (the name is held by the session that took over): the room runtime has released
+  // the visit, and the user is taken back to the prejoin with the reason instead of waiting on "Connecting..." for good.
+  const rejoinRefusal = useRoomStore((s) => s.rejoinRefusal);
+  useEffect(() => {
+    if (rejoinRefusal === null) return;
+    roomStore.getState().setRejoinRefusal(null);
+    if (phase !== 'room') return; // a stale signal (it only means something while a room is on screen) is dropped, never kept for the next visit
+    setRefusal(rejoinRefusal);
+    setRequest(null);
+    setPhase('prejoin');
+  }, [rejoinRefusal, phase]);
 
   // The token lives in memory, bound to this room (entering another room discards it).
   useEffect(() => {
@@ -97,7 +110,9 @@ function JoinFlow({ params }: { params: JoinParams }) {
   return (
     <PrejoinPage
       params={{ ...params, ...(token === undefined ? {} : { token }) }}
+      {...(refusal === undefined ? {} : { refusal })}
       onJoin={(r) => {
+        setRefusal(undefined);
         setRecentRoom(r.roomId);
         setRequest(r);
         setPhase('room');
@@ -117,11 +132,11 @@ function CheckingRoom() {
   );
 }
 
-function PrejoinPage({ params, onJoin }: { params: JoinParams; onJoin: (request: JoinParams) => void }) {
+function PrejoinPage({ params, onJoin, refusal }: { params: JoinParams; onJoin: (request: JoinParams) => void; refusal?: RejoinRefusal }) {
   const { t } = useI18n();
   return (
     <Page title={t('Join the room')} wide>
-      <Prejoin params={params} onJoin={onJoin} />
+      <Prejoin params={params} onJoin={onJoin} {...(refusal === undefined ? {} : { refusal })} />
     </Page>
   );
 }

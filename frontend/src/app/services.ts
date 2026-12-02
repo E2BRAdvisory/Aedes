@@ -2172,6 +2172,8 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
   };
 
   function makeVisit(): Visit {
+    // a refusal signal left from an earlier visit (the page was left before it was consumed) must not bounce the new one
+    roomStore.getState().setRejoinRefusal(null);
     const disposers: (() => void)[] = []; // run in reverse order at the end of the visit
     const undoFacades: (() => void)[] = [];
     let finished: Promise<void> | null = null;
@@ -2542,6 +2544,13 @@ export function createRoomRuntime(env: RoomRuntimeEnv = {}): RoomRuntime {
         }
       },
       teardown: finish,
+      // "Use here" / "Join again" whose join was refused (name held by the session that took over, or a failed request): there is no prejoin
+      // in that path, so the visit is released and the join page is told to show the prejoin again, with the reason
+      onRestartRefused: (outcome) => {
+        void exitVisit().then(() => {
+          roomStore.getState().setRejoinRefusal(outcome.kind === 'name_taken' ? 'name_taken' : 'error');
+        });
+      },
       // P5-T11: tickets in `sessionStorage`, the transfers to abort, the words of a move
       breakout: createBreakoutPorts({
         ...(env.signaling?.storage === undefined ? {} : { storage: env.signaling.storage }),

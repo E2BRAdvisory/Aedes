@@ -23,14 +23,18 @@ export interface PageProps {
 export function Page({ title, display = false, wide = false, children }: PageProps) {
   const brand = useBrand();
   const heading = useRef<HTMLHeadingElement>(null);
+  const main = useRef<HTMLElement>(null);
   useEffect(() => {
     document.title = title === brand.name ? brand.title : `${title} - ${brand.name}`;
   }, [title, brand]);
   useEffect(() => {
+    // A child that already took the focus in its own effect (they run before this one) keeps it: the page heading is the default landing,
+    // not a reason to move the user off the field a page wants focused (e.g. the name field of the prejoin after a refused join).
+    if (main.current?.contains(document.activeElement) === true) return;
     heading.current?.focus({ preventScroll: true });
   }, []);
   return (
-    <main id="main" tabIndex={-1} className={wide ? 'ae-page ae-page--wide' : 'ae-page'} aria-labelledby="ae-page-title">
+    <main ref={main} id="main" tabIndex={-1} className={wide ? 'ae-page ae-page--wide' : 'ae-page'} aria-labelledby="ae-page-title">
       <h1 id="ae-page-title" ref={heading} tabIndex={-1} className={display ? 'ae-page__display' : undefined}>
         {title}
       </h1>

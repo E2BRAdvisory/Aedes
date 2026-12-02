@@ -254,6 +254,33 @@ describe('name', () => {
   });
 });
 
+describe('back from a refused "Use here"', () => {
+  const renderWith = (refusal: 'name_taken' | 'error') => {
+    const media = fakeMedia();
+    const { join, submit } = fakeJoin({ kind: 'accepted' });
+    const onJoin = vi.fn();
+    render(<Prejoin params={{ roomId: 'demo', name: 'Al' }} onJoin={onJoin} media={media} join={join} refusal={refusal} />);
+    return { submit, onJoin };
+  };
+
+  it('name_taken: the usual name error is there from the start, the name field has the focus, and a new name can join', async () => {
+    const { submit, onJoin } = renderWith('name_taken');
+    expect(screen.getByRole('alert').textContent).toBe('That name is already used in this room. Choose another.');
+    expect(document.activeElement).toBe(nameInput());
+    expect(submit).not.toHaveBeenCalled(); // nothing is sent until the user acts
+    fireEvent.change(nameInput(), { target: { value: 'Al 2' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await pressJoin();
+    expect(onJoin).toHaveBeenCalledWith(expect.objectContaining({ name: 'Al 2' }));
+  });
+
+  it('error: the generic join error is shown, the name is untouched', () => {
+    renderWith('error');
+    expect(screen.getByText('Could not join the room. Try again.')).toBeTruthy();
+    expect(nameInput().value).toBe('Al');
+  });
+});
+
 describe('password', () => {
   it('asks for it, sends it only as the second argument, and a wrong one keeps the dialog open', async () => {
     const { join, submit } = fakeJoin(

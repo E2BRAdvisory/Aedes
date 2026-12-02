@@ -246,6 +246,63 @@ describe('room runtime: lobby, denial and the end screens', () => {
   });
 });
 
+describe('room runtime: "Use here" refused', () => {
+  it('4007, then "Use here" whose room.join is answered room.name_taken: the visit is released and the join page is told to show the prejoin again', async () => {
+    const r = boot();
+    await r.join();
+    await settle();
+    expect(roomStore.getState().rejoinRefusal).toBeNull();
+    const base = r.mock.onFrame;
+    let joins = 0;
+    r.mock.onFrame = (socket, frame) => {
+      if (frame.type === 'room.join' && ++joins >= 1) {
+        r.mock.ack(socket, frame.id, false, undefined, 'room.name_taken'); // the session that took over still holds the name
+        return true;
+      }
+      return base?.(socket, frame) ?? false;
+    };
+    r.mock.socket.serverClose(4007);
+    await settle();
+    expect(roomStore.getState().endedReason).toBe('superseded');
+    const { restartSession } = await import('./services');
+    expect(restartSession()).toBe(true);
+    await settle(1000);
+    expect(joins).toBe(1); // exactly one attempt: no retry loop on a name that is taken
+    expect(roomStore.getState().rejoinRefusal).toBe('name_taken');
+    expect(r.runtime.phase()).toBeNull(); // the visit is gone: nothing keeps "Connecting..." alive
+    expect(r.pcs.created.every((pc) => pc.connectionState === 'closed')).toBe(true);
+  });
+
+  it('a refusal signal left over from an earlier visit is dropped when a new visit starts', async () => {
+    roomStore.getState().setRejoinRefusal('name_taken');
+    const r = boot();
+    await r.join();
+    await settle();
+    expect(roomStore.getState().rejoinRefusal).toBeNull();
+    expect(roomStore.getState().connection).toBe('joined');
+  });
+
+  it('a refused "Use here" with another failure asks for the prejoin too, with the generic reason', async () => {
+    const r = boot();
+    await r.join();
+    await settle();
+    const base = r.mock.onFrame;
+    r.mock.onFrame = (socket, frame) => {
+      if (frame.type === 'room.join') {
+        r.mock.ack(socket, frame.id, false, undefined, 'server.busy');
+        return true;
+      }
+      return base?.(socket, frame) ?? false;
+    };
+    r.mock.socket.serverClose(4006);
+    await settle();
+    const { restartSession } = await import('./services');
+    expect(restartSession()).toBe(true);
+    await settle(1000);
+    expect(roomStore.getState().rejoinRefusal).toBe('error');
+  });
+});
+
 describe('room runtime: leaving and teardown', () => {
   it('leave: room.leave on the wire, every PeerConnection closed, every track stopped, every listener and facade released', async () => {
     const r = boot();

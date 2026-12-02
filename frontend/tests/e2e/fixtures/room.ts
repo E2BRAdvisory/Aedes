@@ -105,8 +105,20 @@ interface Fixtures {
   newParticipant: (name: string) => Promise<Participant>;
 }
 
+/**
+ * Instrumenta hides the dock after 4 s without pointer movement and a hidden dock takes no clicks: on a loaded CI host a test that
+ * waits that long before pressing a button fails with "<html> intercepts pointer events". The setting "keep buttons visible"
+ * (localStorage of the app) switches the hiding off for the whole context; the user setting is not what the E2E specs test.
+ */
+export async function keepDockVisible(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    if (localStorage.getItem('aedes:settings:v1') === null) localStorage.setItem('aedes:settings:v1', JSON.stringify({ version: 1, settings: { keepButtonsVisible: true } }));
+  });
+}
+
 async function open(browser: Browser, name: string, all: Participant[]): Promise<Participant> {
   const context = await browser.newContext();
+  await keepDockVisible(context);
   await installPeerConnectionTap(context);
   const page = await context.newPage();
   const messages: string[] = [];

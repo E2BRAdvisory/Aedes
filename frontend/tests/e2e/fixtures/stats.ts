@@ -14,6 +14,12 @@ interface PcTap {
   collisions: number;
   /** setRemoteDescription({type:'rollback'}) and setLocalDescription({type:'rollback'}): the polite side giving way. */
   rollbacks: number;
+  /** Calls of `restartIce()` (the app asks for an ICE restart; each one is an offer with new credentials). */
+  restarts: number;
+  /** `restartIce()` calls per pc, indexed like `pcs` (a rebuilt pair is a new index). */
+  pcRestarts: number[];
+  /** Every offer applied with setRemoteDescription, in any state: the offers this page has received. */
+  offers: number;
 }
 declare global {
   interface Window {
@@ -25,16 +31,18 @@ declare global {
 export async function installPeerConnectionTap(context: BrowserContext): Promise<void> {
   await context.addInitScript(() => {
     const Native = window.RTCPeerConnection;
-    const tap: PcTap = { pcs: [], failures: [], collisions: 0, rollbacks: 0 };
+    const tap: PcTap = { pcs: [], failures: [], collisions: 0, rollbacks: 0, restarts: 0, pcRestarts: [], offers: 0 };
     window.__aedesTap = tap;
     class Tapped extends Native {
       constructor(config?: RTCConfiguration) {
         super(config);
-        tap.pcs.push(this);
+        const index = tap.pcs.push(this) - 1;
+        tap.pcRestarts[index] = 0;
         // eslint-disable-next-line @typescript-eslint/no-deprecated -- only the deprecated callback overload is flagged; the wrapper keeps the promise form
         const srd = this.setRemoteDescription.bind(this);
         // eslint-disable-next-line @typescript-eslint/no-deprecated -- same wrapper
         this.setRemoteDescription = (d: RTCSessionDescriptionInit) => {
+          if (d.type === 'offer') tap.offers++;
           if (d.type === 'offer' && this.signalingState !== 'stable') tap.collisions++;
           if (d.type === 'rollback') tap.rollbacks++;
           return srd(d);
@@ -45,6 +53,12 @@ export async function installPeerConnectionTap(context: BrowserContext): Promise
         this.setLocalDescription = (d?: RTCLocalSessionDescriptionInit) => {
           if (d?.type === 'rollback') tap.rollbacks++;
           return sld(d);
+        };
+        const restartIce = this.restartIce.bind(this);
+        this.restartIce = () => {
+          tap.restarts++;
+          tap.pcRestarts[index] = (tap.pcRestarts[index] ?? 0) + 1;
+          restartIce();
         };
         this.addEventListener('connectionstatechange', () => {
           if (this.connectionState === 'failed') tap.failures.push('connectionState=failed');
@@ -122,4 +136,26 @@ export function cameraEncodings(page: Page): Promise<VideoEncoding[]> {
 export function expectedCameraRung(remotePeers: number): { maxBitrate: number; maxFramerate: number } {
   const { video } = ladderFor(remotePeers);
   return { maxBitrate: video.camBitrate, maxFramerate: video.camFps };
+}
+
+/** How many times the page asked for an ICE restart, and how many RTCPeerConnections it has created since it loaded (a rebuild creates one). */
+export function iceCounters(page: Page): Promise<{ restarts: number; created: number }> {
+  return page.evaluate(() => ({ restarts: window.__aedesTap?.restarts ?? 0, created: window.__aedesTap?.pcs.length ?? 0 }));
+}
+
+/** Offers this page has received and applied since it loaded (see `PcTap.offers`). */
+export function offersReceived(page: Page): Promise<number> {
+  return page.evaluate(() => window.__aedesTap?.offers ?? 0);
+}
+
+/** `restartIce()` calls made on the first `n` pcs of the page (the ones that existed before a rebuild). */
+export function restartsOfFirst(page: Page, n: number): Promise<number> {
+  return page.evaluate((count) => (window.__aedesTap?.pcRestarts ?? []).slice(0, count).reduce((a, b) => a + b, 0), n);
+}
+
+/** One renegotiation now on every open pc of the page: the offer travels to the other side through the server (`webrtc.offer`). */
+export function renegotiateOnce(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    for (const pc of window.__aedesTap?.pcs ?? []) if (pc.connectionState !== 'closed') pc.addTransceiver('video', { direction: 'inactive' });
+  });
 }

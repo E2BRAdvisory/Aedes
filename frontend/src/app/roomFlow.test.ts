@@ -393,6 +393,59 @@ describe('RoomFlow', () => {
     expect(client.joins[1]?.roomId).toBe('demo');
   });
 
+  describe('"use here" refused', () => {
+    const endAndRestart = async (): Promise<ReturnType<typeof vi.fn>> => {
+      const onRestartRefused = vi.fn();
+      flow.dispose();
+      flow = new RoomFlow({ ...ports, onRestartRefused });
+      const first = flow.join(request, 'pw');
+      client.open();
+      await flush();
+      bus.emit('room.joined', joinedFrame());
+      client.joins[0]?.resolve(answer(joinedFrame()));
+      await first;
+      client.closeInfo = { reason: 'superseded', code: 4007 };
+      client.setState('closed');
+      flow.restart();
+      client.open();
+      await flush();
+      expect(client.joins).toHaveLength(2);
+      return onRestartRefused;
+    };
+
+    it('room.name_taken: the owner is told once, with the outcome, instead of the tab waiting on "Connecting..."', async () => {
+      const onRestartRefused = await endAndRestart();
+      client.joins[1]?.reject({ code: 'room.name_taken' });
+      await flush();
+      expect(onRestartRefused).toHaveBeenCalledTimes(1);
+      expect(onRestartRefused).toHaveBeenCalledWith({ kind: 'name_taken' });
+      expect(flow.phase).toBe('idle');
+    });
+
+    it('another failure of the join is reported with its code', async () => {
+      const onRestartRefused = await endAndRestart();
+      client.joins[1]?.reject({ code: 'client.timeout' });
+      await flush();
+      expect(onRestartRefused).toHaveBeenCalledWith({ kind: 'error', code: 'client.timeout' });
+    });
+
+    it('an accepted join is not a refusal', async () => {
+      const onRestartRefused = await endAndRestart();
+      bus.emit('room.joined', joinedFrame());
+      client.joins[1]?.resolve(answer(joinedFrame()));
+      await flush();
+      expect(onRestartRefused).not.toHaveBeenCalled();
+    });
+
+    it('a wait that is replaced or left (client.disconnected) is not a refusal', async () => {
+      const onRestartRefused = await endAndRestart();
+      void flow.join(request, undefined); // a prejoin submit replaces the wait of the restart
+      client.joins[1]?.reject({ code: 'client.disconnected' });
+      await flush();
+      expect(onRestartRefused).not.toHaveBeenCalled();
+    });
+  });
+
   it('auth failure while connecting is a denial that sends the user to the login, not an end', async () => {
     const outcome = flow.join(request, undefined);
     flow.onNotice({ kind: 'auth_required' });
