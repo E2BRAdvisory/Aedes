@@ -1,0 +1,36 @@
+# Server configuration for the load scenarios of cmd/loadgen (P6-T07). It is separate from every other
+# configuration on purpose: it lifts the per-address limits that a single load-generator host would hit and it lets
+# clients without an Origin header connect. NEVER use it for anything but a load run on a closed host.
+#   LOADGEN_PPROF_ADDR=127.0.0.1:6060 go -C backend run -tags loadgen ./cmd/server --config ./cmd/loadgen/loadgen.yaml
+# The secret is a throwaway random value that only exists in this fixture.
+server:
+  listen: 127.0.0.1:3000
+  public_url: http://127.0.0.1:3000
+
+log:
+  level: warn
+  format: text
+
+auth:
+  secret: 5d0c1e0d6b7f4a39a8c2e47b91f3d6a05c8e2b4f7a1d93e60b5c7a2f4e8d1b36
+
+observability:
+  metrics:
+    enabled: true
+    listen: 127.0.0.1:9100
+
+signaling:
+  # Load generators are not browsers and send no Origin header.
+  allow_missing_origin: true
+  # Every simulated session comes from 127.0.0.1: the per-address connection cap is raised here only.
+  max_conns_per_ip: 100000
+
+ratelimit:
+  http:
+    connect_token: {max: 6000000, window: 1m, burst: 100000}
+    ws_upgrade: {max: 6000000, window: 1m, burst: 100000}
+
+room:
+  # Idle rooms close quickly, so that the goroutine count returns to its baseline soon after the teardown.
+  idle_ttl: 10s
+  reaper_interval: 5s
