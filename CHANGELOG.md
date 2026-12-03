@@ -5,6 +5,81 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
+## [1.18.0] - 2026-12-03
+
+This release closes Phase 6 (and with it milestone M3): the web app gains the invite QR code, an app switcher, landing-page effects,
+emoji in the display name, an optional Google Translate fallback and opt-in browser telemetry, the server can hand the browser a public
+Sentry DSN, and the exit checks fixed the last rough edges. The signaling protocol did not change.
+
+### Added
+- Web app, invite QR code: the share menu draws the invite link as a QR code, generated in the browser (a lazy chunk; no request to a
+  third party). The room key (`#clavis`) exists only in the pixels of the canvas, and only after the explicit "Show QR code with the room
+  key" item; it is never written to the DOM, a request or a log. The code is also on `/customizeRoom`. `qrcode-generator` is a new
+  dependency (`jsqr`, dev only, reads the code back in the tests). With `main.share_room` off the whole share menu, QR included, is
+  hidden (P6-T12).
+- Web app, app switcher: a menu fed by `brand.app_switcher` (`enabled`, `url`, `label`, `<id>_url`, `<id>_label`; `http` and `https`
+  only, at most 8 entries) in the Limen header and on the landing page. Links open with `noopener,noreferrer` (P6-T12).
+- Web app, landing page: spotlight, cursor light and seasonal snow in a lazy chunk. They stay off with `prefers-reduced-motion`, on
+  mobile and touch devices and on low-power ones (`saveData`, 2 cores or fewer, 2 GB or less). Snow is off by default and the switch
+  is offered in December and January only (P6-T12).
+- Web app, prejoin: an emoji picker for the display name (it reuses the chat picker, lazy); the name limit counts code points
+  (P6-T12).
+- Web app, translation fallback: the Google Translate widget starts only when `brand.translation_fallback` is `google` and the browser
+  language is not one of the 27 shipped ones; the script is not even created otherwise, and a blocked script raises no error. It is
+  never mounted on a room route (`/join`, `/join/<room>`: prejoin, room, breakouts) nor on `/activeRooms`, and the room surfaces (video
+  grid, chat drawer, log, message bodies, composer, name field) carry `translate="no"`. The CSP needs the four hosts of
+  `http.csp.extra_*` ([self-hosting guide](docs/self-hosting.md#app-switcher-translation-fallback-and-telemetry)) (P6-T12).
+- Web app, telemetry, opt-in: Umami (from `GET /stats`) and a Sentry-compatible error reporter (lazy). Both respect Do Not Track and
+  Global Privacy Control, automatic page tracking is off and only route templates are sent, and errors carry the class and code
+  locations, scrubbed (the message is cut out of the stack text before parsing). Tests prove that `#clavis`, chat text, names and room
+  names never leave the browser. Nothing is loaded until the operator configures it (P6-T12).
+- Server: `observability.sentry.browser_dsn` (`AEDES_OBSERVABILITY_SENTRY_BROWSER_DSN`, and the legacy `SENTRY_BROWSER_DSN` with the
+  MiroTalk compatibility env) is the public DSN of the web app, separate from `observability.sentry.dsn`. It must be `https`, carry a
+  public key only (no secret key, query or fragment), have a numeric project id, differ from the server DSN, and an error never echoes
+  the value. `GET /stats` then answers `sentry: {dsn, environment}` (additive; without the key it is still `{"enabled": false}`).
+  The CSP `connect-src` opens for the origin of that DSN only while the key is set. The server DSN is never exposed (P6-T12).
+- Build: `THIRD_PARTY_NOTICES.txt` in the bundle (packages and full licence texts taken from the esbuild metafiles, plus the MediaPipe
+  runtime that is copied), deterministic, precompressed and served from `/`; the chunks do not grow (P6-T12).
+- Docs: the self-hosting guide documents `brand.app_switcher`, the translation fallback, Umami and the browser Sentry, and
+  `docker/config.example.yaml` shows the commented key (P6-T12).
+
+### Changed
+- Tests: the lobby-waiter resume tests wait until the hub has the connection loss before they move the clock or send a host command,
+  so a stalled host no longer ends the session as a ghost (`session.resume_expired`). No production code changed (W18 gate).
+- No signaling message type was added or changed (`ProtocolMinor` stays 0, the golden files are identical to 1.17.0). The only REST
+  change is the optional `sentry` object of `GET /stats`. The only configuration change is the optional `observability.sentry.browser_dsn`.
+
+### Fixed
+- Telemetry: the stack scrubbing no longer lets a multi-line error message imitate a frame, and a Google Translate start still in
+  flight is cancelled when the visitor walks into a room (the picker also releases its observer and timer).
+- The landing snow canvas debounces its resize (150 ms) and cancels the pending re-seed on unmount.
+- `main.share_room` off hides the whole share menu, the QR code included.
+
+### Milestone M3
+The Phase 6 exit checks passed on the release candidate: the full Go and frontend suites, the multi-browser end-to-end suite in Docker
+(65 tests, 64 passed, 1 skipped, 0 flaky, twice), the real coturn allocation, the compose stack (base, Desktop and every profile),
+`govulncheck`, `gosec`, lint with every build tag and the bundle secret scan. The compressed image is 36.43 MB (36,433,687 bytes),
+under the 40 MiB limit. 15 of the 16 P2 rows of the parity matrix are met; the sixteenth, "Legacy `mirotalk:*` aliases", is waived by
+the project owner.
+
+### Known limitations
+- Google Translate, Umami and Sentry were proven against test doubles only, not against the real services; the QR code was read back by
+  a decoder in the tests, not by a phone.
+- The recipient of a translated message does not see "Translated from": it needs a field in the chat payload ([03] 5.2 and 7.3), so
+  the end-to-end test for it is still `test.fixme`.
+- 15 of the 77 button flags are not yet connected to a control (`chat.attach`, `caption.language`, `position`, `maximize`, `save`
+  and `engine`, `settings.noise_suppression`, `settings.virtual_background` and the `whiteboard.*` tools): setting them has no effect
+  for now.
+- Some Vitest and Go tests use fixed timeouts (5 s to 120 s) and fail on a saturated or suspended host; each passes alone on a normal
+  load. A lobby timeout that reaches a room just before the loss of the waiter's connection ends that session, and the waiter rejoins.
+- The CI coturn step has not yet run on a hosted runner, and no test of this release ran on real devices; run the two-device smoke of
+  the release checklist before you rely on a deployment.
+
+### Upgrade note
+Aedes keeps room state in memory. Upgrading restarts the server: running meetings end, browsers reconnect and rejoin, and anything
+held only by the server is lost. Plan it for a quiet moment ("Upgrades and restarts" in `docs/self-hosting.md`). Nothing in the
+configuration is required: the app switcher, the translation fallback and the telemetry stay off until you set their keys.
+
 ## [1.17.0] - 2026-12-02
 
 This release closes Phase 5: the web app is available in 27 languages, the room page mounts the media controls that were still
