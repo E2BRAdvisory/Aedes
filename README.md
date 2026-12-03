@@ -1,84 +1,80 @@
 # Aedes
 
-_Aedes Emmanuelis_ — self-hosted video meetings that run between the browsers.
+_Aedes Emmanuelis_ — videoconferenze self-hosted che viaggiano direttamente tra i browser.
 
-Aedes is a WebRTC video conferencing platform for small groups. Every participant sends audio and video directly to every
-other one (a full mesh, practical limit 4 to 8 people); the Aedes server never touches the media. It does the control
-plane only: signaling, room state, authentication, short-lived TURN credentials and a proxy to external services (AI
-providers, GIF search, webhooks). One Go binary serves the API, the WebSocket signaling and the React web app.
+Aedes è una piattaforma di videoconferenza WebRTC per piccoli gruppi. Ogni partecipante invia audio e video direttamente a
+tutti gli altri (full mesh, limite pratico da 4 a 8 persone); il server Aedes non tocca mai i flussi media. Si occupa solo
+del piano di controllo: signaling, stato delle stanze, autenticazione, credenziali TURN a breve durata e proxy verso servizi
+esterni (provider AI, ricerca GIF, webhook). Un unico binario Go serve l'API, il signaling WebSocket e la web app React.
 
-- **Peer to peer.** Media, chat, file transfer and collaborative documents travel between browsers. A TURN relay
-  ([coturn](https://github.com/coturn/coturn), included in the compose stack) carries only the pairs that cannot reach
-  each other directly. Credentials are generated per join and expire; there is no static TURN password anywhere.
-- **Rooms with access control.** Open rooms, passwords, signed tokens (JWT) or OpenID Connect, composable per room;
-  host controls, lobby, bans, polls, breakout rooms, whiteboard.
-- **AI gateway (optional, off by default).** Any OpenAI-compatible endpoint (Ollama, vLLM, LiteLLM, OpenRouter, ...) for
-  the in-room assistant, translation, transcription and summaries. Server keys never reach the browser; users may bring
-  their own key if you allow it.
-- **Self-hosting first.** One configuration file plus environment variables, a distroless image, a compose stack,
-  Prometheus metrics and signed webhooks.
+- **Peer to peer.** Media, chat, trasferimento file e documenti collaborativi viaggiano tra i browser. Un relay TURN
+  ([coturn](https://github.com/coturn/coturn), incluso nello stack compose) trasporta solo le coppie che non riescono a
+  raggiungersi direttamente. Le credenziali sono generate a ogni ingresso e scadono; non esiste alcuna password TURN statica.
+- **Stanze con controllo d'accesso.** Stanze aperte, password, token firmati (JWT) o OpenID Connect, combinabili per
+  stanza; controlli dell'host, lobby, ban, sondaggi, breakout room, lavagna.
+- **Gateway AI (opzionale, disattivato di default).** Qualsiasi endpoint compatibile con OpenAI (Ollama, vLLM, LiteLLM,
+  OpenRouter, ...) per l'assistente in stanza, la traduzione, la trascrizione e i riassunti. Le chiavi del server non
+  arrivano mai al browser; se lo consenti, gli utenti possono usare una propria chiave.
+- **Pensato per il self-hosting.** Un file di configurazione più variabili d'ambiente, un'immagine distroless, uno stack
+  compose, metriche Prometheus e webhook firmati.
 
-Aedes is a clean-room reimplementation: it shares the external contracts of MiroTalk P2P (REST paths under `/api/v1`,
-the query parameters of `/join`, the `join` and `disconnect` webhook payloads) and none of its code, styles, texts or assets.
-If you are moving from MiroTalk, read [the migration guide](docs/self-hosting.md#migrating-from-mirotalk-p2p).
+I contratti esterni stabili sono i path REST sotto `/api/v1`, i parametri di query di `/join` e i payload dei webhook
+`join` e `disconnect`. Le variabili d'ambiente legacy sono descritte in
+[docs/self-hosting.md](docs/self-hosting.md#legacy-environment-variables).
 
-## Quick start
+## Avvio rapido
 
-You need Docker with Compose v2 (2.24 or newer for the Docker Desktop override) and `openssl`.
+Servono Docker con Compose v2 (2.24 o successivo per l'override di Docker Desktop) e `openssl`.
 
 ```sh
 git clone https://github.com/E2BRAdvisory/aedes.git
 cd aedes
 cp docker/.env.example docker/.env
-# put a fresh random value in AEDES_AUTH_SECRET and in TURN_SECRET (two different ones):
+# metti un valore casuale nuovo in AEDES_AUTH_SECRET e in TURN_SECRET (due valori diversi):
 sed -i.bak "s|^AEDES_AUTH_SECRET=.*|AEDES_AUTH_SECRET=$(openssl rand -hex 32)|; s|^TURN_SECRET=.*|TURN_SECRET=$(openssl rand -hex 32)|" docker/.env && rm docker/.env.bak
 
 # Linux
 docker compose -f docker/docker-compose.yml up -d --build
-# macOS or Windows (Docker Desktop): coturn cannot use host networking there
+# macOS o Windows (Docker Desktop): lì coturn non può usare la rete dell'host
 docker compose -f docker/docker-compose.yml -f docker/docker-compose.desktop.yml up -d --build
 
 curl -sf http://127.0.0.1:3000/readyz
 ```
 
-Open `http://localhost:3000` and create a room. Browsers allow camera and microphone on `http://localhost` and on
-`https://` only: to use Aedes from other machines you need TLS in front of it, which
-[the self-hosting guide](docs/self-hosting.md) walks through together with the coturn ports, the reverse proxy
-(Caddy or nginx), upgrades and the release process.
+Apri `http://localhost:3000` e crea una stanza. I browser consentono fotocamera e microfono solo su `http://localhost` e su
+`https://`: per usare Aedes da altre macchine serve TLS davanti al server, come spiega
+[la guida al self-hosting](docs/self-hosting.md) insieme alle porte di coturn, al reverse proxy (Caddy o nginx), agli
+aggiornamenti e al processo di rilascio.
 
-The server refuses to start with a missing, short or placeholder secret and prints every problem it finds at once.
+Il server si rifiuta di partire con un segreto mancante, troppo corto o lasciato al valore segnaposto, e stampa tutti i
+problemi trovati in una volta sola.
 
-## Documentation
+## Documentazione (in inglese)
 
 | | |
 |---|---|
-| [Self-hosting guide](docs/self-hosting.md) | Quick start in depth, TURN and firewall, TLS and reverse proxy, ngrok demos, webhooks, MiroTalk migration, upgrades |
-| [Configuration reference](docker/config.example.yaml) | The main keys of `config.yaml`, annotated, with defaults; any key can be set from the environment as `AEDES_<SECTION>_<KEY>` |
-| [Webhook receiver example](docs/examples/webhook-receiver/main.go) | A small Go program that verifies the `X-Aedes-Signature` header |
-| [Release checklist](docs/release-checklist.md) | What must hold before a version tag is published |
-| [Security checklist](docs/security-checklist.md) | Each security requirement and the test that proves it |
-| `/api/v1/docs` on a running server | The REST API (OpenAPI), served by the binary itself |
+| [Guida al self-hosting](docs/self-hosting.md) | Avvio rapido in dettaglio, TURN e firewall, TLS e reverse proxy, demo con ngrok, webhook, variabili d'ambiente legacy, aggiornamenti |
+| [Riferimento della configurazione](docker/config.example.yaml) | Le chiavi principali di `config.yaml`, commentate, con i default; ogni chiave si può impostare dall'ambiente come `AEDES_<SECTION>_<KEY>` |
+| [Esempio di ricevitore webhook](docs/examples/webhook-receiver/main.go) | Un piccolo programma Go che verifica l'header `X-Aedes-Signature` |
+| [Checklist di rilascio](docs/release-checklist.md) | Cosa deve valere prima di pubblicare un tag di versione |
+| [Checklist di sicurezza](docs/security-checklist.md) | Ogni requisito di sicurezza e il test che lo dimostra |
+| `/api/v1/docs` su un server avviato | L'API REST (OpenAPI), servita dal binario stesso |
 
-## Develop
+## Sviluppo
 
-Toolchain: Go (see `backend/go.mod`), Node 24 with Yarn 4 through Corepack. If `yarn` resolves to Yarn 1 on your machine
-(no Corepack cache), run `corepack install -g yarn@4.18.1` first.
+Toolchain: Go (vedi `backend/go.mod`), Node 24 con Yarn 4 tramite Corepack. Se sulla tua macchina `yarn` risolve Yarn 1
+(nessuna cache di Corepack), esegui prima `corepack install -g yarn@4.18.1`.
 
 ```sh
 yarn --cwd frontend install --immutable
-yarn --cwd frontend build            # bundle -> frontend/dist, copied into the Go embed directory
+yarn --cwd frontend build            # bundle -> frontend/dist, copiato nella directory di embed di Go
 go -C backend test -race ./...
 go -C backend run ./cmd/server --config ./internal/config/testdata/dev.yaml     # http://localhost:3000
 ```
 
-The server starts without a built bundle too (it then serves a placeholder page), so backend work does not need Node.
+Il server parte anche senza bundle compilato (in quel caso serve una pagina segnaposto), quindi il lavoro sul backend non
+richiede Node.
 
-## In breve (italiano)
+## Licenza e modifiche
 
-Aedes è una piattaforma di videoconferenza WebRTC full-mesh, self-hosted: il server gestisce solo signaling, stanze,
-autenticazione e credenziali TURN, mai i flussi media. L'avvio rapido è sopra; la guida all'installazione, alla
-migrazione da MiroTalk e agli aggiornamenti è in [docs/self-hosting.md](docs/self-hosting.md) (in inglese).
-
-## License and changes
-
-Aedes is released under the [MIT license](LICENSE). Changes by version are in the [changelog](CHANGELOG.md).
+Aedes è rilasciato con [licenza MIT](LICENSE). Le modifiche per versione sono nel [changelog](CHANGELOG.md).

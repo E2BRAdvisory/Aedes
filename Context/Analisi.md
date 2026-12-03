@@ -1,55 +1,47 @@
-## 1. Analisi del Codebase `miroslavpejic85/mirotalk`
+## 1. Contesto e Perimetro Funzionale
 
-`miroslavpejic85/mirotalk` (MiroTalk P2P) è una piattaforma open-source (licenza AGPLv3) di videoconferenza e collaborazione real-time self-hosted basata su architettura **WebRTC Full-Mesh Peer-to-Peer**.
+Aedes è una piattaforma self-hosted di videoconferenza e collaborazione real-time basata su architettura **WebRTC Full-Mesh Peer-to-Peer**.
 
-A differenza della variante *MiroTalk SFU* (che usa `mediasoup` per instradare i flussi media sul server), MiroTalk P2P utilizza il server esclusivamente per **signaling, coordinamento delle stanze, autenticazione e proxy verso servizi esterni**, mentre i flussi audio, video e dati applicativi viaggiano direttamente tra i browser dei partecipanti (con fallback su server TURN/Coturn in presenza di NAT simmetrici o firewall restrittivi).
+Il server viene usato esclusivamente per **signaling, coordinamento delle stanze, autenticazione e proxy verso servizi esterni**, mentre i flussi audio, video e dati applicativi viaggiano direttamente tra i browser dei partecipanti (con fallback su server TURN/Coturn in presenza di NAT simmetrici o firewall restrittivi).
 
-### Anatomia della Repository e Stack Attuale
+### Topologia Media e Dati
 
-Il progetto originale è costruito su uno stack JavaScript monolitico senza build-step moderno sul frontend:
+- **Full-Mesh Media:** In una stanza con N partecipanti, ogni client apre N - 1 connessioni `RTCPeerConnection`. Questo garantisce latenza minima e qualità fino a 8K @ 60fps senza costi di transcodifica server, ma limita la scalabilità pratica a 4–8 partecipanti attivi per stanza a causa del carico di upload/decoding sui client.
 
-- **Backend (`app/src/`):** Node.js con **Express**, **Socket.IO** per il signaling bidirezionale, `httpolyglot` per gestire HTTP/HTTPS sullo stesso porta/processo, e configurazione centralizzata tramite `.env` + `app/src/config.js`. Il punto di ingresso principale (`app/src/server.js`) gestisce in un unico file di grandi dimensioni sia le rotte REST/webhook sia l'intero albero di eventi Socket.IO e lo stato in-memory delle stanze.
+- **RTCDataChannel:** Utilizzato per il trasferimento file P2P cifrato DTLS, la sincronizzazione dell'editor collaborativo e i tratti della lavagna condivisa.
 
-- **Frontend (`public/`):** Vanilla JavaScript (ES6+), HTML5 e CSS3 puro (circa 72% JS, 14% HTML, 13% CSS). L'intera logica client (gestione DOM, `RTCPeerConnection`, DataChannel, whiteboard, chat, impostazioni) risiede in script globali (es. `client.js`) con manipolazione imperativa del DOM.
+### Mappa delle Funzionalità
 
-- **Topologia Media e Dati:**
+| Dominio | Funzionalità |
+| :- | :- |
+| **Audio / Video** | Streaming fino a 8K @ 60fps, Screen Sharing, Picture-in-Picture (PiP) |
+| **Effetti Video &amp; Audio** | Virtual Background (Blur / Immagine custom), AI Noise Suppression |
+| **Comunicazione** | Chat pubblica e privata, Markdown, Emoji picker, ricerca GIF, export chat |
+| **Collaborazione** | Whiteboard interattiva, Shared P2P Editor, File Sharing P2P, Live Polls |
+| **Gestione Stanze** | Breakout Rooms (sub-stanze, timer, broadcast, richiamo), Lobby/Waiting Room |
+| **Registrazione &amp; Voice** | Registrazione locale (schermo + cam + audio), Live Captions &amp; Comandi Vocali |
+| **AI Assistant** | Assistente multi-provider OpenAI-compatibile (vedi §3) |
+| **Sicurezza &amp; Controllo** | Host protection, Password stanza, OIDC Login, credenziali JWT, ban/kick/mute |
+| **Ecosistema &amp; API** | REST API (creazione meeting/token), Webhooks, Slack/Mattermost, Iframe/Widget |
 
-  - **Full-Mesh Media:** In una stanza con N partecipanti, ogni client apre N - 1 connessioni `RTCPeerConnection`. Questo garantisce latenza minima e qualità fino a 8K @ 60fps senza costi di transcodifica server, ma limita la scalabilità pratica a 4–8 partecipanti attivi per stanza a causa del carico di upload/decoding sui client.
+### Principi di Progetto
 
-  - **RTCDataChannel:** Utilizzato per il trasferimento file P2P cifrato DTLS, la sincronizzazione dell'editor collaborativo e i tratti della lavagna condivisa.
+1. **Disaccoppiamento:** stato delle stanze, logica di business, signaling e rendering UI vivono in moduli separati con confini espliciti.
 
-### Mappa Completa delle Funzionalità Originali
+2. **Signaling su WebSocket nativo:** WebSocket RFC 6455 con envelope JSON tipizzato, senza framing proprietario né polling fallback.
 
-| Dominio | Funzionalità | Meccanismo Implementativo Originale |
-| :- | :- | :- |
-| **Audio / Video** | Streaming fino a 8K @ 60fps, Screen Sharing, Picture-in-Picture (PiP) | `navigator.mediaDevices.getUserMedia` / `getDisplayMedia` + rinegoziazione SDP via Socket.IO |
-| **Effetti Video & Audio** | Virtual Background (Blur / Immagine custom), AI Noise Suppression | MediaPipe Tasks Vision (WASM + WebGL2 + Canvas capture a 720p/15fps) e Web Audio API |
-| **Comunicazione** | Chat pubblica e privata, Markdown, Emoji picker, ricerca GIF (KLIPY), export chat | Eventi Socket.IO con rendering client-side e sanitizzazione HTML |
-| **Collaborazione** | Whiteboard interattiva, Shared P2P Editor, File Sharing P2P, Live Polls | Canvas HTML5 + eventi Socket.IO / `RTCDataChannel` (chunking binario con backpressure per file) |
-| **Gestione Stanze** | Breakout Rooms (sub-stanze, timer, broadcast, richiamo), Lobby/Waiting Room | Partizionamento logico delle room Socket.IO lato server + timer sincronizzati |
-| **Registrazione & Voice** | Registrazione locale (schermo + cam + audio), Live Captions & Comandi Vocali | `MediaRecorder` API (WebM/MP4) e Web Speech API (`SpeechRecognition`) |
-| **AI Assistant** | Integrazione ChatGPT | Endpoint backend `/chatgpt` che inoltra prompt alle API OpenAI con chiave statica |
-| **Sicurezza & Controllo** | Host protection, Password stanza, OIDC Login, credenziali JWT, ban/kick/mute | Middleware Express + validazione token al momento del `join` Socket.IO |
-| **Ecosistema & API** | REST API (creazione meeting/token), Webhooks, Slack/Mattermost, Iframe/Widget | Rotte Express `/api/v1/*`, chiamate HTTP outbound su eventi stanza, query params URL per embed |
+3. **UI reattiva:** uno state manager reattivo sincronizza lo stato WebRTC (tracce mute/unmute, peer disconnessi, breakout rooms) con l'interfaccia.
 
-### Criticità dell'Architettura Originale (Motivazioni della Riscrittura)
-
-1. **Accoppiamento Stretto (Tight Coupling):** Stato delle stanze, logica di business, signaling e rendering UI sono fortemente intrecciati in file monolitici.
-
-2. **Overhead e Lock-in di Socket.IO:** Socket.IO introduce framing proprietario, polling fallback non necessari nei browser moderni e complessità nella tipizzazione dei messaggi rispetto a WebSocket nativi RFC 6455 con envelope JSON/Protobuf tipizzato.
-
-3. **Manipolazione Imperativa del DOM:** L'assenza di uno state manager reattivo rende fragile la sincronizzazione tra stato WebRTC (tracce mute/unmute, peer disconnessi, breakout rooms) e interfaccia utente.
-
-4. **AI Hardcoded su OpenAI:** L'integrazione ChatGPT non supporta endpoint locali (Ollama, vLLM), router multi-modello (LiteLLM, OpenRouter) né configurazioni granulari per provider/modello.
+4. **AI multi-provider:** supporto a endpoint locali (Ollama, vLLM), router multi-modello (LiteLLM, OpenRouter) e configurazioni granulari per provider/modello.
 
 ## 2. Architettura Target: Backend in Golang e Frontend in React.js
 
-La riscrittura mantiene invariata l'efficienza della topologia **WebRTC Full-Mesh + DataChannels** per i media (preservando la natura lightweight e zero-media-server di MiroTalk P2P), sostituendo l'intero control plane con un **singolo binario Go ad alte prestazioni** e una **SPA React + TypeScript modulare**.
+L'architettura usa la topologia **WebRTC Full-Mesh + DataChannels** per i media (lightweight, senza media server), con un control plane composto da un **singolo binario Go ad alte prestazioni** e una **SPA React + TypeScript modulare**.
 
 ### Struttura del Monorepo Proposto
 
 ```text
-mirotalk-go-react/
+aedes/
 ├── backend/                          # Modulo Go (go 1.23+)
 │   ├── cmd/server/main.go            # Entrypoint, graceful shutdown, embed static frontend
 │   ├── internal/
@@ -121,7 +113,7 @@ mirotalk-go-react/
 
 4. **Deployment Single-Binary:**
 
-   - Tramite `//go:embed`, il bundle statico di React compilato viene incorporato direttamente nel binario Go, mantenendo la semplicità di deploy "zero-dipendenze" tipica di MiroTalk.
+   - Tramite `//go:embed`, il bundle statico di React compilato viene incorporato direttamente nel binario Go, con un deploy "zero-dipendenze".
 
 ### Progettazione Dettagliata del Frontend React.js
 
@@ -191,7 +183,7 @@ ai:
       models: [] # Se vuoto, il backend interroga GET {base_url}/models dinamicamente
       system_prompt: "Sei un assistente per meeting aziendali."
       extra_headers:
-        X-Source-App: "mirotalk-go"
+        X-Source-App: "aedes"
 
     - id: "openrouter"
       name: "OpenRouter Cloud"
@@ -201,7 +193,7 @@ ai:
       models: ["anthropic/claude-3.5-sonnet", "openai/gpt-4o", "google/gemini-2.0-flash-001"]
       extra_headers:
         HTTP-Referer: "https://meet.example.com"
-        X-Title: "MiroTalk Go"
+        X-Title: "Aedes"
 ```
 
 ### Architettura del Modulo `backend/internal/ai/`
