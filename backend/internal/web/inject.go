@@ -51,6 +51,23 @@ func cleanText(s string, limit int) string {
 	return s
 }
 
+// The icon and the Open Graph card of the Aedes visual identity, served from the bundle (frontend/public). A deployment
+// replaces them with brand.site.apple_touch_icon_path and brand.og.image; setting either to an empty string turns it off.
+const (
+	defaultAppleTouchIcon = "/apple-touch-icon.png"
+	defaultOGImage        = "/og-image.png"
+)
+
+// brandAsset reads an open-section key: absent means the default, present means what the operator wrote (an empty or unsafe
+// value gives "", so the tag disappears).
+func brandAsset(section config.StringMap, key, def string) string {
+	v, ok := section[key]
+	if !ok {
+		return def
+	}
+	return safeURL(v)
+}
+
 // safeURL accepts an absolute http(s) URL or a root-relative path and returns "" for anything else (javascript:,
 // data:, protocol-relative, backslashes, control characters).
 func safeURL(raw string) string {
@@ -104,12 +121,16 @@ func buildPageData(cfg *config.Config, kind string) pageData {
 	if kind == kindJoin {
 		d.Description = firstNonEmpty(cleanText(brand.App.JoinDescription, maxDescLen), d.Description)
 	}
-	d.AppleTouchIcon = safeURL(brand.Site["apple_touch_icon_path"])
+	d.AppleTouchIcon = brandAsset(brand.Site, "apple_touch_icon_path", defaultAppleTouchIcon)
 	d.OGType = firstNonEmpty(cleanText(brand.OG["type"], 64), "website")
 	d.OGSiteName = firstNonEmpty(cleanText(brand.OG["site_name"], maxTitleLen), name)
 	d.OGTitle = firstNonEmpty(cleanText(brand.OG["title"], maxTitleLen), d.Title)
 	d.OGDescription = firstNonEmpty(cleanText(brand.OG["description"], maxDescLen), d.Description)
-	d.OGImage = safeURL(brand.OG["image"])
+	d.OGImage = brandAsset(brand.OG, "image", defaultOGImage)
+	if d.OGImage == defaultOGImage {
+		// Link previews need an absolute URL; behind no public_url the root-relative path is the best that can be said.
+		d.OGImage = publicBase(cfg) + defaultOGImage
+	}
 	d.OGURL = safeURL(brand.OG["url"])
 	if kind == kindJoin || kind == kindNotFound {
 		// Room URLs are private and a 404 has no identity: no canonical, no og:url override, no structured data.

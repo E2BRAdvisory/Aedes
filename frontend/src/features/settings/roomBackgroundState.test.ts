@@ -52,13 +52,13 @@ describe('readRoomPalette', () => {
   it('reads the tokens the page has, themes included', () => {
     document.documentElement.style.setProperty('--text-secondary', '#102030');
     expect(readRoomPalette().text).toMatchObject({ r: 16, g: 32, b: 48 });
-    expect(readRoomPalette().muted).toMatchObject({ r: 110, g: 106, b: 97 }); // the muted colour of the dark base
+    expect(readRoomPalette().muted).toMatchObject({ r: 138, g: 157, b: 154 }); // the muted colour of the dark base (#8A9D9A)
   });
 
   it('falls back to the palette of the base when the stylesheet is not there', () => {
-    expect(readRoomPalette().canvas).toMatchObject({ r: 18, g: 20, b: 23 });
+    expect(readRoomPalette().canvas).toMatchObject({ r: 14, g: 22, b: 21 });
     document.documentElement.setAttribute('data-theme', 'light');
-    expect(readRoomPalette().canvas).toMatchObject({ r: 242, g: 239, b: 233 });
+    expect(readRoomPalette().canvas).toMatchObject({ r: 243, g: 247, b: 246 });
   });
 });
 
@@ -80,11 +80,11 @@ describe('roomDimFloor', () => {
     }
   });
 
-  it('asks for more than the secondary text alone where the muted text is the harder one', () => {
-    // the muted colour of the dark theme is close to mid grey: a picture of that luminance hurts it first
-    const p = palette('dark');
-    const found = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4].some((l) => roomDimFloor(l, p) > minimumDim(l, p.text, p.canvas, 4.5));
-    expect(found).toBe(true);
+  it('never asks for less than the secondary text alone needs (the muted text is AA now, so it is the lighter constraint)', () => {
+    for (const base of ['dark', 'light'] as const) {
+      const p = palette(base);
+      for (const l of [0.05, 0.1, 0.2, 0.3, 0.5, 0.8]) expect(roomDimFloor(l, p), `${base} ${String(l)}`).toBeGreaterThanOrEqual(minimumDim(l, p.text, p.canvas, 4.5));
+    }
   });
 
   it('never goes past the cap', () => {

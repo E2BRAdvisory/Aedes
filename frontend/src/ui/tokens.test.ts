@@ -53,6 +53,19 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** CIE L*a*b* (D65) of a #rrggbb colour, to compare two hues by perceived distance. */
+function lab(color: string): [number, number, number] {
+  const [r, g, b] = hex(color).map((channel) => {
+    const c = channel / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const x = f((r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047);
+  const y = f(r * 0.2126 + g * 0.7152 + b * 0.0722);
+  const z = f((r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+
 type Theme = 'dark' | 'light';
 const palette = (theme: Theme) => (theme === 'dark' ? dark : light);
 const value = (theme: Theme, token: string): string => {
@@ -78,60 +91,18 @@ describe('contrast of the token pairs (WCAG 2.2 AA)', () => {
     });
   });
 
-  it('dark: Verde Ossidiana and Ocra text reach 4.5:1 on canvas and surface; Terracotta on canvas', () => {
-    for (const surface of ['bg-canvas', 'bg-surface'] as const) {
-      expect(contrast(value('dark', 'accent-primary'), value('dark', surface)), `accent-primary on ${surface}`).toBeGreaterThanOrEqual(TEXT_AA);
-      expect(contrast(value('dark', 'accent-warn'), value('dark', surface)), `accent-warn on ${surface}`).toBeGreaterThanOrEqual(TEXT_AA);
-    }
-    expect(contrast(value('dark', 'accent-danger'), value('dark', 'bg-canvas'))).toBeGreaterThanOrEqual(TEXT_AA);
-  });
-
-  it('button fills: dark text on Verde Ossidiana (dark) and on Terracotta (both themes) reaches 4.5:1', () => {
-    expect(contrast(value('dark', 'bg-canvas'), value('dark', 'accent-primary'))).toBeGreaterThanOrEqual(TEXT_AA);
-    expect(contrast(value('dark', 'bg-canvas'), value('dark', 'accent-danger'))).toBeGreaterThanOrEqual(TEXT_AA);
-    // the light theme uses --text-primary (#121417, the same dark ink) on the Terracotta fill: see Button.css
-    expect(contrast(value('light', 'text-primary'), value('light', 'accent-danger'))).toBeGreaterThanOrEqual(TEXT_AA);
-  });
-
   /**
-   * Token pairs of Context/Brand.md that do NOT reach AA and that NO primitive renders as text (the primitives are
-   * checked from their own stylesheets in contrast.test.ts, and every pair they render passes). The list is a reminder for
-   * whoever owns the brand: the tokens are not touched here. Each entry pins the measured ratio, so when a token is
-   * fixed this test fails and the entry is deleted.
+   * Every text token on every surface and the label of every filled button: AA in both themes (the old palette left text-muted
+   * and the light Terracotta/Ocra below it; the Deep Forest Teal palette closes those gaps, so they are asserted, not listed).
    */
-  describe('known gaps of the tokens (no primitive uses these pairs as text)', () => {
-    const GAPS: readonly { theme: Theme; fg: string; bg: string; required: number; use: string }[] = [
-      { theme: 'dark', fg: 'text-muted', bg: 'bg-canvas', required: TEXT_AA, use: 'muted text (3.4:1)' },
-      { theme: 'dark', fg: 'text-muted', bg: 'bg-surface', required: TEXT_AA, use: 'muted text (3.0:1)' },
-      { theme: 'dark', fg: 'accent-danger', bg: 'bg-surface', required: TEXT_AA, use: 'Terracotta text on a card (4.49:1, 0.01 short)' },
-      { theme: 'dark', fg: 'accent-danger', bg: 'bg-surface-hover', required: TEXT_AA, use: 'Terracotta text on hover (4.0:1)' },
-      { theme: 'light', fg: 'text-muted', bg: 'bg-canvas', required: TEXT_AA, use: 'muted text (3.8:1)' },
-      { theme: 'light', fg: 'text-muted', bg: 'bg-surface', required: TEXT_AA, use: 'muted text (3.4:1)' },
-      { theme: 'light', fg: 'accent-primary', bg: 'bg-canvas', required: TEXT_AA, use: 'green text on the light canvas (4.29:1)' },
-      { theme: 'light', fg: 'accent-primary', bg: 'bg-surface', required: TEXT_AA, use: 'green text on the light surface (3.85:1)' },
-      { theme: 'light', fg: 'bg-canvas', bg: 'accent-primary', required: TEXT_AA, use: 'light label on the green fill (4.29:1)' },
-      { theme: 'light', fg: 'accent-danger', bg: 'bg-canvas', required: TEXT_AA, use: '--accent-danger is not redefined for the light theme (3.18:1)' },
-      { theme: 'light', fg: 'accent-danger', bg: 'bg-surface', required: NON_TEXT_AA, use: '--accent-danger is not redefined for the light theme (2.85:1, not even 3:1 as a glyph)' },
-      { theme: 'light', fg: 'accent-warn', bg: 'bg-canvas', required: NON_TEXT_AA, use: '--accent-warn is not redefined for the light theme (2.09:1)' },
-      { theme: 'light', fg: 'accent-warn', bg: 'bg-surface', required: NON_TEXT_AA, use: '--accent-warn is not redefined for the light theme (1.87:1)' },
-    ];
-
-    it.each(GAPS)('$theme: $fg on $bg is below $required:1 ($use)', ({ theme, fg, bg, required }) => {
-      expect(contrast(value(theme, fg), value(theme, bg))).toBeLessThan(required);
+  describe.each<Theme>(['dark', 'light'])('%s theme: the complete set of text pairs', (theme) => {
+    const TEXT_TOKENS = ['text-primary', 'text-secondary', 'text-muted', 'accent-primary', 'accent-danger', 'accent-warn'] as const;
+    it.each(SURFACES.flatMap((surface) => TEXT_TOKENS.map((text) => [text, surface] as const)))('%s on %s reaches 4.5:1', (text, surface) => {
+      expect(contrast(value(theme, text), value(theme, surface))).toBeGreaterThanOrEqual(TEXT_AA);
     });
 
-    it('no primitive sets its text colour to a token listed above (those pairs are not rendered as text)', () => {
-      const listed = new Set(['text-muted', 'accent-danger', 'accent-primary', 'accent-warn']);
-      for (const file of cssFiles('src/ui')) {
-        const css = read(file).replace(/\/\*[\s\S]*?\*\//g, '');
-        for (const rule of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-          const colour = /(?<![\w-])color\s*:\s*var\(--([\w-]+)\)/.exec(rule[2] ?? '')?.[1];
-          if (colour === undefined || !listed.has(colour)) continue;
-          // allowed only for glyph-only rules (3:1 is the requirement and contrast.test.ts measures it)
-          const selector = (rule[1] ?? '').trim();
-          expect(selector, `${file}: ${selector} sets text colour var(--${colour})`).toMatch(/icon|check|chevron|tone-|--success|--error|--info/);
-        }
-      }
+    it.each(['accent-primary', 'accent-danger'] as const)('the canvas colour is a readable label on the %s fill', (fill) => {
+      expect(contrast(value(theme, 'bg-canvas'), value(theme, fill))).toBeGreaterThanOrEqual(TEXT_AA);
     });
   });
 });
@@ -143,31 +114,46 @@ describe('tokens.css', () => {
   const BRAND_TOKENS = [
     'bg-canvas', 'bg-surface', 'bg-surface-hover', 'bg-overlay', 'border-subtle', 'border-strong', 'border-active',
     'text-primary', 'text-secondary', 'text-muted', 'accent-primary', 'accent-primary-bg', 'accent-danger', 'accent-danger-bg',
-    'accent-warn', 'font-display', 'font-sans', 'font-mono', 'radius-sm', 'radius-md', 'radius-lg', 'radius-pill', 'dock-height', 'header-height',
+    'accent-warn', 'brand-teal', 'brand-vermilion', 'brand-charcoal', 'brand-sage', 'brand-white', 'font-display', 'font-sans', 'font-mono', 'radius-sm', 'radius-md', 'radius-lg', 'radius-pill', 'dock-height', 'header-height',
   ];
 
   it('defines every token of Brand.md section 3.A, dark by default', () => {
     expect([...dark.keys()].sort()).toEqual(BRAND_TOKENS.map((name) => `--${name}`).sort());
-    expect(dark.get('--bg-canvas')).toBe('#121417');
-    expect(dark.get('--accent-primary')).toBe('#389882');
-    expect(dark.get('--accent-danger')).toBe('#C86D51');
+    expect(dark.get('--bg-canvas')).toBe('#0E1615');
+    expect(dark.get('--accent-primary')).toBe('#3DB8A5');
+    expect(dark.get('--accent-danger')).toBe('#E8707A');
     expect(dark.get('--accent-warn')).toBe('#D99B52');
     expect(dark.get('--header-height')).toBe('56px');
   });
 
   it('overrides exactly the light-theme tokens of Brand.md', () => {
     expect([...lightOverrides.keys()].sort()).toEqual(
-      ['bg-canvas', 'bg-surface', 'bg-surface-hover', 'bg-overlay', 'border-subtle', 'border-strong', 'border-active', 'text-primary', 'text-secondary', 'text-muted', 'accent-primary', 'accent-primary-bg']
+      ['bg-canvas', 'bg-surface', 'bg-surface-hover', 'bg-overlay', 'border-subtle', 'border-strong', 'border-active', 'text-primary', 'text-secondary', 'text-muted', 'accent-primary', 'accent-primary-bg', 'accent-danger', 'accent-danger-bg', 'accent-warn']
         .map((name) => `--${name}`)
         .sort(),
     );
-    expect(lightOverrides.get('--bg-canvas')).toBe('#F2EFE9');
-    expect(lightOverrides.get('--border-active')).toBe('#2E7D6B');
+    expect(lightOverrides.get('--bg-canvas')).toBe('#F3F7F6');
+    expect(lightOverrides.get('--border-active')).toBe('#004B44');
+    expect(lightOverrides.get('--text-primary')).toBe('#1E2022'); // Carbon Charcoal
+    expect(lightOverrides.get('--accent-primary')).toBe('#004B44'); // Deep Forest Teal
   });
 
   it('keeps the colour semantics: Verde Ossidiana is the active border, Ocra differs from Terracotta', () => {
     expect(dark.get('--border-active')).toBe(dark.get('--accent-primary'));
     expect(dark.get('--accent-warn')).not.toBe(dark.get('--accent-danger'));
+  });
+
+  it('carries the brand palette of Brand.md as constants, equal in both themes', () => {
+    expect([dark.get('--brand-teal'), dark.get('--brand-vermilion'), dark.get('--brand-charcoal'), dark.get('--brand-sage'), dark.get('--brand-white')]).toEqual(['#004B44', '#F04E23', '#1E2022', '#DCE8E6', '#FFFFFF']);
+    for (const name of lightOverrides.keys()) expect(name.startsWith('--brand-'), name).toBe(false);
+  });
+
+  it('keeps the brand Vermilion apart from Terracotta (error): different hue and a CIE76 distance of at least 35 in both themes', () => {
+    for (const theme of ['dark', 'light'] as const) {
+      const [l1, a1, b1] = lab(value(theme, 'accent-danger'));
+      const [l2, a2, b2] = lab(value(theme, 'brand-vermilion'));
+      expect(Math.hypot(l1 - l2, a1 - a2, b1 - b2), theme).toBeGreaterThanOrEqual(35);
+    }
   });
 
   it('uses the font families that fonts.css declares', () => {
@@ -188,7 +174,7 @@ describe('stylesheets of the primitives', () => {
 
   it('exist for every styled primitive', () => {
     expect(files.map((f) => path.basename(f)).sort()).toEqual(
-      ['Button.css', 'Dialog.css', 'Drawer.css', 'Menu.css', 'Select.css', 'Slider.css', 'Spinner.css', 'Switch.css', 'Tabs.css', 'Toast.css', 'Tooltip.css', 'base.css', 'icons.css'].sort(),
+      ['Button.css', 'Dialog.css', 'Drawer.css', 'Menu.css', 'Select.css', 'Slider.css', 'Spinner.css', 'Switch.css', 'Tabs.css', 'Toast.css', 'Tooltip.css', 'base.css', 'icons.css', 'BrandMark.css'].sort(),
     );
   });
 
@@ -292,17 +278,7 @@ describe('fonts', () => {
   it('is linked from index.html together with the favicon; tokens.css is linked by the build', () => {
     const html = read('index.html');
     expect(html).toContain('<link rel="stylesheet" href="/fonts/fonts.css" />');
-    expect(html).toContain('<link rel="icon" href="/favicon.svg" type="image/svg+xml" />');
+    expect(html).toContain('<link rel="icon" href="/favicon.svg" type="image/svg+xml" />'); // the full icon set is asserted in tools/brandAssets.test.ts
     expect(read('build.mjs')).toContain('/tokens.css');
-  });
-});
-
-describe('favicon.svg', () => {
-  it('is the micro-favicon of Brand.md: 32x32 seal, slate ground, travertine strokes, one green stroke', () => {
-    const svg = read('public/favicon.svg');
-    expect(svg).toContain('viewBox="0 0 32 32"');
-    expect(svg).toContain('<rect width="32" height="32" rx="7" fill="#121417"/>');
-    expect(svg.match(/#389882/g)?.length).toBe(2); // the green bar and its terminal
-    expect(svg).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
   });
 });

@@ -25,7 +25,9 @@ describe('LimenHeader', () => {
       </LimenHeader>,
     );
     expect(screen.getByRole('banner')).not.toBeNull();
-    expect(screen.getByRole('img', { name: 'Aedes' }).textContent).toContain('Æ');
+    const brand = screen.getByRole('img', { name: 'Aedes' });
+    expect(brand.querySelector('svg.ae-mark')).not.toBeNull();
+    expect(brand.textContent).toBe('Aedes');
     expect(screen.getByRole('button', { name: /Copy invite link for room ae-room-1/ })).not.toBeNull();
     expect(screen.getByText('No one else yet')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Moderation' })).not.toBeNull();

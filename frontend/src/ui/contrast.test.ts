@@ -504,12 +504,12 @@ describe('contrast of what the primitives render (resolved from the stylesheets)
   it('resolves the cascade for every described element (sanity of the resolver itself)', () => {
     // the light primary button must pick the light override, the dark one the token fill
     const primary = SCENARIOS.find((s) => s.name === 'Button primary label') as Scenario;
-    expect(hexOf(measure(primary, 'dark', 'bg-canvas', 'base').bg)).toBe('#389882');
-    expect(measure(primary, 'light', 'bg-canvas', 'base').bg.r).toBeGreaterThan(200); // a pale tint, not the green fill
+    expect(hexOf(measure(primary, 'dark', 'bg-canvas', 'base').bg)).toBe('#3db8a5');
+    expect(hexOf(measure(primary, 'light', 'bg-canvas', 'base').bg)).toBe('#004b44'); // Deep Forest Teal, the same solid fill
     // pressed + danger keeps the Terracotta tint (specificity beats [aria-pressed])
     const muted = SCENARIOS.find((s) => s.name === 'IconButton ghost tone-danger pressed glyph') as Scenario;
     const mutedDark = measure(muted, 'dark', 'bg-surface', 'base');
-    expect(hexOf(mutedDark.fg)).toBe('#c86d51');
+    expect(hexOf(mutedDark.fg)).toBe('#e8707a');
     expect(mutedDark.bg.r).toBeGreaterThan(mutedDark.bg.b + 8); // reddish ground: the danger tint, not the neutral hover grey
     // an unknown scenario selector must not silently pass: every measurement produced a finite ratio
     expect(MEASUREMENTS.every((m) => Number.isFinite(m.ratio))).toBe(true);
@@ -519,24 +519,24 @@ describe('contrast of what the primitives render (resolved from the stylesheets)
   it('paints a node without a ground of its own with what is behind it, not with the body background', () => {
     // a toast glyph sits on the toast surface (an element named `body` in the stylesheet must not match a <span>)
     const glyph = SCENARIOS.find((s) => s.name === 'Toast success glyph') as Scenario;
-    expect(hexOf(measure(glyph, 'dark', 'bg-canvas', 'base').bg)).toBe('#1c2026');
-    expect(hexOf(measure(glyph, 'light', 'bg-canvas', 'base').bg)).toBe('#e7e3da');
+    expect(hexOf(measure(glyph, 'dark', 'bg-canvas', 'base').bg)).toBe('#18211f');
+    expect(hexOf(measure(glyph, 'light', 'bg-canvas', 'base').bg)).toBe('#dce8e6');
     // the same node with no ground of its own anywhere above takes the page ground it is given
     const bare: Scenario = { name: 'bare', chain: [{ classes: ['no-such-class'] }], measure: 'text' };
-    expect(hexOf(measure(bare, 'dark', 'bg-surface-hover', 'base').bg)).toBe('#242931');
-    expect(hexOf(measure(bare, 'light', 'bg-surface', 'base').bg)).toBe('#e7e3da');
+    expect(hexOf(measure(bare, 'dark', 'bg-surface-hover', 'base').bg)).toBe('#232f2d');
+    expect(hexOf(measure(bare, 'light', 'bg-surface', 'base').bg)).toBe('#dce8e6');
   });
 
   it('applies hover to every ancestor and focus only to the focused element', () => {
     // the check mark of a focused menu item sits on the item focus ground (surface-hover), not on the menu surface
     const check = SCENARIOS.find((s) => s.name === 'MenuCheckboxItem check mark') as Scenario;
-    expect(hexOf(measure(check, 'dark', 'bg-canvas', 'focus').bg)).toBe('#242931');
-    expect(hexOf(measure(check, 'light', 'bg-canvas', 'focus').bg)).toBe('#dcd7cc');
-    expect(hexOf(measure(check, 'light', 'bg-canvas', 'hover').bg)).toBe('#dcd7cc');
-    expect(hexOf(measure(check, 'light', 'bg-canvas', 'base').bg)).toBe('#e7e3da');
+    expect(hexOf(measure(check, 'dark', 'bg-canvas', 'focus').bg)).toBe('#232f2d');
+    expect(hexOf(measure(check, 'light', 'bg-canvas', 'focus').bg)).toBe('#cddbd8');
+    expect(hexOf(measure(check, 'light', 'bg-canvas', 'hover').bg)).toBe('#cddbd8');
+    expect(hexOf(measure(check, 'light', 'bg-canvas', 'base').bg)).toBe('#dce8e6');
     // focus on the item does not turn the (unfocused) menu container into a :focus-visible node
     const menuOnly: Scenario = { name: 'menu', chain: [{ classes: ['ae-menu'] }, { classes: ['ae-menu__item'] }], measure: 'text', focusAt: 0 };
-    expect(hexOf(measure(menuOnly, 'dark', 'bg-canvas', 'focus').bg)).toBe('#1c2026');
+    expect(hexOf(measure(menuOnly, 'dark', 'bg-canvas', 'focus').bg)).toBe('#18211f');
   });
 
   it('keeps the error stripe Terracotta in both themes, and warning visibly different from info', () => {

@@ -145,18 +145,8 @@
   gap: 0.5rem;
 }
 
-.ae-limen__seal {
-  display: inline-grid;
-  place-items: center;
-  inline-size: 28px;
-  block-size: 28px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background-color: var(--bg-canvas);
-  color: var(--accent-primary);
-  font-family: var(--font-display);
-  font-size: 1.125rem;
-  line-height: 1;
+.ae-limen__mark {
+  --ae-mark-size: 28px;
 }
 
 .ae-limen__wordmark {
@@ -398,7 +388,7 @@
 }
 
 @container limen (max-width: 420px) {
-  .ae-limen__seal {
+  .ae-limen__mark {
     display: none;
   }
 

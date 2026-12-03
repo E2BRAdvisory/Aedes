@@ -36,7 +36,7 @@ describe('presets', () => {
     };
     const make = (w: number, h: number): CanvasLike => ({ width: w, height: h, getContext: () => ctx as never });
     expect(renderPreset('preset:obsidian', make)).not.toBeNull();
-    expect(calls).toContain('stop:1:#389882');
+    expect(calls).toContain('stop:1:#3DB8A5');
     calls.length = 0;
     renderPreset('preset:lattice', make);
     expect(calls).toContain('stroke');

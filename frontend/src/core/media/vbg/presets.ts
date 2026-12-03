@@ -15,13 +15,13 @@ export interface Preset {
 
 /** Brand colours (tokens.css, dark theme) used by the presets. */
 export const PRESET_COLORS = {
-  bgCanvas: '#121417',
-  bgSurface: '#1C2026',
-  accentPrimary: '#389882',
-  accentDanger: '#C86D51',
+  bgCanvas: '#0E1615',
+  bgSurface: '#18211F',
+  accentPrimary: '#3DB8A5',
+  accentDanger: '#E8707A',
   accentWarn: '#D99B52',
-  travertine: '#F2EFE9',
-  travertineDeep: '#E7E3DA',
+  travertine: '#F3F7F6',
+  travertineDeep: '#DCE8E6',
 } as const;
 
 export const PRESETS: readonly Preset[] = [

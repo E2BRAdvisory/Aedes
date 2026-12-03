@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none" role="img" color="#004B44">
+  <title>Aedes</title>
+  <path d="M6.73 49.58L64 7.16L121.27 49.58L114.73 58.42L64 20.84L13.27 58.42Z" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+  <rect x="20" y="58" width="11" height="56" rx="1.5" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+  <rect x="97" y="58" width="11" height="56" rx="1.5" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+  <path fill-rule="evenodd" d="M64 24L94 114H77L71 96H57L51 114H34ZM64 58L68.5 82H59.5Z" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M64 32V100M42 82H86" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="64" cy="46" r="3.6" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+  <circle cx="42" cy="82" r="4.2" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+  <circle cx="86" cy="82" r="4.2" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+  <circle cx="64" cy="82" r="5.2" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+</svg>

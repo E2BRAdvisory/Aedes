@@ -1,0 +1,57 @@
+.ae-mark {
+  display: inline-block;
+  flex: none;
+  inline-size: var(--ae-mark-size, 1.5rem);
+  block-size: var(--ae-mark-size, 1.5rem);
+}
+
+/* Dark theme (default): Vermilion roof, sage pillars, white A, teal axis, crossbar and nodes (mine-dark). */
+.ae-mark__roof {
+  fill: none;
+  stroke: var(--brand-vermilion);
+}
+
+.ae-mark__pillar-l,
+.ae-mark__pillar-r {
+  fill: var(--brand-sage);
+}
+
+.ae-mark__a {
+  fill: var(--brand-white);
+}
+
+.ae-mark__lines {
+  fill: none;
+  stroke: var(--brand-teal);
+}
+
+.ae-mark__node {
+  fill: var(--brand-teal);
+}
+
+.ae-mark__centre {
+  fill: var(--brand-white);
+  stroke: var(--brand-teal);
+}
+
+/* Light theme (mine-light): teal A and left pillar, charcoal right pillar, Vermilion axis, crossbar and nodes. */
+[data-theme='light'] .ae-mark__pillar-l,
+[data-theme='light'] .ae-mark__a {
+  fill: var(--brand-teal);
+}
+
+[data-theme='light'] .ae-mark__pillar-r {
+  fill: var(--brand-charcoal);
+}
+
+[data-theme='light'] .ae-mark__lines {
+  stroke: var(--brand-vermilion);
+}
+
+[data-theme='light'] .ae-mark__node {
+  fill: var(--brand-vermilion);
+}
+
+[data-theme='light'] .ae-mark__centre {
+  stroke: var(--brand-vermilion);
+}

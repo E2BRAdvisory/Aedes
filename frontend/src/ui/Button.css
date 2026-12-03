@@ -86,33 +86,15 @@
 }
 
 /*
- * Light theme: dark text on the green fill is not available (the light canvas on #2E7D6B is 4.3:1), so the primary
- * button becomes a Verde Ossidiana tint with a green border and primary text (>= 12:1); green stays the signal.
+ * The canvas token is the label colour in both themes: the dark canvas on the lit Verde Ossidiana (dark theme), the light
+ * canvas on Deep Forest Teal (light theme, 9.3:1). The primary button is the same solid fill in both.
  */
-[data-theme='light'] .ae-button--primary {
-  background-color: var(--accent-primary-bg);
-  color: var(--text-primary);
-}
 
-[data-theme='light'] .ae-button--primary:hover:not(:disabled, [aria-disabled='true']) {
-  background-color: var(--accent-primary-bg);
-}
-
-/* Terracotta fill with dark text: the pair that keeps >= 4.5:1 in both themes (the light canvas would give 3.2:1). */
+/* Terracotta fill, canvas label: dark ink on the lit Terracotta (dark theme), light canvas on the deep one (light theme), >= 4.5:1 in both. */
 .ae-button--danger {
   border-color: var(--accent-danger);
   background-color: var(--accent-danger);
   color: var(--bg-canvas);
-}
-
-[data-theme='light'] .ae-button--danger {
-  color: var(--text-primary);
-}
-
-/* Light theme: darkening the Terracotta fill on hover would take the dark label below 4.5:1, so hover only darkens the hairline. */
-[data-theme='light'] .ae-button--danger:hover:not(:disabled, [aria-disabled='true']) {
-  border-color: var(--text-primary);
-  box-shadow: none;
 }
 
 .ae-button--danger:hover:not(:disabled, [aria-disabled='true']) {
@@ -158,17 +140,6 @@
   border-color: transparent;
   background-color: var(--accent-primary-bg);
   color: var(--accent-primary);
-}
-
-/*
- * Light theme: tokens.css does not redefine Terracotta there (3.2:1 on the light canvas, below 3:1 on surfaces), so the
- * tone is carried by the Terracotta tint and border and the glyph takes the text colour.
- */
-[data-theme='light'] .ae-button.ae-button--tone-danger,
-[data-theme='light'] .ae-button.ae-button--tone-danger[aria-pressed='true'],
-[data-theme='light'] .ae-button.ae-button--tone-danger:hover:not(:disabled, [aria-disabled='true']) {
-  border-color: var(--accent-danger);
-  color: var(--text-primary);
 }
 
 .ae-button__label {

@@ -1,45 +1,42 @@
 ## 1. Simbolo, palette e varianti del marchio
 
-Il simbolo (*Aedes Emmanuelis*) è una **A a timpano**: la stanza (il frontone), l'oculo del frontone (il segnale), un prisma di riproduzione (la camera) e un ponte tra due nodi (il collegamento P2P diretto, che è anche la traversa della A). Sostituisce il vecchio sigillo Æ, che non si usa più da nessuna parte. Si disegna su una griglia `128 × 128`; l'inchiostro occupa `x 20.5–107.5`, `y 14.5–109.5`.
+Il simbolo (*Aedes Emmanuelis*) è una **casa**: un **tetto** vermiglio a due falde, sotto il quale una **A** a timpano con la sua controforma sta tra **due pilastri**. Sull'A corrono un **asse verticale** e una **traversa** che portano tre nodi (in alto e alle due estremità) e un **nodo centrale bianco** nel punto d'incontro: i peer collegati in P2P. L'apice dell'A sfiora il colmo del tetto (circa 3 unità di distanza, mai sovrapposto). Sostituisce il vecchio sigillo Æ, che non si usa più da nessuna parte. Non ci sono altri elementi: niente cono di camera, niente cornice-schermo, niente triangolo «play», niente oculo.
+
+Si disegna su una griglia `128 × 128`; l'inchiostro occupa `x 6.5–121.5`, `y 7–114.5`. Tetto: tratto `11` con spigolo a punta (`M10 54 L64 14 L118 54`). Pilastri: `11 × 56`, `rx 1.5`, a `x 20` e `x 97`. A: `M64 24 L94 114 H77 L71 96 H57 L51 114 H34 Z` più la controforma `M64 58 L68.5 82 H59.5 Z` (even-odd). Asse `M64 32 V100` e traversa `M42 82 H86`, tratto `3.2` a estremità tonde; nodi `r 3.6` (in alto) e `r 4.2` (estremità), nodo centrale `r 5.2` bianco con anello `2.4`.
 
 Master: `frontend/public/images/brand/aedes-symbol.svg`.
 
 ### Palette di marca
 
-| Nome | Hex | Uso |
+| Nome | Hex | Uso nel simbolo e nell'UI |
 | :- | :- | :- |
-| Deep Forest Teal | `#004B44` | gable sul chiaro, tile delle icone, `accent-primary` del tema chiaro |
-| Vibrant Vermilion | `#F04E23` | prisma e nodo destro del simbolo, filetto dell'og-image. **Accento di marca, mai uno stato** |
-| Carbon Charcoal | `#1E2022` | ponte sul chiaro, `text-primary` del tema chiaro |
-| Soft Sage Mist | `#DCE8E6` | gable sullo scuro, `bg-surface` del tema chiaro, filetti |
-| Pure White | `#FFFFFF` | anelli dei nodi, ponte sullo scuro, gable sul tile |
+| Deep Forest Teal | `#004B44` | A e pilastro sinistro sul chiaro, tile delle icone, linee sullo scuro, `accent-primary` del tema chiaro |
+| Vibrant Vermilion | `#F04E23` | tetto (sempre), asse, traversa e nodi sul chiaro. **Accento di marca, mai uno stato** |
+| Carbon Charcoal | `#1E2022` | pilastro destro sul chiaro, `text-primary` del tema chiaro |
+| Soft Sage Mist | `#DCE8E6` | pilastri sullo scuro, `bg-surface` del tema chiaro, filetti |
+| Pure White | `#FFFFFF` | A sullo scuro, nodo centrale |
 
 La palette è in `tokens.css` come costanti `--brand-teal`, `--brand-vermilion`, `--brand-charcoal`, `--brand-sage`, `--brand-white` (uguali nei due temi). I token d'interfaccia (sezione 3) ne sono derivati.
 
-Il foglio d'identità (`assets/image.jpeg`) porta anche un claim e quattro pilastri: **non** sono adottati. I testi di Aedes restano quelli attuali (videoconferenza P2P: titolo *Aedes Emmanuelis*, descrizione *Ephemeral peer-to-peer WebRTC rooms.*).
-
-### Revisione del disegno di partenza (`assets/icon.svg`)
-
-- il disco in alto sporgeva dalla punta della A (largo quanto la punta, bianco su teal e quasi invisibile su fondo bianco): diventa un **oculo** interno al frontone (`cx 64, cy 38, r 4.5`), sempre contenuto nella sagoma e in contrasto col frontone in ogni variante;
-- gable e prisma hanno spigoli arrotondati (`stroke-linejoin: round`, `3`), coerenti con i terminali tondi del ponte e dei nodi;
-- i nodi seguono la stessa regola: cerchio `r 6`, anello di `2.5` che li stacca dalle gambe;
-- sul fondo scuro il teal non regge (meno di 2:1): la variante scura porta il gable in Soft Sage Mist e il ponte in bianco.
+Il foglio porta anche un claim e quattro pilastri: **non** sono adottati. I testi di Aedes restano quelli attuali (videoconferenza P2P: titolo *Aedes Emmanuelis*, descrizione *Ephemeral peer-to-peer WebRTC rooms.*).
 
 ### Varianti (file in `frontend/public/images/brand/` salvo dove indicato)
 
-| Variante | File | Quando |
-| :- | :- | :- |
-| Master a colori, per fondi chiari | `aedes-symbol.svg` | documenti, pagine chiare, README chiaro |
-| Per fondi scuri | `aedes-symbol-dark.svg` | Limen scuro, README scuro, presentazioni |
-| Su tile Deep Forest Teal | `aedes-symbol-tile.svg` | icona dell'app, avatar del brand |
-| Outline (linea `4`, `currentColor`) | `aedes-symbol-outline.svg` | l'«Icon / Favicon» a linea del foglio; da 32 px |
-| Monocromatica piena (`currentColor`) | `aedes-symbol-mono.svg` | stampa a un colore, timbri, filigrane; prisma e oculo sono fori |
-| Micro-favicon, ≤ 24 px | `aedes-micro.svg` | spessori +45% (ponte `13` invece di `8`, gable con tratto `10`), niente oculo, niente anelli |
-| Mask icon (Safari) | `mask-icon.svg` | una sola forma nera su trasparente |
-| Lockup orizzontale | `aedes-lockup-light.svg`, `aedes-lockup-dark.svg` | intestazioni, colophon |
-| Favicon | `frontend/public/favicon.svg` | tile teal `32 × 32`, `rx 7`, micro-simbolo bianco con prisma Vermilion: si legge su chrome chiaro e scuro, quindi non serve `prefers-color-scheme` |
+| Variante | File | Colori | Quando |
+| :- | :- | :- | :- |
+| **Su fondo chiaro** (master) | `aedes-symbol.svg` | tetto, asse, traversa e nodi Vermilion; A e pilastro sinistro teal; pilastro destro charcoal; nodo centrale bianco con anello Vermilion | documenti, pagine chiare, README chiaro, tema chiaro |
+| **Su fondo scuro / teal** | `aedes-symbol-dark.svg` | tetto Vermilion; A bianca, pilastri sage; asse, traversa e nodi teal; nodo centrale bianco con anello teal | tema scuro (senza tile), README scuro, og-image |
+| **Su tile teal** | `aedes-symbol-tile.svg` | la variante scura su quadrato arrotondato `#004B44` (`rx 28` su 128) | icona dell'app, avatar del brand |
+| **Outline «Icon / Favicon»** | `aedes-symbol-outline.svg` | solo contorni (`2.4`, `currentColor`, default teal), come «Icon / Favicon» del foglio | stampa a linea, documentazione; da 32 px |
+| Monocromatica piena | `aedes-symbol-mono.svg` | `currentColor`; asse e traversa sono tagli dell'A | un solo colore, timbri, filigrane |
+| Micro-favicon, ≤ 24 px | `aedes-micro.svg` | tetto, A e pilastri, come il master | tab, tray; vedi sotto |
+| Mask icon (Safari) | `mask-icon.svg` | una sola forma nera su trasparente | pinned tab |
+| Lockup orizzontale | `aedes-lockup-light.svg`, `aedes-lockup-dark.svg` | simbolo + wordmark + firma | intestazioni, colophon |
+| Favicon | `frontend/public/favicon.svg` | tile teal `32 × 32`, `rx 7`, micro-simbolo della variante scura | si legge su chrome chiaro e scuro: niente `prefers-color-scheme` |
 
-I file SVG e il manifest sono **generati**: `frontend/scripts/brand-assets.mjs` (funzioni pure, nessun I/O) li produce e `node frontend/scripts/gen-brand-assets.mjs` li scrive insieme ai raster (Chromium di Playwright; `--check` verifica senza scrivere). Non si modificano a mano: `frontend/tools/brandAssets.test.ts` confronta i file committati con l'output del generatore.
+**Micro-favicon (≤ 24 px).** Sotto i 24 px asse, traversa e nodi si perdono: la variante Micro li toglie e tiene **tetto + A + pilastri** con spessori maggiorati (tetto `16` invece di `11`, pilastri `15` invece di `11`, piedi dell'A `22` invece di `17`; in rapporto all'altezza del simbolo almeno +30%). Un test verifica che resti più spessa del master.
+
+I file SVG e il manifest sono **generati**: `frontend/scripts/brand-assets.mjs` (funzioni pure, nessun I/O) li produce e `node frontend/scripts/gen-brand-assets.mjs` li scrive insieme ai raster (Chromium di Playwright; `--check` verifica senza scrivere). Non si modificano a mano: `frontend/tools/brandAssets.test.ts` confronta i file committati con l'output del generatore, e lo stesso test verifica che `src/ui/BrandMark.tsx` disegni la stessa geometria.
 
 ### Set di icone (`frontend/public/`)
 
@@ -49,11 +46,11 @@ I file SVG e il manifest sono **generati**: `frontend/scripts/brand-assets.mjs` 
 | `favicon.ico` | 16, 32, 48 | voci PNG; `sizes="48x48"` per non battere l'SVG in Chrome |
 | `favicon-16.png`, `favicon-32.png` | 16, 32 | micro-simbolo su tile |
 | `favicon-48.png` | 48 | simbolo pieno su tile |
-| `apple-touch-icon.png` | 180 | quadrato pieno senza angoli, simbolo al 62% dell'altezza |
+| `apple-touch-icon.png` | 180 | quadrato pieno senza angoli, simbolo al 72% della larghezza |
 | `icon-192.png`, `icon-512.png` | 192, 512 | tile con angoli (`rx 22%`), `purpose: any` |
 | `icon-maskable-512.png` | 512 | pieno, simbolo dentro il cerchio centrale all'80% (safe zone W3C), `purpose: maskable` |
 | `site.webmanifest` | | `name`/`short_name` Aedes, `theme_color` `#004B44`, `background_color` = `--bg-canvas` scuro (`#0E1615`) |
-| `og-image.png` | `1200 × 630` | lockup, descrizione attuale di Aedes, filetto Vermilion; render da HTML con Inter e Cormorant reali |
+| `og-image.png` | `1200 × 630` | lockup (variante per fondi scuri), descrizione attuale di Aedes, filetto Vermilion; render da HTML con Inter e Cormorant reali |
 
 Il server inietta `apple-touch-icon` e `og:image` (`brand.site.apple_touch_icon_path`, `brand.og.image`): senza configurazione valgono `/apple-touch-icon.png` e `/og-image.png` (assoluto dietro `server.public_url`); una chiave presente e vuota li spegne.
 
@@ -67,7 +64,7 @@ Il server inietta `apple-touch-icon` e `og:image` (`brand.site.apple_touch_icon_
 
 ## 2. Anteprima social (`og-image.png`, `1200 × 630`)
 
-Formato per GitHub Social Preview, card OpenGraph e intestazioni: sfondo `#0E1615` con nastri a bande (sage e Vermilion a bassa opacità) e un lavaggio Deep Forest Teal in basso a destra, lockup a sinistra con simbolo da `236 px`, filetto Vermilion e descrizione di Aedes. Niente claim: solo il testo attuale. Si rigenera con `gen-brand-assets.mjs`.
+Formato per GitHub Social Preview, card OpenGraph e intestazioni: sfondo `#0E1615` con nastri a bande (sage e Vermilion a bassa opacità) e un lavaggio Deep Forest Teal in basso a destra, lockup a sinistra con la variante per fondi scuri del simbolo (tetto vermiglio, A e pilastri chiari), filetto Vermilion e descrizione di Aedes. Niente claim: solo il testo attuale. Si rigenera con `gen-brand-assets.mjs`.
 
 ## 3. Design System (*Architectura UI*)
 
@@ -177,11 +174,11 @@ L'interfaccia della chiamata è organizzata in quattro zone modulari che riprend
 2. **Spatium Grid** (Griglia Video Adattiva):
    - Ogni tile video utilizza `--bg-surface` (`#18211F` in scuro), `border-radius: var(--radius-lg)`(`16px`) e `border: 1px solid var(--border-subtle)`.
    - Active Speaker: quando il livello audio WebRTC supera la soglia di parlato, il bordo del tile transita fluidamente a `1.5px solid var(--accent-primary)` senza ridimensionare il layout.
-   - Avatar Fallback (Cam spenta): visualizza il simbolo di marca in filigrana (`opacity: 0.18`) al centro del tile con le iniziali del partecipante.
+   - Avatar Fallback (Cam spenta): visualizza il simbolo di marca in filigrana (`opacity: 0.1`) al centro del tile, con le iniziali del partecipante in un cerchio opaco sopra.
 3. **Instrumenta Dock** (Barra Flottante):
    - Posizionata in basso al centro con `backdrop-filter: blur(12px)`, sfondo `--bg-overlay` e bordo `--border-strong`.
    - Stato Attivo / Disattivo: i controlli attivi usano superficie neutra `--bg-surface-hover`; lo stato *Muto* o *Cam off* attiva `--accent-danger-bg` con icona in Terracotta (`--accent-danger`, #E8707A in scuro). La condivisione schermo attiva si illumina in Verde Ossidiana.
 4. **Tabularium Drawer** (Chat & Trasferimento File P2P):
    - Pannello laterale a scomparsa (`width: 340px`, separato da `border-left: 1px solid var(--border-subtle)`).
    - Integra una dropzone per inviare file di qualsiasi dimensione direttamente tramite WebRTC DataChannels (chunked streaming), mostrando una barra di avanzamento sottile (`2px`) in Verde Ossidiana e la velocità istantanea in `MB/s`.
-5. **Landing**: il simbolo (`72px`) sopra il titolo display *Aedes* (Cormorant Garamond); i pulsanti primari sono Verde Ossidiana, mai Vermilion (il Vermilion è solo colore di marca, mai uno stato).
+5. **Landing**: il simbolo (`8rem`) sopra il titolo display *Aedes* (Cormorant Garamond); i pulsanti primari sono Verde Ossidiana, mai Vermilion (il Vermilion è solo colore di marca, mai uno stato).

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore, type InputHTMLAttributes, type ReactNode } from 'react';
 
 import './app.css';
+import { BrandMark } from '../ui/BrandMark';
 import { getBrand, subscribeBrand, type Brand } from './brand';
 
 export function useBrand(): Brand {
@@ -10,7 +11,7 @@ export function useBrand(): Brand {
 export interface PageProps {
   /** Translated page title: document title and `<h1>`. */
   title: string;
-  /** Large display heading (Cormorant Garamond), landing only. */
+  /** Large display heading (Cormorant Garamond) with the Aedes symbol above it, landing only. */
   display?: boolean;
   wide?: boolean;
   children?: ReactNode;
@@ -35,6 +36,7 @@ export function Page({ title, display = false, wide = false, children }: PagePro
   }, []);
   return (
     <main ref={main} id="main" tabIndex={-1} className={wide ? 'ae-page ae-page--wide' : 'ae-page'} aria-labelledby="ae-page-title">
+      {display ? <BrandMark className="ae-page__mark" /> : null}
       <h1 id="ae-page-title" ref={heading} tabIndex={-1} className={display ? 'ae-page__display' : undefined}>
         {title}
       </h1>

@@ -38,6 +38,9 @@
   font-weight: 600;
   outline: none;
 }
+.ae-page__mark {
+  --ae-mark-size: 8rem;
+}
 .ae-page__display {
   font-family: var(--font-display);
   font-size: 3.5rem;

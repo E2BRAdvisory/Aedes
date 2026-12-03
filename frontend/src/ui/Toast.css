@@ -37,8 +37,8 @@
  * Kind stripe and glyph. Ocra (--accent-warn) is reserved for the TURN relay indicator, so a warning is neutral and
  * differs from an info by its glyph (triangle) and a thicker stripe. The error keeps the Terracotta stripe in both
  * themes: it is redundant with the glyph, the text and role="alert" (not information by itself, so exempt from the
- * 3:1 non-text rule). In the light theme, where Terracotta is only 2.9:1 on the surface, the error sits on a
- * Terracotta tint and its text and glyph take the primary text colour.
+ * 3:1 non-text rule). In the light theme the error also sits on a
+ * Terracotta tint and its text and glyph take the primary text colour (the tint, not the hue, carries the kind there).
  */
 .ae-toast--success {
   border-inline-start-color: var(--accent-primary);

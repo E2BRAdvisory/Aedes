@@ -1,12 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
-  <rect width="32" height="32" rx="7" fill="#121417"/>
-  <line x1="16" y1="7" x2="16" y2="25" stroke="#F2EFE9" stroke-width="2.3" stroke-linecap="round"/>
-  <path d="M16 7L7.5 25" stroke="#F2EFE9" stroke-width="2.3" stroke-linecap="round"/>
-  <line x1="11.5" y1="16" x2="16" y2="16" stroke="#F2EFE9" stroke-width="2.3" stroke-linecap="round"/>
-  <line x1="16" y1="7" x2="23.5" y2="7" stroke="#F2EFE9" stroke-width="2.3" stroke-linecap="round"/>
-  <line x1="16" y1="16" x2="21.5" y2="16" stroke="#389882" stroke-width="2.3" stroke-linecap="round"/>
-  <line x1="16" y1="25" x2="23.5" y2="25" stroke="#F2EFE9" stroke-width="2.3" stroke-linecap="round"/>
-  <circle cx="24" cy="7" r="1.6" fill="#F2EFE9"/>
-  <circle cx="22.5" cy="16" r="1.8" fill="#389882"/>
-  <circle cx="24" cy="25" r="1.6" fill="#F2EFE9"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none" role="img">
+  <title>Aedes</title>
+  <rect width="32" height="32" rx="7" fill="#004B44"/>
+  <g transform="translate(0 0.75) scale(0.25)">
+    <path d="M8 56L64 16L120 56" stroke="#F04E23" stroke-width="16" stroke-linejoin="miter" stroke-miterlimit="10"/>
+    <rect x="14" y="64" width="15" height="50" rx="1.5" fill="#DCE8E6"/>
+    <rect x="99" y="64" width="15" height="50" rx="1.5" fill="#DCE8E6"/>
+    <path fill-rule="evenodd" fill="#FFFFFF" d="M64 28L97 114H75L70 98H58L53 114H31ZM64 62L70.5 86H57.5Z"/>
+  </g>
 </svg>

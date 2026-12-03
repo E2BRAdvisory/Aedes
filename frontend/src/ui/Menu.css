@@ -64,11 +64,6 @@
   color: var(--accent-danger);
 }
 
-/* Light theme: Terracotta is 2.9:1 on the light surface, so the glyph takes the text colour there. */
-[data-theme='light'] .ae-menu__item--danger .ae-menu__icon {
-  color: inherit;
-}
-
 .ae-menu__label {
   flex: 1;
   min-inline-size: 0;

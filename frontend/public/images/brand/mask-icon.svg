@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none" role="img">
+  <title>Aedes</title>
+  <path d="M6.73 49.58L64 7.16L121.27 49.58L114.73 58.42L64 20.84L13.27 58.42Z" fill="#000000"/>
+  <rect x="20" y="58" width="11" height="56" rx="1.5" fill="#000000"/>
+  <rect x="97" y="58" width="11" height="56" rx="1.5" fill="#000000"/>
+  <path fill-rule="evenodd" d="M64 24L94 114H77L71 96H57L51 114H34ZM64 58L68.5 82H59.5ZM62.4 32H65.6V94H62.4ZM47 80.4H81V83.6H47Z" fill="#000000"/>
+</svg>

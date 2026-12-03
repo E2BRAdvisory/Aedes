@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { BrandMark } from '../../ui/BrandMark';
 import { isSafeImageSrc } from './safeImage';
 
 export interface AvatarFallbackProps {
@@ -41,7 +42,7 @@ export function initialsOf(name: string): string {
 }
 
 /**
- * What a tile shows while the camera is off: the Ae monogram as a 0.18 watermark with the initials on top, or the
+ * What a tile shows while the camera is off: the Aedes symbol as a faint watermark (0.1) behind a circle with the initials, or the
  * peer's (safe) avatar. Purely decorative for assistive technology: the tile's own label carries the name.
  */
 export function AvatarFallback({ name, avatar = null }: AvatarFallbackProps) {
@@ -49,7 +50,7 @@ export function AvatarFallback({ name, avatar = null }: AvatarFallbackProps) {
   const showImage = avatar !== null && avatar !== failed && isSafeImageSrc(avatar);
   return (
     <div className="sp-avatar" aria-hidden="true" data-testid="sp-avatar">
-      <span className="sp-avatar__mark">Æ</span>
+      <BrandMark className="sp-avatar__mark" />
       {showImage ? (
         <img
           className="sp-avatar__image"

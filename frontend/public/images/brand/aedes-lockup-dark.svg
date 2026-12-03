@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 100" width="380" height="100" fill="none" role="img">
+  <title>Aedes Emmanuelis</title>
+  <g transform="translate(-1.2 1.4) scale(0.8)">
+    <path d="M10 54L64 14L118 54" stroke="#F04E23" stroke-width="11" stroke-linejoin="miter" stroke-miterlimit="10"/>
+    <rect x="20" y="58" width="11" height="56" rx="1.5" fill="#DCE8E6"/>
+    <rect x="97" y="58" width="11" height="56" rx="1.5" fill="#DCE8E6"/>
+    <path fill-rule="evenodd" fill="#FFFFFF" d="M64 24L94 114H77L71 96H57L51 114H34ZM64 58L68.5 82H59.5Z"/>
+    <path d="M64 32V100M42 82H86" stroke="#004B44" stroke-width="3.2" stroke-linecap="round"/>
+    <circle cx="64" cy="46" r="3.6" fill="#004B44"/>
+    <circle cx="42" cy="82" r="4.2" fill="#004B44"/>
+    <circle cx="86" cy="82" r="4.2" fill="#004B44"/>
+    <circle cx="64" cy="82" r="5.2" fill="#FFFFFF" stroke="#004B44" stroke-width="2.4"/>
+  </g>
+  <text x="112" y="62" fill="#DCE8E6" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="46" font-weight="600" letter-spacing="-0.03em">Aedes</text>
+  <text x="114" y="87" fill="#7FC9BE" font-family="'Cormorant Garamond', Georgia, serif" font-size="14" font-weight="600" letter-spacing="0.26em">AEDES EMMANUELIS</text>
+</svg>

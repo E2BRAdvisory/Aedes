@@ -106,6 +106,28 @@ func TestInjectFields(t *testing.T) {
 	}
 }
 
+// The visual identity ships its own touch icon and Open Graph card: they are injected unless the operator replaces or silences them.
+func TestInjectBrandIconDefaults(t *testing.T) {
+	b := t07Do(t, t07Handler(t, nil), "GET", "/about", nil).body
+	for _, want := range []string{`<link rel="apple-touch-icon" href="/apple-touch-icon.png"`, `property="og:image" content="/og-image.png"`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("default without public_url: missing %q in\n%s", want, b)
+		}
+	}
+	h := t07Handler(t, func(c *config.Config) { c.Server.PublicURL = "https://meet.example.com/app/" })
+	if got := t07Do(t, h, "GET", "/join/room1", nil).body; !strings.Contains(got, `property="og:image" content="https://meet.example.com/app/og-image.png"`) {
+		t.Errorf("og:image must be absolute behind public_url:\n%s", got)
+	}
+	// Present-but-empty silences the tag; a value replaces the default; an unsafe value is dropped, not replaced by the default.
+	h = t07Handler(t, func(c *config.Config) {
+		c.Brand.Site = config.StringMap{"apple_touch_icon_path": ""}
+		c.Brand.OG = config.StringMap{"image": "javascript:alert(1)"}
+	})
+	if got := t07Do(t, h, "GET", "/about", nil).body; strings.Contains(got, "apple-touch-icon") || strings.Contains(got, "og:image") {
+		t.Errorf("silenced icons still rendered:\n%s", got)
+	}
+}
+
 func TestInjectDisabledAndNoPublicURL(t *testing.T) {
 	h := t07Handler(t, func(c *config.Config) {
 		c.Brand.HTML.Injection = false

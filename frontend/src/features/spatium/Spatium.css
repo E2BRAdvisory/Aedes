@@ -188,17 +188,22 @@
   place-items: center;
   background-color: var(--bg-surface);
 }
+/* The symbol is a faint watermark behind the avatar circle; the initials sit in an opaque circle, never over the drawing. */
 .sp-avatar__mark {
+  --ae-mark-size: clamp(6rem, 56cqmin, 18rem);
   grid-area: 1 / 1;
-  font-family: var(--font-display);
-  font-size: clamp(4rem, 30cqmin, 12rem);
-  line-height: 1;
-  opacity: 0.18;
-  color: var(--text-primary);
+  opacity: 0.1;
   user-select: none;
 }
 .sp-avatar__initials {
   grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  inline-size: 4.5rem;
+  block-size: 4.5rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-surface-hover);
   font-family: var(--font-sans);
   font-size: 1.75rem;
   font-weight: 600;

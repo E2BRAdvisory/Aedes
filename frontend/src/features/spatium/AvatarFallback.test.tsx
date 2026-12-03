@@ -40,11 +40,13 @@ describe('initialsOf without Intl.Segmenter', () => {
 });
 
 describe('AvatarFallback', () => {
-  it('shows the Ae watermark and the initials, hidden from assistive technology', () => {
+  it('shows the Aedes symbol as a faint watermark behind the initials circle, hidden from assistive technology', () => {
     render(<AvatarFallback name="Marco Rossi" />);
     const root = screen.getByTestId('sp-avatar');
     expect(root.getAttribute('aria-hidden')).toBe('true');
-    expect(root.textContent).toBe('ÆMR');
+    expect(root.textContent).toBe('MR');
+    expect(root.querySelector('svg.sp-avatar__mark.ae-mark')).not.toBeNull();
+    expect(root.querySelector('.sp-avatar__initials')?.textContent).toBe('MR'); // its own element: the circle that sits above the mark
   });
 
   it('renders a hostile name as text only', () => {

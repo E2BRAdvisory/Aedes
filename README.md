@@ -1,5 +1,12 @@
 # Aedes
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="frontend/public/images/brand/aedes-lockup-dark.svg">
+    <img alt="Aedes Emmanuelis" src="frontend/public/images/brand/aedes-lockup-light.svg" height="72">
+  </picture>
+</p>
+
 _Aedes Emmanuelis_ — videoconferenze self-hosted che viaggiano direttamente tra i browser.
 
 Aedes è una piattaforma di videoconferenza WebRTC per piccoli gruppi. Ogni partecipante invia audio e video direttamente a
