@@ -5,9 +5,17 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
-## [Unreleased]
+## [1.19.0] - 2026-12-03
+
+Post-plan release: release automation, visual identity, Italian README.
 
 ### Changed
+- Continuous integration: the CI and nightly workflows are removed. Every test and verification is run by hand before a tag, following
+  [the release checklist](docs/release-checklist.md); pushing a `MAJOR.MINOR.PATCH` tag starts `.github/workflows/release.yml`, which only
+  builds and publishes: the multi-arch image on GHCR (`latest` only for the highest stable tag, after the release succeeded), static binaries
+  for linux, darwin and windows on amd64 and arm64 with `SHA256SUMS`, and a GitHub Release whose notes come from this file. The Dockerfile
+  now cross-compiles; supporting checks live in `scripts/release/`.
+- README in Italian; the linked guides stay in English.
 - Configuration: the switch of the legacy environment variables is now `AEDES_COMPAT_LEGACY_ENV` (`false` turns the mapping off; the default is on).
   The previous name of the switch is no longer read, so a deployment that set it must use the new name. Wording of the related warnings,
   documentation and test fixtures no longer names a product; the mapping itself, the `/join` parameters and the webhook payloads are unchanged.
