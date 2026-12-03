@@ -40,7 +40,7 @@ func TestTsgenDeterministicAndComplete(t *testing.T) {
 			t.Errorf("output contains %q", bad)
 		}
 	}
-	// the committed file is the output (the CI job "contract" checks the same through git)
+	// the committed file is the output (the release checklist checks the same with `go generate` and `git diff --exit-code`)
 	if committed, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "frontend", "src", "core", "signaling", "protocol.gen.ts")); err == nil && string(committed) != a {
 		t.Error("frontend/src/core/signaling/protocol.gen.ts is stale: run go generate")
 	}

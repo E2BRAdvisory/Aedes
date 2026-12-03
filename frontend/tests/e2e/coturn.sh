@@ -1,7 +1,7 @@
 #!/bin/sh
 # The coturn of the ICE specs (ice-restart.spec.ts): one container on a dedicated Docker network. The single place that pins the image and
-# the options, shared by run-in-docker.sh (browsers in the Playwright container) and by the e2e job of .github/workflows/ci.yml (browsers on
-# the Linux runner, which reaches the container address of a bridge network directly).
+# the options, used by run-in-docker.sh (browsers in the Playwright container: the end-to-end gate of docs/release-checklist.md); on a Linux host
+# the browsers can also reach the container address of a bridge network directly.
 #
 #   coturn.sh start <network> <container> <secret>   creates the network and the container; prints the IPv4 address of coturn
 #   coturn.sh stop  <network> <container>            removes both (idempotent)

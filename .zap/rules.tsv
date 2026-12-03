@@ -1,8 +1,8 @@
-# OWASP ZAP baseline policy for the nightly `zap` job (.github/workflows/nightly.yml, 05 P6-T08).
+# OWASP ZAP baseline policy for the manual ZAP scan of the release checklist (docs/release-checklist.md, item 5; 05 P6-T08).
 # 
-# zap-baseline.py -c rules.tsv -I: a passive scan of the compose stack on plain HTTP (http://127.0.0.1:3000). The job fails only on a
-# FAIL rule; WARN is reported in the artefact, IGNORE is silent. Rules that are not listed default to WARN: new findings show up in the
-# report without breaking the night, and get a row here after triage.
+# zap-baseline.py -c rules.tsv -I: a passive scan of the compose stack on plain HTTP (http://127.0.0.1:3000). The scan fails only on a
+# FAIL rule; WARN is reported in the report, IGNORE is silent. Rules that are not listed default to WARN: new findings show up in the
+# report without blocking the release, and get a row here after triage.
 # 
 # Format, tab separated, one rule per line:   <rule id> TAB <FAIL|WARN|IGNORE> TAB (<rule name>) <reason>
 # Every IGNORE and WARN row carries its reason in the third column (the reason is mandatory and checked by TestZapRules in
@@ -23,7 +23,7 @@
 10010	FAIL	(Cookie No HttpOnly Flag) session and grant cookies are HttpOnly
 10011	FAIL	(Cookie Without Secure Flag) session and grant cookies carry the Secure attribute (the __Host- prefix requires it)
 10054	FAIL	(Cookie without SameSite Attribute) session and grant cookies are SameSite=Lax
-10055	WARN	(CSP) this rule groups every CSP weakness and the -c file cannot address a single alert ref (ZAP 2.17.0 rejects ids like 10055-6). It stays WARN because "CSP: style-src unsafe-inline" is expected while style-src keeps 'unsafe-inline' (React inline styles, fabric.js: open question on the inline-style audit), and a permanently red nightly would hide real failures. The exact policy, including script-src without 'unsafe-inline' and without wildcards, is enforced by the security-header tests of the server (checklist row S4.6-01); read this warning in the report and treat anything other than the style-src finding as a regression
+10055	WARN	(CSP) this rule groups every CSP weakness and the -c file cannot address a single alert ref (ZAP 2.17.0 rejects ids like 10055-6). It stays WARN because "CSP: style-src unsafe-inline" is expected while style-src keeps 'unsafe-inline' (React inline styles, fabric.js: open question on the inline-style audit), and a permanently red scan would hide real failures. The exact policy, including script-src without 'unsafe-inline' and without wildcards, is enforced by the security-header tests of the server (checklist row S4.6-01); read this warning in the report and treat anything other than the style-src finding as a regression
 
 # --- Known gaps, tracked and reported on every run (WARN) ---
 90004	WARN	(Cross-Origin-Embedder-Policy Header Missing or Invalid) this family covers COEP, CORP and COOP (alerts 90004-1..3, not addressable one by one): expected today are COEP and CORP, because require-corp would break cross-origin GIF and media (img-src, media-src https) which the CSP governs; a COOP alert (same-origin-allow-popups must be sent) is a real regression: read the report

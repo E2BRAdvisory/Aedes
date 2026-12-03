@@ -60,14 +60,15 @@ spec:
           type: RuntimeDefault
       containers:
         - name: aedes
-          # No pipeline publishes this image: nobody pushes ghcr.io/e2bradvisory/aedes:* for you. Build it from the
-          # repository root (docker/Dockerfile) and push it to a registry your cluster can pull from, then put that
-          # reference here:
+          # Every release tag is built and pushed by .github/workflows/release.yml to ghcr.io/e2bradvisory/aedes:<version>
+          # (linux/amd64 and linux/arm64), so this reference works once the package is public. Pin a released version
+          # tag (never "latest"); pin the digest too (ghcr.io/e2bradvisory/aedes:1.9.0@sha256:..., from
+          # `docker buildx imagetools inspect <image>:<version>`). To run your own build, or when the package is private,
+          # build docker/Dockerfile from the repository root, push it to a registry your cluster can pull from, put
+          # that reference here and add imagePullSecrets to the pod spec:
           #   docker build -f docker/Dockerfile -t REGISTRY/aedes:1.9.0 --build-arg VERSION=1.9.0 \
           #                --build-arg COMMIT=$(git rev-parse --short HEAD) .
           #   docker push REGISTRY/aedes:1.9.0
-          # Pin a version tag (never "latest"); pin the digest too (REGISTRY/aedes:1.9.0@sha256:...) once you have it
-          # from `docker push`. Add imagePullSecrets to the pod spec for a private registry.
           image: ghcr.io/e2bradvisory/aedes:1.9.0
           imagePullPolicy: IfNotPresent
           env:

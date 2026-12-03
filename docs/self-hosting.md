@@ -111,7 +111,9 @@ Add the `-f docker/docker-compose.desktop.yml` pair to each command if you start
 If the `aedes` container exits at once, read its log: the server validates the whole configuration at start and lists
 every problem (a missing or placeholder secret, an unknown key, a URL without its secret) before it quits.
 
-Without Compose, the image runs on its own, without a TURN relay (direct connections only):
+Without Compose, the image runs on its own, without a TURN relay (direct connections only). Every release is also published
+as `ghcr.io/e2bradvisory/aedes:<version>` (linux/amd64 and linux/arm64; `latest` follows the highest stable release), so
+`docker run ... ghcr.io/e2bradvisory/aedes:<version>` works without a build; to build it yourself:
 
 ```sh
 docker build -f docker/Dockerfile -t aedes:dev .
@@ -740,9 +742,11 @@ the top of each file, edit the marked values, then `kubectl apply -f deploy/kube
   two live copies; it empties the rooms like any restart (see [Upgrades and restarts](#upgrades-and-restarts)). The pod
   runs non-root with a read-only root filesystem, probes `/healthz` and `/readyz`, and has a 15 s termination grace period
   that must stay above `server.shutdown_timeout`.
-- **Build and publish the image yourself.** No pipeline publishes it. Build `docker/Dockerfile` from the repository root,
-  push it to a registry your cluster can pull from (add `imagePullSecrets` if it is private) and put that reference in
-  `deployment.yaml`.
+- **The image is published for every release.** The release workflow pushes `ghcr.io/e2bradvisory/aedes:<version>`
+  (linux/amd64 and linux/arm64) when a version tag is pushed; the manifest points at it, so pin a released version (and
+  its digest) in `deployment.yaml`, and add `imagePullSecrets` if the package is private. To run your own build, build
+  `docker/Dockerfile` from the repository root, push it to a registry your cluster can pull from and put that reference
+  there instead.
 - **Secrets are created out of band, in two namespaces.** No Secret is part of the manifests (a placeholder re-applied would
   overwrite the real value). `aedes-secrets` in namespace `aedes` holds `auth-secret` and `turn-secret`; `aedes-turn-secret`
   in namespace `aedes-turn` holds the **same** `turn-secret` for coturn, which never receives the root secret. They are

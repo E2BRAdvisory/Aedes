@@ -1,0 +1,416 @@
+# Aedes release workflow: builds and publishes. It does NOT test anything.
+#
+# Every test and verification (Go gates, frontend, end-to-end, scans, licenses, image smoke test) is run by hand BEFORE the tag, as
+# docs/release-checklist.md says. Pushing a tag that passed the checklist is what starts this workflow:
+#
+#   1. prepare   validates the tag (its commit must be reachable from origin/main), decides whether it is the highest stable version,
+#                reads the release notes from the matching section of CHANGELOG.md (a missing or undated section fails the run
+#                before anything is built or pushed);
+#   2. frontend  builds the web bundle once, the same steps as docker/Dockerfile (yarn install --immutable, yarn build --no-copy);
+#   3. binaries  linux, darwin and windows on amd64 and arm64 (static, CGO off), the bundle embedded, version and commit stamped;
+#   4. image     docker/Dockerfile for linux/amd64 and linux/arm64, pushed to GHCR as <version>, only after the binaries were built;
+#   5. release   SHA-256 checksums of every archive and the GitHub Release, whose body is the changelog section;
+#   6. latest    the `latest` image tag, moved last: after the binaries, the image AND the release succeeded, and only when the tag
+#                is the highest stable version that exists (a pre-release, or an older tag republished by hand, never moves it).
+#
+# A tag is plain MAJOR.MINOR.PATCH (1.19.0) with an optional pre-release suffix (1.19.0-rc.1); a suffix makes a pre-release: no
+# `latest` image tag and no "Latest" mark on the release. workflow_dispatch republishes an EXISTING tag (a failed run, a missing
+# asset): it never creates a tag, and an existing release is updated in place.
+#
+# Rules: permissions are read-only at the top and widened per job (packages: write for the image, contents: write for the release);
+# no secret other than the implicit GITHUB_TOKEN; every action is pinned by commit SHA with its version in a comment; one run per tag.
+name: release
+
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)publish, e.g. 1.19.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # one run per tag; a run in progress is never cancelled (a half-published release is worse than a queued one)
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # explicit bash gives `-eo pipefail`
+    shell: bash
+
+env:
+  NODE_VERSION: "24"
+  # Corepack must never block on its "download Yarn?" prompt.
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  # Go package that carries the build stamp (-ldflags -X), the same as docker/Dockerfile.
+  BUILDINFO: github.com/E2BRAdvisory/aedes/backend/internal/buildinfo
+
+jobs:
+  # ---------------------------------------------------------------------------------------------------------------
+  # prepare: the tag, the facts every other job needs, and the release notes.
+  # ---------------------------------------------------------------------------------------------------------------
+  prepare:
+    name: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      image: ${{ steps.meta.outputs.image }}
+      latest: ${{ steps.facts.outputs.latest }}
+      commit: ${{ steps.facts.outputs.commit }}
+      created: ${{ steps.facts.outputs.created }}
+    steps:
+      - name: Validate the tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then tag="$INPUT_TAG"; else tag="$REF_NAME"; fi
+          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::\"$tag\" is not a release tag: expected MAJOR.MINOR.PATCH with an optional pre-release suffix (1.19.0, 1.19.0-rc.1), no prefix"
+            exit 1
+          fi
+          prerelease=false
+          if [[ "$tag" == *-* ]]; then prerelease=true; fi
+          {
+            echo "tag=$tag"
+            echo "prerelease=$prerelease"
+            echo "image=ghcr.io/${OWNER,,}/aedes"
+          } >> "$GITHUB_OUTPUT"
+
+      # Full history and every tag: the checks below compare the tag with origin/main and with the other tags.
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ steps.meta.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The release is built from a commit that went through main, never from a side branch.
+      - name: The tag commit is reachable from origin/main
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          git rev-parse --verify --quiet refs/remotes/origin/main > /dev/null || { echo "::error::origin/main was not fetched"; exit 1; }
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::the commit of $TAG ($(git rev-parse --short=7 HEAD)) is not reachable from origin/main: tag a commit of main"
+            exit 1
+          fi
+
+      # `latest` is for the highest stable version that exists: republishing an older tag, or a pre-release, never moves it.
+      - name: Facts about the tag
+        id: facts
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          latest=false
+          if [ "$PRERELEASE" = false ]; then
+            highest="$(git tag --list | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+            echo "highest stable tag: $highest"
+            if [ "$highest" = "$TAG" ]; then latest=true; fi
+          fi
+          {
+            echo "latest=$latest"
+            echo "commit=$(git rev-parse --short=7 HEAD)"
+            echo "created=$(git log -1 --format=%cI)"
+          } >> "$GITHUB_OUTPUT"
+
+      # Fails (exit 3) when CHANGELOG.md has no "## [<tag>] - YYYY-MM-DD" section: nothing is built or pushed for an undocumented tag.
+      - name: Release notes from CHANGELOG.md
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/notes"
+          scripts/release/extract-notes.sh "$TAG" > "$RUNNER_TEMP/notes/notes.md"
+          echo "--- release notes of $TAG ---"
+          cat "$RUNNER_TEMP/notes/notes.md"
+
+      - name: Upload the release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes/notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # frontend: the web bundle, built once and embedded by every binary (docker/Dockerfile stage "web" does the same).
+  # ---------------------------------------------------------------------------------------------------------------
+  frontend:
+    name: frontend
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      # Corepack picks the Yarn version from the package.json found upwards from the CURRENT DIRECTORY (it ignores
+      # `yarn --cwd`), so every Yarn command runs in frontend/; this guard fails the run if it did not select the pinned Yarn 4.
+      - name: Check Yarn matches packageManager
+        working-directory: frontend
+        run: |
+          expected="$(jq -r '.packageManager' package.json)"
+          expected="${expected#yarn@}"
+          expected="${expected%%+*}"
+          actual="$(yarn --version)"
+          echo "yarn ${actual} (packageManager: yarn@${expected})"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Corepack selected yarn ${actual}, frontend/package.json pins ${expected}"; exit 1
+          fi
+
+      - name: Install
+        working-directory: frontend
+        run: yarn install --immutable
+
+      # --no-copy: the bundle stays in frontend/dist; the binaries copy it into the embed directory.
+      - name: Build the bundle
+        working-directory: frontend
+        run: yarn build --no-copy
+
+      - name: Check the bundle
+        run: test -s frontend/dist/index.html
+
+      - name: Upload the bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # binaries: one static server binary per OS and architecture, in an archive with LICENSE and README.
+  # ---------------------------------------------------------------------------------------------------------------
+  binaries:
+    name: binary (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: [prepare, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        goos: [linux, darwin, windows]
+        goarch: [amd64, arm64]
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          persist-credentials: false
+
+      # `go-version-file` honours the `toolchain` directive of backend/go.mod. No module cache: a release builds from clean inputs.
+      - name: Setup Go (version from backend/go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+
+      - name: Download the bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frontend-dist
+          path: backend/internal/web/dist
+
+      # Without the bundle the binary would build and start with an empty web app: refuse that.
+      - name: Check the bundle is in place
+        run: test -s backend/internal/web/dist/index.html
+
+      - name: Build and archive
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          CREATED: ${{ needs.prepare.outputs.created }}
+          CGO_ENABLED: "0"
+          GOFLAGS: -mod=readonly
+        run: |
+          name="aedes_${TAG}_${GOOS}_${GOARCH}"
+          exe=aedes
+          if [ "$GOOS" = windows ]; then exe=aedes.exe; fi
+          out="$GITHUB_WORKSPACE/dist/$name"
+          mkdir -p "$out"
+          go -C backend build -trimpath -buildvcs=false \
+            -ldflags "-s -w -X $BUILDINFO.Version=$TAG -X $BUILDINFO.Commit=$COMMIT" \
+            -o "$out/$exe" ./cmd/server
+          cp LICENSE README.md "$out/"
+          cd "$GITHUB_WORKSPACE/dist"
+          if [ "$GOOS" = windows ]; then
+            zip -X -q -r "$name.zip" "$name"
+          else
+            # fixed order, owner and mtime: the same inputs give the same archive
+            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$CREATED" -cf - "$name" | gzip -n -9 > "$name.tar.gz"
+          fi
+          rm -rf "$name"
+          ls -l
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # image: docker/Dockerfile for linux/amd64 and linux/arm64 -> ghcr.io/<owner>/aedes:<version>. The build stages run on the
+  # runner's own architecture and cross-compile (BUILDPLATFORM, TARGETARCH in the Dockerfile), so no emulation is involved. It
+  # waits for the binaries: nothing is pushed for a tag whose binaries do not build. `latest` is NOT pushed here (see the `latest` job).
+  # ---------------------------------------------------------------------------------------------------------------
+  image:
+    name: image
+    needs: [prepare, binaries]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          persist-credentials: false
+
+      - name: Setup Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ needs.prepare.outputs.image }}:${{ needs.prepare.outputs.tag }}
+          build-args: |
+            VERSION=${{ needs.prepare.outputs.tag }}
+            COMMIT=${{ needs.prepare.outputs.commit }}
+            CREATED=${{ needs.prepare.outputs.created }}
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # release: checksums and the GitHub Release. Runs only when the binaries AND the image were built and pushed.
+  # ---------------------------------------------------------------------------------------------------------------
+  release:
+    name: release
+    needs: [prepare, binaries, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: dist
+
+      - name: Download the release notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes
+
+      - name: SHA-256 checksums
+        run: |
+          cd dist
+          test "$(ls | wc -l)" -eq 6
+          sha256sum -- * > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          LATEST: ${{ needs.prepare.outputs.latest }}
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          {
+            cat notes/notes.md
+            printf '\n\n---\n\n'
+            printf 'Container image (linux/amd64, linux/arm64): `%s:%s` (`%s`).\n' "$IMAGE" "$TAG" "$DIGEST"
+            printf 'Binaries: one archive per OS and architecture; verify them with `sha256sum --check SHA256SUMS`.\n'
+          } > body.md
+          # the "Latest" mark follows the same rule as the image tag: the highest stable version only
+          if [ "$PRERELEASE" = true ]; then kind=(--prerelease)
+          elif [ "$LATEST" = true ]; then kind=(--latest)
+          else kind=(--latest=false); fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "release $TAG exists: updating it in place"
+            gh release edit "$TAG" --title "$TAG" --notes-file body.md "${kind[@]}"
+            gh release upload "$TAG" --clobber dist/*
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file body.md "${kind[@]}" dist/*
+          fi
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # latest: moves the `latest` image tag to the image of this tag (a registry-side copy of the manifest, nothing is rebuilt). Last
+  # on purpose: only after the binaries, the image and the GitHub Release exist, and only for the highest stable version.
+  # ---------------------------------------------------------------------------------------------------------------
+  latest:
+    name: latest
+    needs: [prepare, image, release]
+    if: needs.prepare.outputs.latest == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Setup Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag latest
+        env:
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE@$DIGEST"

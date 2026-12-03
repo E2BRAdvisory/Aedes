@@ -22,8 +22,9 @@ package backend_test
 //     redaction family of internal/ai (TestRedaction*) is what would show a key that reached an output.
 //   - TestAISecurityGateFamiliesExist: `-run 'Test(Redaction|SSRF)' ./internal/ai/...` selects at least one test of each
 //     family, so that a rename cannot turn the required check into an empty one.
-//   - TestAIGateIsARequiredCheck: the CI workflow runs that command in a step with a stable name,
-//     inside the job `security-gates` that is a required check.
+//   - TestAIGateIsInTheReleaseChecklist: every verification is run by hand before a release tag (there is no CI), so the
+//     checklist of the release (docs/release-checklist.md) must carry that command and the script that proves that no test
+//     of the families was skipped: a gate nobody is told to run does not gate.
 
 import (
 	"fmt"
@@ -370,7 +371,7 @@ func TestAIRevealGateDetects(t *testing.T) {
 	}
 }
 
-// ---- the required check ----
+// ---- the release checklist carries the gate ----
 
 func goTestFuncs(t *testing.T, dir string) []string {
 	t.Helper()
@@ -412,7 +413,7 @@ func TestAISecurityGateFamiliesExist(t *testing.T) {
 	if ssrf < 8 {
 		t.Errorf("`-run Test(Redaction|SSRF)` selects %d TestSSRF* tests in internal/ai, want at least 8", ssrf)
 	}
-	// the families outside internal/ai that the same CI job runs
+	// the families outside internal/ai that the same command of the release checklist runs
 	for _, dir := range []string{filepath.Join("internal", "api"), filepath.Join("cmd", "server")} {
 		var n int
 		for _, name := range goTestFuncs(t, filepath.Join(moduleRoot(t), dir)) {
@@ -426,22 +427,30 @@ func TestAISecurityGateFamiliesExist(t *testing.T) {
 	}
 }
 
+// The gate of [03] 7.4 as the release checklist spells it: the plain command for internal/ai, and the script that runs the two families
+// in every package with -v and requires `--- PASS` (never `--- SKIP`) for each test they define.
 const (
-	aiGateStepName = "AI redaction and SSRF gate"
-	aiGateCommand  = "-run 'Test(Redaction|SSRF)' ./internal/ai/..."
+	aiGateCommand = "go -C backend test -race -count=1 -run 'Test(Redaction|SSRF)' ./internal/ai/..."
+	aiGateScript  = "scripts/release/check-security-gates.sh"
 )
 
-func TestAIGateIsARequiredCheck(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "ci.yml")) // #nosec G304 -- fixed path under the repository
+func TestAIGateIsInTheReleaseChecklist(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "release-checklist.md")) // #nosec G304 -- fixed path under the repository
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(data)
-	if !strings.Contains(text, "- name: "+aiGateStepName) {
-		t.Errorf("ci.yml has no step named %q", aiGateStepName)
+	for _, want := range []string{aiGateCommand, aiGateScript} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("docs/release-checklist.md does not carry %q: the release would not run the AI gate", want)
+		}
 	}
-	i := strings.Index(text, "- name: "+aiGateStepName)
-	if i < 0 || !strings.Contains(text[i:min(len(text), i+900)], aiGateCommand) {
-		t.Errorf("the step %q does not run %q", aiGateStepName, aiGateCommand)
+	script, err := os.ReadFile(filepath.Join(repoRoot(t), filepath.FromSlash(aiGateScript))) // #nosec G304 -- fixed path under the repository
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"-run '^Test(Redaction|SSRF)' ./...", "--- PASS", "--- SKIP"} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("%s does not contain %q: it would not prove that the families passed and none was skipped", aiGateScript, want)
+		}
 	}
 }

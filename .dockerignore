@@ -8,6 +8,7 @@
 **/.DS_Store
 Context
 docs
+scripts
 # Dependencies and build outputs are produced inside the image.
 **/node_modules
 frontend/dist

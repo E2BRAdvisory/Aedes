@@ -11,6 +11,7 @@ package backend_test
 //	*.yml, *.yaml            Name is a list item (`- Name`) or a key (`Name:`);
 //	*.tsv                    a row whose first column is Name;
 //	*.conf                   a directive that starts with Name (comments do not count);
+//	*.md                     Name is the text of a heading (a stable anchor: rewording a bullet or a command cannot break it);
 //	anything else            the text occurs in a non-comment line.
 //
 // `pending` rows are checked for shape only (their references are the planned names), and the ones whose references already
@@ -173,6 +174,8 @@ func refExists(root string, r checklistRef) (bool, string) {
 		re = regexp.MustCompile(`(?m)(?:^\s*-\s+name:\s*['"]?` + quoted + `|^ {2}` + quoted + `:\s*$)`)
 	case ext == ".yml" || ext == ".yaml":
 		re = regexp.MustCompile(`(?m)^\s*(?:-\s+)?` + quoted + `(?:\s*:|\s*$)`)
+	case ext == ".md":
+		re = regexp.MustCompile(`(?m)^#{1,6}[ \t]+` + quoted + `[ \t]*$`)
 	case ext == ".tsv":
 		re = regexp.MustCompile(`(?m)^` + quoted + `\t`)
 	case ext == ".conf":
@@ -337,11 +340,12 @@ func TestSecurityChecklistDetectsMissingTests(t *testing.T) {
 	write("a_test.go", "package a\n\n// func TestInComment(t *testing.T) {\nfunc TestReal(t *testing.T) {}\nvar s = \"func TestInString(\"\n")
 	write("t.test.ts", "// it('only in a comment')\ndescribe('real suite', () => { it('does a thing', () => {}); });\n")
 	write("eslint.config.js", "// 'react/in-comment': 'error'\nrules: {\n  'react/real-rule': 'error',\n}\n")
-	write(".github/workflows/ci.yml", "# - name: In a comment\njobs:\n  real-job:\n    steps:\n      - name: Real step (details)\n        run: echo 'name: not a step'\n")
+	write(".github/workflows/release.yml", "# - name: In a comment\njobs:\n  real-job:\n    steps:\n      - name: Real step (details)\n        run: echo 'name: not a step'\n")
 	write("lint.yml", "linters:\n  enable:\n    - gosec\n# - commented\n")
 	write("rules.tsv", "# 99999\tFAIL\tcomment\n10038\tFAIL\t(csp) reason\n")
 	write("turn.conf", "# denied-peer-ip=in-a-comment\nno-multicast-peers\n")
 	write("notes.txt", "# mentioned only in a comment\nreal line mentions Thing\n")
+	write("guide.md", "# Guide\n\n### Real heading\n\nA bullet that mentions Body text.\n    ### indented, not a heading\n")
 
 	cases := []struct {
 		path, name string
@@ -357,10 +361,10 @@ func TestSecurityChecklistDetectsMissingTests(t *testing.T) {
 		{"t.test.ts", "only in a comment", false},
 		{"eslint.config.js", "react/real-rule", true},
 		{"eslint.config.js", "react/in-comment", false},
-		{".github/workflows/ci.yml", "real-job", true},
-		{".github/workflows/ci.yml", "Real step", true},
-		{".github/workflows/ci.yml", "In a comment", false},
-		{".github/workflows/ci.yml", "not a step", false},
+		{".github/workflows/release.yml", "real-job", true},
+		{".github/workflows/release.yml", "Real step", true},
+		{".github/workflows/release.yml", "In a comment", false},
+		{".github/workflows/release.yml", "not a step", false},
 		{"lint.yml", "gosec", true},
 		{"lint.yml", "commented", false},
 		{"rules.tsv", "10038", true},
@@ -369,6 +373,11 @@ func TestSecurityChecklistDetectsMissingTests(t *testing.T) {
 		{"turn.conf", "denied-peer-ip", false},
 		{"notes.txt", "Thing", true},
 		{"notes.txt", "mentioned only", false},
+		{"guide.md", "Real heading", true},
+		{"guide.md", "Guide", true},
+		{"guide.md", "Body text", false},
+		{"guide.md", "indented, not a heading", false},
+		{"guide.md", "Real", false},
 	}
 	for _, c := range cases {
 		if ok, why := refExists(root, checklistRef{c.path, c.name}); ok != c.ok {
@@ -406,7 +415,7 @@ func anyContains(list []string, sub string) bool {
 func TestZapRules(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(repoRoot(t), ".zap", "rules.tsv")) // #nosec G304 -- constant path
 	if err != nil {
-		t.Fatalf(".zap/rules.tsv is the policy of the nightly ZAP job: %v", err)
+		t.Fatalf(".zap/rules.tsv is the policy of the ZAP baseline of the release checklist: %v", err)
 	}
 	seen := map[string]int{}
 	actions := map[string]int{}

@@ -7,7 +7,7 @@ import { cameraEncodings, expectedCameraRung, failuresOf, peerConnections } from
  * videos, every pc must be connected over a direct path, and the bitrate ladder of 01 section 6.5 (by k = N-1 remote
  * peers) must be applied to the camera senders. One unique room per test (the `roomSlug` fixture).
  * The 6-peer case is tagged @heavy (CPU-bound: 30 pcs and 6 encoders on one host); playwright.config.ts leaves it out
- * unless AEDES_E2E_HEAVY=1 (nightly). The "full" case needs 8 members and is @heavy for the same reason.
+ * unless AEDES_E2E_HEAVY=1 (release checklist, item 1). The "full" case needs 8 members and is @heavy for the same reason.
  */
 const MESH_TIMEOUT = 120_000;
 

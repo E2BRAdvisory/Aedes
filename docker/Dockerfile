@@ -26,10 +26,14 @@
 # certificate is verified, except when the target is loopback.
 #
 # Base images are pinned by tag AND digest (deviation from 05 P6-T01, which says node:22 / golang:1.23: the module needs
-# Go >= 1.26.0 with toolchain go1.26.11, and CI builds with Node 24). Refresh digests deliberately.
+# Go >= 1.26.0 with toolchain go1.26.11, and the release builds with Node 24). Refresh digests deliberately.
+#
+# Multi-arch (linux/amd64, linux/arm64): the web and build stages run on the BUILDER's architecture (--platform=$BUILDPLATFORM) and the
+# Go stage cross-compiles for TARGETOS/TARGETARCH (static, CGO off), so `docker buildx build --platform linux/amd64,linux/arm64`
+# needs no emulation: the runtime stage only copies files. .github/workflows/release.yml builds and pushes the image this way.
 
 # ---- Stage 1: frontend bundle -------------------------------------------------------------------------------------
-FROM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS web
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54 AS web
 ENV CI=1 YARN_ENABLE_TELEMETRY=0
 WORKDIR /src/frontend
 # Corepack provides Yarn 4.18.1 (packageManager in package.json).
@@ -40,9 +44,12 @@ COPY frontend/ ./
 RUN yarn build --no-copy
 
 # ---- Stage 2: static Go binary --------------------------------------------------------------------------------------
-FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS build
 ARG VERSION=dev
 ARG COMMIT=unknown
+# set by BuildKit from --platform (empty with the legacy builder: Go then builds for the host)
+ARG TARGETOS
+ARG TARGETARCH
 ENV CGO_ENABLED=0 GOFLAGS=-mod=readonly GOTOOLCHAIN=local
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
@@ -50,7 +57,7 @@ RUN go mod download
 COPY backend/ ./
 # The embedded bundle (go:embed all:dist); .keep is replaced by the real files.
 COPY --from=web /src/frontend/dist/ ./internal/web/dist/
-RUN go build -trimpath -buildvcs=false \
+RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -buildvcs=false \
       -ldflags "-s -w \
         -X github.com/E2BRAdvisory/aedes/backend/internal/buildinfo.Version=${VERSION} \
         -X github.com/E2BRAdvisory/aedes/backend/internal/buildinfo.Commit=${COMMIT}" \

@@ -1,6 +1,6 @@
-# Aedes CI: reviewed license exceptions for the Go build graph (P6-T03, RK-10).
+# Aedes release checks: reviewed license exceptions for the Go build graph (P6-T03, RK-10), read by scripts/release/check-licenses-go.sh.
 #
-# The licenses-go job fails when a module of the build graph has a license file that is not MIT / Apache-2.0 / BSD /
+# The script fails when a module of the build graph has a license file that is not MIT / Apache-2.0 / BSD /
 # ISC / Unlicense, or that contains a denied marker (Commons Clause, BSL, GNU, MPL, SSPL, "Good, not Evil", Elastic,
 # EPL, CDDL). A module may be accepted here only after a reviewed change; the list is empty on purpose.
 #

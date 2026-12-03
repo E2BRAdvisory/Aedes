@@ -25,8 +25,8 @@ import (
 	"github.com/E2BRAdvisory/aedes/backend/internal/room"
 )
 
-// P3-T14, [03] 7.4: the security regression gate of the AI gateway, required by the CI job `Redaction and SSRF
-// gate` (go test -run 'Test(Redaction|SSRF)' ./internal/ai/...). A canary key `sk-aedes-CANARY-<random>` (one for
+// P3-T14, [03] 7.4: the security regression gate of the AI gateway, run by hand before every release tag
+// (docs/release-checklist.md: go test -run 'Test(Redaction|SSRF)' ./...). A canary key `sk-aedes-CANARY-<random>` (one for
 // a server provider, one for a BYOK request, one for an operator header, one for the token in a URL; random at
 // every run) goes through every path that handles a key, and it must be nowhere in what comes out: the errors at
 // every level of their wrapping and in every formatting verb, the log (every level, Debug included, through a
@@ -36,7 +36,7 @@ import (
 // in the headers, redirects to an address that carries the key, drops the stream after echoing it in band.
 //
 // The REST and WebSocket transports of the same flows are in internal/api and cmd/server (TestRedactionREST*,
-// TestRedactionWiring*): the CI job runs those too. The family of SSRF tests is ssrf_test.go.
+// TestRedactionWiring*): the same release command runs those too. The family of SSRF tests is ssrf_test.go.
 //
 // Mutations proven (see the report): dropping the secret replacement of SanitizeUpstreamText, formatting a
 // *url.Error into the error of the client, logging the model of a custom endpoint, forgetting to delete the BYOK

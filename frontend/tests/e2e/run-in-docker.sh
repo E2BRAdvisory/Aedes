@@ -9,7 +9,7 @@
 #
 # Without arguments after the binary the whole suite runs. The network and the coturn container are removed on exit.
 # Security: the Playwright container gets /var/run/docker.sock (the ICE specs stop and start coturn through it), which is root on the
-# Docker daemon. Fine on a developer machine; on a shared CI runner use a dedicated, disposable Docker host.
+# Docker daemon. Fine on a developer machine; on a shared machine use a dedicated, disposable Docker host.
 set -eu
 
 binary=${1:?usage: run-in-docker.sh <linux-binary> [playwright test arguments...]}
@@ -27,7 +27,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# the image and the options of coturn live in coturn.sh (the e2e job of CI starts it the same way); it prints the address of coturn
+# the image and the options of coturn live in coturn.sh (a host-side run starts it the same way); it prints the address of coturn
 coturn_ip=$("$here/coturn.sh" start "$network" "$coturn" "$secret")
 
 [ "$#" -gt 0 ] || set -- tests/e2e
