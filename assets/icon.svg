@@ -1,0 +1,14 @@
+<!-- Aedes Video Meeting & Calling Symbol (E2BR Advisory Palette) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <!-- Outer A-Frame / Meeting Room Portal (Deep Forest Teal) -->
+  <path d="M64 16L22 108H39L64 52L89 108H106L64 16Z" fill="#004B44"/>
+  <!-- Camera Lens / Video Play Prism (Vibrant Vermilion) -->
+  <path d="M56 58L82 73L56 88V58Z" fill="#F04E23"/>
+  <!-- Peer-to-Peer Connection Bridge (Carbon Charcoal) -->
+  <rect x="36" y="92" width="56" height="8" rx="4" fill="#1E2022"/>
+  <!-- Peer Nodes -->
+  <circle cx="36" cy="96" r="6" fill="#004B44" stroke="#FFFFFF" stroke-width="2.5"/>
+  <circle cx="92" cy="96" r="6" fill="#F04E23" stroke="#FFFFFF" stroke-width="2.5"/>
+  <!-- Top Signal Apex Node -->
+  <circle cx="64" cy="24" r="4" fill="#DCE8E6"/>
+</svg>
