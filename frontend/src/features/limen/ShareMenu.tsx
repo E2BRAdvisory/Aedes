@@ -24,7 +24,7 @@ export interface ShareMenuProps {
  *
  * The room key (`#clavis`) is NOT in the link by default: an invite that travels through a mail provider or a share target would hand
  * over the key with the address. When the room has a key, two extra items say so out loud ("... with the room key") and are the only way
- * the fragment is added ([01] parity row "Email invite": clavis included only on explicit opt-in). The link is built when an item is
+ * the fragment is added (the "Email invite" item: clavis included only on explicit opt-in). The link is built when an item is
  * chosen, handed to the browser and never kept: no state, attribute, toast, announcement or log carries it. The words of the message
  * are translated; the link is appended after translation.
  */

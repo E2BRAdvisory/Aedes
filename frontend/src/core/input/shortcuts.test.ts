@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe('shortcut table', () => {
-  it('lists exactly the twelve letters of the parity row, once each', () => {
+  it('lists exactly the twelve letters of the shortcut table, once each', () => {
     expect(SHORTCUT_DEFS.map((d) => d.key).sort().join('')).toBe('acdehkorsvwx');
     expect(new Set(SHORTCUT_DEFS.map((d) => d.action)).size).toBe(12);
   });

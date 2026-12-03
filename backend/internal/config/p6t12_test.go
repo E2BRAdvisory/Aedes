@@ -104,7 +104,7 @@ func TestP6T12BrowserReport(t *testing.T) {
 	}
 }
 
-// YAML, the canonical environment variable and the legacy MiroTalk-style SENTRY_ prefix all reach the field.
+// YAML, the canonical environment variable and the legacy SENTRY_ prefix all reach the field.
 func TestP6T12BrowserDSNSources(t *testing.T) {
 	cfg, _ := mustLoad(t, writeFile(t, "c.yaml", "observability:\n  sentry:\n    browser_dsn: "+p6t12BrowserDSN+"\n"), secretEnv(t))
 	if cfg.Observability.Sentry.BrowserDSN != p6t12BrowserDSN {
@@ -114,7 +114,7 @@ func TestP6T12BrowserDSNSources(t *testing.T) {
 	if cfg.Observability.Sentry.BrowserDSN != p6t12BrowserDSN {
 		t.Fatalf("AEDES_OBSERVABILITY_SENTRY_BROWSER_DSN not read: %q", cfg.Observability.Sentry.BrowserDSN)
 	}
-	cfg, _ = mustLoad(t, writeFile(t, "l.yaml", ""), secretEnv(t), "AEDES_COMPAT_MIROTALK_ENV=true", "SENTRY_BROWSER_DSN="+p6t12BrowserDSN)
+	cfg, _ = mustLoad(t, writeFile(t, "l.yaml", ""), secretEnv(t), "AEDES_COMPAT_LEGACY_ENV=true", "SENTRY_BROWSER_DSN="+p6t12BrowserDSN)
 	if cfg.Observability.Sentry.BrowserDSN != p6t12BrowserDSN {
 		t.Fatalf("SENTRY_BROWSER_DSN not read: %q", cfg.Observability.Sentry.BrowserDSN)
 	}

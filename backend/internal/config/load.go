@@ -129,8 +129,8 @@ func (s *state) errorc(path, code, format string, args ...any) {
 }
 
 // Load resolves the configuration. Precedence, later wins:
-// defaults, YAML file, ${VAR} interpolation of YAML strings, legacy MiroTalk
-// environment variables (unless AEDES_COMPAT_MIROTALK_ENV=false, and only for keys the
+// defaults, YAML file, ${VAR} interpolation of YAML strings, legacy
+// environment variables (unless AEDES_COMPAT_LEGACY_ENV=false, and only for keys the
 // YAML does not set), AEDES_<SECTION>_<KEY> variables, then validation.
 //
 // path is the YAML file; when empty, AEDES_CONFIG is used, then ./config.yaml if it
@@ -166,10 +166,10 @@ func LoadWithFlags(path string, env []string, flags Flags) (*Config, []Warning, 
 	}
 
 	compat := true
-	if v := s.env["AEDES_COMPAT_MIROTALK_ENV"]; v != "" {
+	if v := s.env["AEDES_COMPAT_LEGACY_ENV"]; v != "" {
 		b, err := ParseBool(v)
 		if err != nil {
-			s.errorf("AEDES_COMPAT_MIROTALK_ENV", "%v", err)
+			s.errorf("AEDES_COMPAT_LEGACY_ENV", "%v", err)
 		}
 		compat = b || err != nil
 	}

@@ -312,7 +312,7 @@ func TestAILegacyEnvYAMLWins(t *testing.T) {
 }
 
 func TestAILegacyEnvCanBeDisabled(t *testing.T) {
-	cfg, warns := mustLoad(t, "", "CHATGPT_ENABLED=true", "AEDES_COMPAT_MIROTALK_ENV=false", secretEnv(t))
+	cfg, warns := mustLoad(t, "", "CHATGPT_ENABLED=true", "AEDES_COMPAT_LEGACY_ENV=false", secretEnv(t))
 	if cfg.AI.Enabled || len(cfg.AI.Providers) != 0 {
 		t.Fatalf("legacy mapping ran although disabled: %+v", cfg.AI)
 	}

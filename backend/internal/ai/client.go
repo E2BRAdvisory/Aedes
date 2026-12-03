@@ -62,7 +62,7 @@ const (
 	// DefaultMaxUploadBytes bounds an audio upload when ClientConfig.MaxUploadBytes is zero.
 	DefaultMaxUploadBytes int64 = 25 << 20
 
-	chatAttempts       = 3 // [03] 3.5: parity with MiroTalk
+	chatAttempts       = 3 // [03] 3.5
 	transcribeAttempts = 2 // audio is held in a bounded buffer so the body can be replayed
 	baseBackoff        = 500 * time.Millisecond
 	// maxRetryAfterWait is the longest Retry-After the client waits for; a longer one ends the

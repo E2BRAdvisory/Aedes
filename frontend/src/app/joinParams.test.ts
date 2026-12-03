@@ -29,7 +29,7 @@ describe('isValidRoomId', () => {
 });
 
 describe('parseJoinParams', () => {
-  it('reads every MiroTalk-compatible parameter', () => {
+  it('reads every documented parameter', () => {
     const r = parseJoinParams(
       null,
       '?room=demo&name=Alice&avatar=https%3A%2F%2Fexample.com%2Fa.png&audio=1&video=false&screen=true&chat=0&hide=yes&notify=no&duration=01:30:00&token=aa.bb.cc&noiseSuppression=true',

@@ -44,7 +44,7 @@ export const BACKEND_PREFIXES = [
 
 /**
  * Paths owned by the backend only when they match exactly (`/join/<roomId>` is a SPA page).
- * `/join` is special: [04] `pageJoin` serves the SPA shell when a query is present (`/join?room=...`, the MiroTalk
+ * `/join` is special: [04] `pageJoin` serves the SPA shell when a query is present (`/join?room=...`, the
  * direct-join link) and answers `302 /` when there is none, so only the query-less form belongs to the backend.
  */
 export const BACKEND_EXACT = ['/join'];

@@ -353,7 +353,7 @@ var errPoolClosed = errors.New("bcrypt pool closed")
 
 const (
 	// DefaultMaxAttempts failures within DefaultAttemptWindow block the key for
-	// DefaultAttemptBlock (01 section 4.5, parity MiroTalk roomPassword/login).
+	// DefaultAttemptBlock (01 section 4.5).
 	DefaultMaxAttempts   = 5
 	DefaultAttemptWindow = 15 * time.Minute
 	DefaultAttemptBlock  = 15 * time.Minute

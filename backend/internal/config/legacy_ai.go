@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Application of the MiroTalk AI variables (CHATGPT_*, CHAT_TRANSLATION_*, WHISPER_*) per
+// Application of the legacy AI variables (CHATGPT_*, CHAT_TRANSLATION_*, WHISPER_*) per
 // [03] section 2.7. The rules of the legacy loader hold: a variable applies only when the
 // YAML does not set the key it maps to, and the whole mapping is skipped when the YAML
 // defines ai.providers; every variable present yields exactly one report (WARN when
@@ -26,7 +26,7 @@ const (
 	// and [03] 2.7 names none.
 	legacyChatModel    = "gpt-4o-mini"
 	legacyWhisperModel = "whisper-1"
-	// legacyKeyPlaceholder is the CHATGPT_APIKEY value of MiroTalk's .env template.
+	// legacyKeyPlaceholder is the CHATGPT_APIKEY value of the public .env template.
 	legacyKeyPlaceholder = "youropenaiapikey"
 	// maxLegacyAudioBytes is the 25 MiB clamp of WHISPER_MAX_AUDIO_BYTES.
 	maxLegacyAudioBytes = 26214400
@@ -78,7 +78,7 @@ func (s *state) applyLegacyAI() {
 	if s.explicit["ai.providers"] {
 		for _, k := range legacyAIKeys {
 			if _, ok := l.vals[k.key]; ok {
-				s.info(k.key, "legacy MiroTalk env ignored: ai.providers is set in the configuration file")
+				s.info(k.key, "legacy env ignored: ai.providers is set in the configuration file")
 			}
 		}
 		return
@@ -154,11 +154,11 @@ func (l *legacyAI) report(key string) {
 	case len(l.applied[key]) > 0:
 		l.s.legacyMapped(key, strings.Join(l.applied[key], ", "))
 	case len(l.ignored[key]) > 0:
-		l.s.info(key, fmt.Sprintf("legacy MiroTalk env ignored: %s is set in the configuration file", strings.Join(l.ignored[key], ", ")))
+		l.s.info(key, fmt.Sprintf("legacy env ignored: %s is set in the configuration file", strings.Join(l.ignored[key], ", ")))
 	case l.notes[key] != "":
-		l.s.info(key, "legacy MiroTalk env not applied: "+l.notes[key])
+		l.s.info(key, "legacy env not applied: "+l.notes[key])
 	default:
-		l.s.info(key, "legacy MiroTalk env has no effect with the other settings")
+		l.s.info(key, "legacy env has no effect with the other settings")
 	}
 }
 
@@ -191,16 +191,16 @@ func (l *legacyAI) intTarget(key, target string, set func(int64)) {
 	}
 }
 
-// isLegacyPlaceholder reports MiroTalk's template key value.
+// isLegacyPlaceholder reports the public template key value.
 func isLegacyPlaceholder(v string) bool {
 	return strings.EqualFold(strings.TrimSpace(v), legacyKeyPlaceholder)
 }
 
-// cleanKey returns the key to use: MiroTalk's template value counts as unset (with a WARN).
+// cleanKey returns the key to use: the public template value counts as unset (with a WARN).
 func (l *legacyAI) cleanKey(key string) string {
 	v := l.vals[key]
 	if isLegacyPlaceholder(v) {
-		l.s.warn(key, "legacy MiroTalk env holds the template placeholder and is treated as empty; set the real key")
+		l.s.warn(key, "legacy env holds the template placeholder and is treated as empty; set the real key")
 		return ""
 	}
 	return v
@@ -297,7 +297,7 @@ func (l *legacyAI) chatgpt(on bool) int {
 		p.ReasoningEffort = eff
 		l.applied["CHATGPT_REASONING_EFFORT"] = providerTarget(id, "reasoning_effort")
 		if eff != "" && eff != "none" {
-			// Same rule as MiroTalk: a reasoning model takes max_completion_tokens and no temperature.
+			// A reasoning model takes max_completion_tokens and no temperature.
 			p.TokenParam, p.Temperature = "max_completion_tokens", nil
 			l.applied["CHATGPT_REASONING_EFFORT"] = append(l.applied["CHATGPT_REASONING_EFFORT"], "ai.providers["+id+"].token_param")
 		}

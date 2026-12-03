@@ -156,7 +156,7 @@ func TestAckTerminalResponse(t *testing.T) {
 }
 
 // TestAckLessRequestsNeverCrash: a client that sends requests and never reads the answers
-// (MiroTalk crashed on a missing callback) harms nothing: the responses are plain enqueued
+// (a missing callback) harms nothing: the responses are plain enqueued
 // frames and the connection keeps working.
 func TestAckLessRequestsNeverCrash(t *testing.T) {
 	x := newT09(t)

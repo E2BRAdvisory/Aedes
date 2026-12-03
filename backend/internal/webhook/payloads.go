@@ -13,8 +13,8 @@ import (
 //
 //	{"event": "<name>", "event_id": "<uuid>", "api_version": "1", "data": {...}}
 //
-// The join/disconnect shapes are the contract kept compatible with MiroTalk receivers, with
-// the documented corrections. Data types are closed structs: no field that could carry a
+// The join/disconnect shapes are the stable contract of the receivers, with
+// the documented behaviour. Data types are closed structs: no field that could carry a
 // credential exists (channel_password, peer_token, create_room_token, identity_token,
 // oidc_presenter_token, breakout_token are simply not part of them), and the two free-form
 // maps (peer_info, peer_geo) are scrubbed of keys that look sensitive before marshalling.
@@ -46,7 +46,7 @@ func IsKnownEvent(name string) bool {
 	return false
 }
 
-// FormatTime renders a timestamp as ISO 8601 UTC with milliseconds ([04]: MiroTalk sent a
+// FormatTime renders a timestamp as ISO 8601 UTC with milliseconds ([04]: never a
 // locale-formatted string).
 func FormatTime(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000Z")
@@ -97,7 +97,7 @@ func (d JoinData) scrubbed() any {
 }
 
 // DisconnectData is data of the disconnect event. Peer is deprecated (it carries the peer
-// id; MiroTalk put the room id there by mistake).
+// id).
 type DisconnectData struct {
 	Timestamp       string `json:"timestamp"`
 	RoomID          string `json:"room_id"`
@@ -232,7 +232,7 @@ func scrubValue(v any) any {
 }
 
 // DisconnectReason maps a room leave reason (protocol.LeaveReason values and the
-// event-only "server_shutdown") to the webhook reason enum and the closest Socket.IO-style
+// event-only "server_shutdown") to the webhook reason enum and the closest
 // legacy_reason ([04] WebhookDisconnect). Unknown reasons are reported as "left".
 func DisconnectReason(r protocol.LeaveReason) (reason, legacy string) {
 	switch string(r) {

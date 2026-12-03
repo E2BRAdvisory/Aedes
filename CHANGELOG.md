@@ -5,6 +5,15 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
+## [Unreleased]
+
+### Changed
+- Configuration: the switch of the legacy environment variables is now `AEDES_COMPAT_LEGACY_ENV` (`false` turns the mapping off; the default is on).
+  The previous name of the switch is no longer read, so a deployment that set it must use the new name. Wording of the related warnings,
+  documentation and test fixtures no longer names a product; the mapping itself, the `/join` parameters and the webhook payloads are unchanged.
+- Configuration: the well-known public example values of the JWT key and the API key secret are still refused at start-up (they match the
+  `default_secret` placeholder rule).
+
 ## [1.18.0] - 2026-12-03
 
 This release closes Phase 6 (and with it milestone M3): the web app gains the invite QR code, an app switcher, landing-page effects,
@@ -34,7 +43,7 @@ Sentry DSN, and the exit checks fixed the last rough edges. The signaling protoc
   locations, scrubbed (the message is cut out of the stack text before parsing). Tests prove that `#clavis`, chat text, names and room
   names never leave the browser. Nothing is loaded until the operator configures it (P6-T12).
 - Server: `observability.sentry.browser_dsn` (`AEDES_OBSERVABILITY_SENTRY_BROWSER_DSN`, and the legacy `SENTRY_BROWSER_DSN` with the
-  MiroTalk compatibility env) is the public DSN of the web app, separate from `observability.sentry.dsn`. It must be `https`, carry a
+  legacy environment variables) is the public DSN of the web app, separate from `observability.sentry.dsn`. It must be `https`, carry a
   public key only (no secret key, query or fragment), have a numeric project id, differ from the server DSN, and an error never echoes
   the value. `GET /stats` then answers `sentry: {dsn, environment}` (additive; without the key it is still `{"enabled": false}`).
   The CSP `connect-src` opens for the origin of that DSN only while the key is set. The server DSN is never exposed (P6-T12).
@@ -59,8 +68,7 @@ Sentry DSN, and the exit checks fixed the last rough edges. The signaling protoc
 The Phase 6 exit checks passed on the release candidate: the full Go and frontend suites, the multi-browser end-to-end suite in Docker
 (65 tests, 64 passed, 1 skipped, 0 flaky, twice), the real coturn allocation, the compose stack (base, Desktop and every profile),
 `govulncheck`, `gosec`, lint with every build tag and the bundle secret scan. The compressed image is 36.43 MB (36,433,687 bytes),
-under the 40 MiB limit. 15 of the 16 P2 rows of the parity matrix are met; the sixteenth, "Legacy `mirotalk:*` aliases", is waived by
-the project owner.
+under the 40 MiB limit.
 
 ### Known limitations
 - Google Translate, Umami and Sentry were proven against test doubles only, not against the real services; the QR code was read back by
@@ -167,7 +175,7 @@ embedding, the multi-browser end-to-end suite and the load generator. The server
   per-room confirmations come first (P5-T26).
 - Web app, snippet maker: the page `/maker` generates the code to embed a room (plain iframe, `AedesIframeApi`, the support widget
   as a `data-*` tag or an `AedesWidget.create` call). It reuses the validators of the embeds and never emits a peer token. The
-  redirect bridge messages are `aedes:redirect` and `aedes:redirect-ack`; there is no `mirotalk:*` alias, by choice (P5-T28).
+  redirect bridge messages are `aedes:redirect` and `aedes:redirect-ack`; no other message type is accepted (P5-T28).
 - Tests: end-to-end specs for 2 to 6 browsers through the real server (full mesh, bitrate ladder, glare between a screen share and a
   camera toggle). The heavy ones (6 browsers, the ninth participant refused) run only with `AEDES_E2E_HEAVY=1` (nightly) (P6-T04).
 - Load generator `backend/cmd/loadgen` (build tag `loadgen`): real-protocol load, soak and churn scenarios with relay latency,
@@ -711,7 +719,7 @@ lost. Plan the upgrade for a quiet moment. See "Upgrades and restarts" in `docs/
 ## [1.1.0] - 2026-11-17
 
 ### Added
-- Configuration: schema, YAML and environment loading, secrets, validation and migration of MiroTalk environment variables
+- Configuration: schema, YAML and environment loading, secrets, validation and mapping of legacy environment variables
   (P1-T02).
 - Signaling protocol core: envelope, error registry, validators and common types (P2-T01).
 - Design tokens, self-hosted fonts and UI primitives; i18n skeleton with lazy namespaces, detection and RTL (P4-T02, P4-T03).

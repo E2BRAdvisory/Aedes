@@ -13,8 +13,8 @@ import (
 // things only:
 //
 //   - caption.request_start and caption.stop: a presenter-level member asks the room to caption in a language
-//     and with an engine, or ends it. The role is the one in the hub's member table (MiroTalk started the
-//     captions on everybody without any check). The request is stored as the room caption state (one per
+//     and with an engine, or ends it. The role is the one in the hub's member table (a request is never started on
+//     everybody without a check). The request is stored as the room caption state (one per
 //     room: a new request replaces it), pushed to the other members as a consent prompt and replayed to a late
 //     joiner or a resumed session in room.joined.captions. caption.stop clears it. The state is NOT tied to the
 //     presence of the member that asked (the spec ends it with caption.stop only): when the requester leaves, the

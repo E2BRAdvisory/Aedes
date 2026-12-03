@@ -350,7 +350,7 @@ describe('the end of a screen and the departure of a peer', () => {
     model.apply(createShape('own-screen', shapeBody(), BOB, ALICE));
     model.apply({ kind: 'peer_left', peerId: ALICE, at: 0 });
     expect(model.view(BOB)).toMatchObject({ strokes: [], lasers: [], drafts: [] });
-    expect(model.shape(BOB, 'a')?.drawer).toBe(ALICE); // parity: the shapes of a drawer outlive it
+    expect(model.shape(BOB, 'a')?.drawer).toBe(ALICE); // the shapes of a drawer outlive it
     expect(model.shape(ALICE, 'own-screen')).toBeUndefined();
   });
 });

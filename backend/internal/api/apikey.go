@@ -14,7 +14,7 @@ import (
 	"github.com/E2BRAdvisory/aedes/backend/internal/protocol"
 )
 
-// Messages of the two legacy errors, as in [04] (MiroTalk-compatible).
+// Messages of the two legacy errors, as in [04].
 const (
 	unauthorizedMessage     = "Unauthorized!"
 	endpointDisabledMessage = "This endpoint has been disabled. Please contact the administrator for further information."

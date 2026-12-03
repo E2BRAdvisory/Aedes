@@ -38,7 +38,7 @@ export interface ShortcutDef {
 export type ShortcutHandler = (phase: ShortcutPhase) => void | Promise<void>;
 export type ShortcutHandlers = Readonly<Record<string, ShortcutHandler | undefined>>;
 
-/** The shortcut table. Letters per 01 parity row "Keyboard shortcuts (a,v,s,h,c,o,x,r,e,k,w,d)"; actions are an Aedes choice. */
+/** The shortcut table. Letters: a, v, s, h, c, o, x, r, e, k, w, d; actions are an Aedes choice. */
 export const SHORTCUT_DEFS: readonly ShortcutDef[] = Object.freeze([
   { key: 'a', action: 'mic' }, // Audio
   { key: 'v', action: 'cam' }, // Video

@@ -1,5 +1,5 @@
 /**
- * Parsing of the join URL: `/join/<roomId>` and the MiroTalk-compatible `/join?room=...&name=...` form (names of the
+ * Parsing of the join URL: `/join/<roomId>` and the `/join?room=...&name=...` form (names of the
  * parameters declared in 04). Every value is untrusted input: it is validated against the patterns generated from the
  * backend (`protocol.gen.ts`) before it reaches a store, a request or the DOM; an invalid optional parameter is dropped.
  *

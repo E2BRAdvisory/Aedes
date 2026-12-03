@@ -174,7 +174,7 @@ export function joinSearchParams(options: JoinOptions): URLSearchParams {
   return q;
 }
 
-/** `<origin>/join/<room>?...`: the room goes in the path (`/join?room=` stays the MiroTalk-compatible form of the app). */
+/** `<origin>/join/<room>?...`: the room goes in the path (`/join?room=` stays the query form of the app). */
 export function buildJoinUrl(origin: string, room: string, options: JoinOptions, extra?: Record<string, string>): string {
   const q = joinSearchParams(options);
   if (extra !== undefined) for (const [k, v] of Object.entries(extra)) q.set(k, v);

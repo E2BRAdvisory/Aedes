@@ -65,7 +65,7 @@ yarn --cwd frontend typecheck && yarn --cwd frontend lint && yarn --cwd frontend
 node frontend/scripts/i18n-extract.mjs --check --all-languages --max-todo 0  # 27 languages: keys, plurals, variables, no TODO
 node frontend/scripts/bundle-secret-scan.mjs frontend/dist \
   --keys-from-config backend/internal/config/testdata/full.yaml --keys-from-config backend/internal/config/testdata/dev.yaml \
-  --keys-from-config backend/internal/config/testdata/mirotalk.env --keys-from-config frontend/tests/e2e/config.e2e.yaml
+  --keys-from-config backend/internal/config/testdata/legacy.env --keys-from-config frontend/tests/e2e/config.e2e.yaml
                                                                              # no secret, no #clavis misuse in the bundle
 yarn dlx markdown-link-check -c .markdown-link-check.json README.md CHANGELOG.md docs/*.md   # external links may fail on a
                                                                              # machine whose Node rejects a certificate: see the config
@@ -130,12 +130,11 @@ AEDES_SPEC_DIR=$AEDES_SPEC_DIR go -C backend test -race ./...
       nothing. The same holds for the other spec-driven tests of the last command.
 - [ ] `npx --yes @redocly/cli@latest lint backend/internal/api/openapi.yaml` reports no error.
 
-## 3. The parity matrix is complete for this release
+## 3. The feature scope is complete for this release
 
 Where: local review.
 
-The maintainers' implementation plan has a parity matrix (its Appendix A): each feature of the reference product, its tier
-(P0, P1 or P2) and the tasks that deliver it. For this release:
+The maintainers' implementation plan lists each feature, its tier (P0, P1 or P2) and the tasks that deliver it. For this release:
 
 - [ ] Every row of the tiers the release claims (the release notes say which) maps to a task that is merged on `main`
       **and the feature is reachable in the built binary (no pending wiring)**: list the merged work since `<prev>` with
@@ -335,7 +334,7 @@ Paste this table into the release issue or pull request and fill it in. A line w
 |---|---|---|---|---|
 | 1. Manual gates (Go, frontend, e2e, fuzz, performance) pass on the commit | | | | |
 | 2. No generate or spec drift | | | | |
-| 3. Parity matrix complete | | | | |
+| 3. Feature scope complete | | | | |
 | 4. Image, clean-VM smoke, two devices, relay seen, restart drill | | | | |
 | 5. Scans clean or waived (issue links) | | | | |
 | 6. Changelog, version, protocol minor | | | | |

@@ -60,10 +60,10 @@ func TestAIConfigAnalisiExampleLoadsUnchanged(t *testing.T) {
 		!strings.HasPrefix(p0.SystemPrompt, "Sei un assistente tecnico") || len(p0.ExtraHeaders) != 0 {
 		t.Fatalf("provider 0 changed: %+v", p0)
 	}
-	if h := a.Providers[1].ExtraHeaders["X-Source-App"]; h.Reveal() != "mirotalk-go" {
+	if h := a.Providers[1].ExtraHeaders["X-Source-App"]; h.Reveal() != "aedes-test" {
 		t.Fatalf("extra header lost: %v", a.Providers[1].ExtraHeaders)
 	}
-	if h := a.Providers[2].ExtraHeaders; h["HTTP-Referer"].Reveal() != "https://meet.example.com" || h["X-Title"].Reveal() != "MiroTalk Go" {
+	if h := a.Providers[2].ExtraHeaders; h["HTTP-Referer"].Reveal() != "https://meet.example.com" || h["X-Title"].Reveal() != "Aedes" {
 		t.Fatalf("extra headers lost: %v", h)
 	}
 	for _, p := range a.Providers { // the capabilities default makes the example work as written

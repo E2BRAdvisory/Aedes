@@ -687,7 +687,7 @@ func TestLockSurvivesAHubRebuild(t *testing.T) {
 	acWantJoined(t, o)
 }
 
-// A lock whose members are all gone dies with them: the next joiner finds a new room (as in MiroTalk, where the room is
+// A lock whose members are all gone dies with them: the next joiner finds a new room (the room is
 // destroyed with its last peer), becomes its host, and is not asked for the password of the old one.
 func TestLockEndsWhenTheRoomEmpties(t *testing.T) {
 	x := newAC(t, acOpts{})

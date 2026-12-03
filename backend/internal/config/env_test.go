@@ -223,7 +223,7 @@ func TestEnvEverySecretKeyAcceptsFile(t *testing.T) {
 
 func TestEnvUnknownAedesVariableWarns(t *testing.T) {
 	_, warns := mustLoad(t, "", secretEnv(t), "AEDES_SERVER_LISTN=:1", "AEDES_CONFIG=", "AEDES_DEV=1",
-		"AEDES_E2E_PORT=3100", "AEDES_AI_ENABLED=false", "AEDES_COMPAT_MIROTALK_ENV=true", "AEDES_SPEC_DIR=/x")
+		"AEDES_E2E_PORT=3100", "AEDES_AI_ENABLED=false", "AEDES_COMPAT_LEGACY_ENV=true", "AEDES_SPEC_DIR=/x")
 	if !hasWarning(warns, LevelWarn, "AEDES_SERVER_LISTN", "unknown environment variable") {
 		t.Errorf("typo not reported: %v", warns)
 	}

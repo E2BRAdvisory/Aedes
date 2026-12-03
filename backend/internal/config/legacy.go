@@ -10,15 +10,15 @@ import (
 	"time"
 )
 
-// Migration of the MiroTalk environment variables ([03] section 2.7 and [05]
-// Appendix B). It runs when AEDES_COMPAT_MIROTALK_ENV is not "false", after the
+// Migration of the legacy environment variables ([03] section 2.7 and [05]
+// Appendix B). It runs when AEDES_COMPAT_LEGACY_ENV is not "false", after the
 // YAML file and before the AEDES_* overrides, and only for keys the YAML does not
 // set. Each applied variable is reported as a WARN naming the Aedes key
 // (never the value); ignored ones are reported at INFO.
 
-// legacyRule maps one MiroTalk variable.
+// legacyRule maps one legacy variable.
 type legacyRule struct {
-	key    string // MiroTalk variable name
+	key    string // legacy variable name
 	target string // dotted Aedes path; the YAML setting it blocks the mapping
 	also   []string
 	secret bool // supports KEY_FILE; the value is never echoed
@@ -72,7 +72,7 @@ func minutes(key, target string) legacyRule {
 
 var rfc1918 = []string{"127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
 
-// legacyRules is the table of Appendix B, one entry per MiroTalk variable.
+// legacyRules is the table of Appendix B, one entry per legacy variable.
 var legacyRules = []legacyRule{
 	// server
 	{key: "HOST", target: "server.listen", apply: func(s *state, v string) (string, error) {
@@ -319,7 +319,7 @@ func setMapPath(s *state, mapPath, key, raw string) error {
 }
 
 func (s *state) legacyMapped(key, target string) {
-	s.warn(key, fmt.Sprintf("legacy MiroTalk env mapped to %s; migrate to config.yaml", target))
+	s.warn(key, fmt.Sprintf("legacy env mapped to %s; migrate to config.yaml", target))
 }
 
 // applyLegacy implements step 4 of the precedence.
@@ -353,9 +353,9 @@ func (s *state) applyLegacyRule(r legacyRule) {
 		}
 		switch {
 		case r.ignoreWarn:
-			s.warn(r.key, "legacy MiroTalk env ignored: "+r.ignore)
+			s.warn(r.key, "legacy env ignored: "+r.ignore)
 		default:
-			s.info(r.key, "legacy MiroTalk env ignored: "+r.ignore)
+			s.info(r.key, "legacy env ignored: "+r.ignore)
 		}
 		return
 	}
@@ -369,7 +369,7 @@ func (s *state) applyLegacyRule(r legacyRule) {
 	}
 	for _, t := range append([]string{r.target}, r.also...) {
 		if t != "" && s.explicit[t] {
-			s.info(r.key, fmt.Sprintf("legacy MiroTalk env ignored: %s is set in the configuration file", t))
+			s.info(r.key, fmt.Sprintf("legacy env ignored: %s is set in the configuration file", t))
 			return
 		}
 	}
@@ -378,7 +378,7 @@ func (s *state) applyLegacyRule(r legacyRule) {
 	case err != nil:
 		s.errorf(r.key, "%v", err)
 	case note != "":
-		s.info(r.key, "legacy MiroTalk env not applied: "+note)
+		s.info(r.key, "legacy env not applied: "+note)
 	default:
 		s.legacyMapped(r.key, r.target)
 	}
@@ -415,9 +415,9 @@ func (s *state) applyLegacyFamilies(handled map[string]bool) {
 		switch {
 		case s.legacyFamily(name, done):
 		case strings.HasPrefix(name, "SHOW_"):
-			s.warn(name, "legacy MiroTalk SHOW_* variable has no Aedes equivalent yet (see legacy_buttons.go); set the flag under buttons.* in config.yaml")
+			s.warn(name, "legacy SHOW_* variable has no Aedes equivalent yet (see legacy_buttons.go); set the flag under buttons.* in config.yaml")
 		case hasAnySuffix(name, legacyTextSuffixes):
-			s.warn(name, "legacy MiroTalk page-text variable has no Aedes equivalent yet; set the text under brand.* in config.yaml")
+			s.warn(name, "legacy page-text variable has no Aedes equivalent yet; set the text under brand.* in config.yaml")
 		}
 	}
 }
@@ -437,7 +437,7 @@ func (s *state) applyLegacyButton(r legacyButtonRow) {
 	}
 	mp := "buttons." + r.group
 	if s.explicit[mp+"."+r.flag] {
-		s.info(r.env, fmt.Sprintf("legacy MiroTalk env ignored: %s.%s is set in the configuration file", mp, r.flag))
+		s.info(r.env, fmt.Sprintf("legacy env ignored: %s.%s is set in the configuration file", mp, r.flag))
 		return
 	}
 	if err := setMapPath(s, mp, r.flag, s.env[r.env]); err != nil {
@@ -457,7 +457,7 @@ func (s *state) legacyFamily(name string, done map[string]bool) bool {
 		key := f.keyPrefix + strings.ToLower(rest)
 		switch {
 		case s.explicit[f.mapPath+"."+key]:
-			s.info(name, fmt.Sprintf("legacy MiroTalk env ignored: %s.%s is set in the configuration file", f.mapPath, key))
+			s.info(name, fmt.Sprintf("legacy env ignored: %s.%s is set in the configuration file", f.mapPath, key))
 		default:
 			if err := setMapPath(s, f.mapPath, key, s.env[name]); err != nil {
 				s.errorf(name, "%v", err)
@@ -473,7 +473,7 @@ func (s *state) legacyFamily(name string, done map[string]bool) bool {
 			continue
 		}
 		if contains(f.ignore, rest) {
-			s.info(name, "legacy MiroTalk env ignored: "+f.ignoreWhy)
+			s.info(name, "legacy env ignored: "+f.ignoreWhy)
 			return true
 		}
 		base, target := name, f.target+strings.ToLower(rest)
@@ -492,11 +492,11 @@ func (s *state) legacyFamily(name string, done map[string]bool) bool {
 		}
 		done[base] = true
 		if !found || l.Map {
-			s.warn(name, fmt.Sprintf("legacy MiroTalk env has no Aedes equivalent; set %s* in config.yaml", f.target))
+			s.warn(name, fmt.Sprintf("legacy env has no Aedes equivalent; set %s* in config.yaml", f.target))
 			return true
 		}
 		if s.explicit[target] {
-			s.info(base, fmt.Sprintf("legacy MiroTalk env ignored: %s is set in the configuration file", target))
+			s.info(base, fmt.Sprintf("legacy env ignored: %s is set in the configuration file", target))
 			return true
 		}
 		v, ok, err := s.lookup(base, l.Secret)

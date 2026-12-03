@@ -351,7 +351,7 @@ type SessionError struct {
 // DenyReason is the reason of room.denied (02 section 5.3.2).
 type DenyReason string
 
-// Room denial reasons: the MiroTalk-compatible set plus DenyInvalidRoom.
+// Room denial reasons: the legacy set plus DenyInvalidRoom.
 const (
 	DenyUnauthorized     DenyReason = "unauthorized"
 	DenyNotAllowed       DenyReason = "not_allowed"

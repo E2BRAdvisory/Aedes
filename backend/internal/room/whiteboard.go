@@ -59,7 +59,7 @@ const (
 	// wbHistoryMaxBytes bounds the bytes the history keeps alive (replaced and removed objects live on
 	// there): the oldest entries are dropped first. The newest entry is always kept.
 	wbHistoryMaxBytes = protocol.WbRoomMaxBytes
-	// wbPointerMinGap is the minimum gap between two relayed active pointers of one member (parity, 25 ms).
+	// wbPointerMinGap is the minimum gap between two relayed active pointers of one member (25 ms).
 	wbPointerMinGap = 25 * time.Millisecond
 	// wbBurstBytes and wbBurstGap pace the parts of a snapshot to one member (see the comment above).
 	wbBurstBytes = 2 << 20

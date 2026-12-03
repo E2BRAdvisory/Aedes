@@ -48,10 +48,10 @@ ai:
       enabled: false
       provider: ""                     # "" = default_provider; must have the "translate" capability
       model: ""
-      max_chars: 1000                  # MiroTalk CHAT_TRANSLATION_MAX_CHARS
+      max_chars: 1000                  # legacy CHAT_TRANSLATION_MAX_CHARS
       max_tokens: 1000
       reasoning_effort: "none"
-      rate_per_minute: 20              # per peer, MiroTalk CHAT_TRANSLATION_RATE_LIMIT
+      rate_per_minute: 20              # per peer, legacy CHAT_TRANSLATION_RATE_LIMIT
       languages: []                    # empty = the built-in 35-language catalogue (§5.2); otherwise a subset of codes
     transcribe:
       enabled: false

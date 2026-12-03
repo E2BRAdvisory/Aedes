@@ -2,7 +2,7 @@ package logging
 
 import "net/http"
 
-// legacyAPIPaths is the closed list of MiroTalk-era routes ([04] LegacyError,
+// legacyAPIPaths is the closed list of legacy routes ([04] LegacyError,
 // R2): their error bodies carry the deprecated `error` mirror of `message`.
 var legacyAPIPaths = map[string]struct{}{
 	"/api/v1/stats": {}, "/api/v1/token": {}, "/api/v1/meetings": {},

@@ -27,10 +27,10 @@ const envPrefix = "AEDES_"
 // default-headers map are resolved by env_ai.go.
 var (
 	nonKeyEnv = map[string]bool{
-		"AEDES_CONFIG":              true,
-		"AEDES_COMPAT_MIROTALK_ENV": true,
-		"AEDES_DEV":                 true,
-		"AEDES_SPEC_DIR":            true,
+		"AEDES_CONFIG":            true,
+		"AEDES_COMPAT_LEGACY_ENV": true,
+		"AEDES_DEV":               true,
+		"AEDES_SPEC_DIR":          true,
 	}
 	nonKeyEnvPrefixes = []string{"AEDES_E2E_"}
 )

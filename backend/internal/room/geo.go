@@ -23,7 +23,7 @@ import (
 // unavailable), sent by the target; after the expiry it too finds no pending request.
 //
 // The same request id sent again by the same requester while the first is pending is ignored: it is
-// acknowledged and nothing is delivered (parity: request-id dedupe). The pending requests are bounded (geoRoomMax
+// acknowledged and nothing is delivered (request-id dedupe). The pending requests are bounded (geoRoomMax
 // in the room, geoRequesterMax per requester): beyond that the request is refused with rate.limited and the time
 // until the oldest of the requester's expires. (The 1 request per 10 s, burst 2, of the geo.request bucket lets one
 // session create about 13 in 120 s, so the per-requester bound is not reachable through the router: it stays as defence

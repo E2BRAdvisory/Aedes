@@ -13,7 +13,7 @@ const (
 	PasswordMaxBytes = 128
 	// BreakoutTicketMaxLen bounds RoomJoin.BreakoutTicket (a JWT), in bytes.
 	BreakoutTicketMaxLen = 2048
-	// RoomDurationMaxSec is the longest room time limit: 99:59:59 (MiroTalk HH:MM:SS).
+	// RoomDurationMaxSec is the longest room time limit: 99:59:59 (HH:MM:SS).
 	RoomDurationMaxSec = 359999
 	// DenyDetailMaxLen bounds RoomDenied.Detail.
 	DenyDetailMaxLen = 64

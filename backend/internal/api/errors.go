@@ -22,7 +22,7 @@ import (
 )
 
 // RESTError is the flat error body of every non-2xx JSON response ([01] 6.1,
-// [04] schema Error). Error is the deprecated MiroTalk-era mirror of Message,
+// [04] schema Error). Error is the deprecated legacy mirror of Message,
 // present only on the legacy routes /api/v1/{stats,token,meetings,meeting,join,
 // activeRooms} (schema LegacyError, see WithLegacyError).
 type RESTError struct {

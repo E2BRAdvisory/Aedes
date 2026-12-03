@@ -23,7 +23,7 @@ import (
 // Lifetime. The list is room state: it survives a rebuild of the hub (it is in the seed) and it ends with the
 // room (an empty room is closed by the reaper after room.idle_ttl, and its hub with it). The specification is
 // silent on both; a list that outlived its room would be a store the server does not otherwise have, and the
-// bans of MiroTalk (the parity target) are in memory per room too. DECISION TO CONFIRM (3).
+// bans are in memory per room too. DECISION TO CONFIRM (3).
 //
 // The capacity is room.bans_max (500, Config.BansMax). When the list is full NO ban is added and none is dropped
 // (dropping the oldest would be a silent unban: a presenter could undo the ban of the host with 500 dummy bans):

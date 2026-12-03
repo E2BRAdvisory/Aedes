@@ -766,7 +766,7 @@ export const RoleHost: Role = "host";
 export const RolePresenter: Role = "presenter";
 export const RoleGuest: Role = "guest";
 /**
- * PeerMedia mirrors MiroTalk peer_video/peer_audio (device present) and the *_status flags.
+ * PeerMedia carries the device presence (hasAudio/hasVideo) and the status flags.
  */
 export interface PeerMedia {
   hasAudio: boolean; // microphone available
@@ -1551,7 +1551,7 @@ export type DenyReason =
   | "time_limit_reached"
   | "invalid_room";
 /**
- * Room denial reasons: the MiroTalk-compatible set plus DenyInvalidRoom.
+ * Room denial reasons: the legacy set plus DenyInvalidRoom.
  */
 export const DenyUnauthorized: DenyReason = "unauthorized";
 export const DenyNotAllowed: DenyReason = "not_allowed";
@@ -2054,7 +2054,7 @@ export const PasswordMaxBytes = 128;
  */
 export const BreakoutTicketMaxLen = 2048;
 /**
- * RoomDurationMaxSec is the longest room time limit: 99:59:59 (MiroTalk HH:MM:SS).
+ * RoomDurationMaxSec is the longest room time limit: 99:59:59 (HH:MM:SS).
  */
 export const RoomDurationMaxSec = 359999;
 /**
@@ -2457,7 +2457,7 @@ export interface AIFeature {
   byok: boolean;
 }
 /**
- * LinkFeature is an operator-configured external link (MiroTalk serverInfo.survey / redirect).
+ * LinkFeature is an operator-configured external link (serverInfo.survey / redirect).
  */
 export interface LinkFeature {
   active: boolean;
@@ -2483,8 +2483,8 @@ export interface Features {
   recording: boolean;
   ban: boolean;
   e2eeRelay: boolean;
-  survey: LinkFeature; // MiroTalk serverInfo.survey
-  redirect: LinkFeature; // MiroTalk serverInfo.redirect
+  survey: LinkFeature; // serverInfo.survey
+  redirect: LinkFeature; // serverInfo.redirect
   hostProtected: boolean;
   userAuth: boolean;
 }
@@ -2829,7 +2829,7 @@ export interface WbStoredObject {
   object: Sealable<FabricObject>; // FabricObject | Sealed
   version: number /* uint64 */; // room version of the last mutation of this object
   authorId: string;
-  authorName: string; // up to 40 code points (parity)
+  authorName: string; // up to 40 code points
 }
 /**
  * WbMeta is the board metadata carried by part 1 of a snapshot (S to C).

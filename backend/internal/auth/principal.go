@@ -50,7 +50,7 @@ type Principal struct {
 	Rooms []string
 	// Source tells how the identity was established.
 	Source PrincipalSource
-	// LockName pins Name (OIDC lockUsername parity).
+	// LockName pins Name (OIDC username lock).
 	LockName bool
 	// CreateRooms lists the room ids (exact, case-sensitive, never globs) for
 	// which a verified createRoom service token was presented. The token is

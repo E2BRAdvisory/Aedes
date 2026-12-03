@@ -16,7 +16,7 @@ func (r Role) Valid() bool { return r == RoleHost || r == RolePresenter || r == 
 // PresenterLevel reports whether r is presenter or host.
 func (r Role) PresenterLevel() bool { return r == RoleHost || r == RolePresenter }
 
-// PeerMedia mirrors MiroTalk peer_video/peer_audio (device present) and the *_status flags.
+// PeerMedia carries the device presence (hasAudio/hasVideo) and the status flags.
 type PeerMedia struct {
 	HasAudio bool `json:"hasAudio"` // microphone available
 	HasVideo bool `json:"hasVideo"` // camera available

@@ -55,7 +55,7 @@ import (
 //   - peer.status{screen:false} (onScreenStopped) and the departure of the owner (annAfterLeft) drop the
 //     permissions and every annotation of that screen, silently: the clients drop the overlay with the tile.
 //   - the departure of a drawer removes the texts it drew on the OTHER screens, each with an
-//     annotate.text.delete push (its shapes stay: parity). dropMember calls annAfterLeft only when the
+//     annotate.text.delete push (its shapes stay). dropMember calls annAfterLeft only when the
 //     membership really ends, so a member in its grace keeps its annotation ownership (02 section 4.6).
 //   - a text restored for a drawer that is no longer a member is refused (peer.not_found): the text of a
 //     departed drawer is removed by rule, and restoring it would break that rule. A shape restored for a

@@ -1,6 +1,6 @@
 package config
 
-// legacyButtonRows maps MiroTalk button variables to a flag of the buttons section
+// legacyButtonRows maps legacy button variables to a flag of the buttons section
 // ("buttons.<group>.<flag>", one of main, chat, caption, settings, remote, local, whiteboard).
 //
 // OWNER: P1-T18 (page helpers, /buttons). Appendix B says the SHOW_* family has 78 variables,
@@ -10,7 +10,7 @@ package config
 // WARN as "no Aedes equivalent". SHOW_ACTIVE_ROOMS is not a button: it maps to
 // api.show_active_rooms in legacyRules.
 type legacyButtonRow struct {
-	env   string // MiroTalk variable
+	env   string // legacy variable
 	group string // buttons group
 	flag  string // flag name inside the group
 }

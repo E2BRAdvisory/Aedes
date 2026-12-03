@@ -69,7 +69,7 @@ func TestButtonsUnknownFlagIsKept(t *testing.T) {
 	}
 }
 
-// Every legacy MiroTalk row must land on a flag the web app reads.
+// Every legacy row must land on a flag the web app reads.
 func TestLegacyButtonRowsAreKnownFlags(t *testing.T) {
 	for _, r := range legacyButtonRows {
 		if !slices.Contains(KnownButtonFlags[r.group], r.flag) {

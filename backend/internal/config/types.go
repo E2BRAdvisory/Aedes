@@ -144,7 +144,7 @@ type HostUser struct {
 // HostUsers is the list of host accounts. In YAML it is either a list of maps
 // or a single string in the compact form
 // "user:pass[:displayName[:room1|room2]]" (users separated by "," or ";") or
-// in the MiroTalk JSON form ([{"username":...,"password":...,"displayName":...,"allowedRooms":[...]}]).
+// in the legacy JSON form ([{"username":...,"password":...,"displayName":...,"allowedRooms":[...]}]).
 type HostUsers []HostUser
 
 // UnmarshalYAML implements yaml.Unmarshaler.

@@ -11,9 +11,9 @@ import "time"
 // default that stay non-conservative on purpose, each with its reason:
 //
 //	log.level, log.format      info / json: structured slog is the project standard (CLAUDE.md)
-//	http.compression           on: [01] 7.2 (ops: response compression parity)
+//	http.compression           on: [01] 7.2 (ops: response compression)
 //	room.expose_client_info,
-//	room.breakout.enabled      on: parity-matrix features that contact no third party and expose nothing beyond the room
+//	room.breakout.enabled      on: features that contact no third party and expose nothing beyond the room
 //	room.ban_enabled           on: bans are a P0 moderation feature ([01] 7.1), bans_max 500 is spec'd
 //	room.max_active_rooms      0 = unlimited: a cap needs an operator decision
 //	room.whiteboard.max_objects 5000: the protocol quota of [02] 1.5 (WbObjectsMax); the spec'd 16 MiB per-room byte budget is enforced by the hub separately
@@ -60,7 +60,7 @@ func Default() *Config {
 			HostReelection:       true,
 			BansMax:              500,
 			BanEnabled:           true,
-			ExposeClientInfo:     true, // [02] PeerInfo.Client (omitted only when false); parity P1 "Peer info (OS/browser)"
+			ExposeClientInfo:     true, // [02] PeerInfo.Client (omitted only when false)
 			HubQueue:             1024,
 			Polls:                PollsConfig{Max: 20, OptionsMax: 10},                         // [02] 5.15
 			Breakout:             BreakoutConfig{Enabled: true, MaxRooms: 20, MaxMinutes: 240}, // [01] 6.3; [02] session.welcome example: features.breakout true, limits.breakoutMaxRooms 20

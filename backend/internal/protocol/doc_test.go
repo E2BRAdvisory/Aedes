@@ -304,7 +304,7 @@ func TestDocRegistryGoDefinitionsMatchPayloads(t *testing.T) {
 	code, stringTypes := docCodeStructs(t)
 	enumRE := regexp.MustCompile(`\b(` + strings.Join(stringTypes, "|") + `)\b`)
 	sketch := strings.Index(spec, "### 5.19 Go type registry sketch")
-	end := strings.Index(spec, "## 6. MiroTalk")
+	end := strings.Index(spec, "\n## 6. ")
 	if sketch < 0 || end < sketch {
 		t.Fatal("section 5.19 not found")
 	}

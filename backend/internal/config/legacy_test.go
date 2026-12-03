@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// legacyOnly runs just the legacy MiroTalk mapping (no validation) on the defaults.
+// legacyOnly runs just the legacy mapping (no validation) on the defaults.
 func legacyOnly(t *testing.T, explicit []string, env ...string) (*Config, []Warning, []error) {
 	t.Helper()
 	s := &state{cfg: Default(), env: parseEnv(env), explicit: map[string]bool{}}
@@ -22,7 +22,7 @@ func legacyOnly(t *testing.T, explicit []string, env ...string) (*Config, []Warn
 }
 
 type legacyCase struct {
-	key   string   // MiroTalk variable (also the subtest name)
+	key   string   // legacy variable (also the subtest name)
 	env   []string // all variables to set; defaults to KEY=value
 	check func(*Config) any
 	want  any
@@ -32,7 +32,7 @@ type legacyCase struct {
 
 func list(v ...string) []string { return v }
 
-// legacyCases has one entry per mapped MiroTalk key. TestLegacyEnvTable fails if a
+// legacyCases has one entry per mapped legacy key. TestLegacyEnvTable fails if a
 // rule of legacyRules or an AI key has no entry, so a new mapping cannot ship untested.
 func legacyCases() []legacyCase {
 	sec := strings.Repeat("a1b2", 10)
@@ -254,21 +254,21 @@ func TestLegacyAppliesThroughLoadOnlyWhenYAMLLacksKey(t *testing.T) {
 }
 
 func TestLegacyCompatSwitch(t *testing.T) {
-	cfg, warns := mustLoad(t, "", secretEnv(t), "ROOM_MAX_PARTICIPANTS=3", "AEDES_COMPAT_MIROTALK_ENV=false")
+	cfg, warns := mustLoad(t, "", secretEnv(t), "ROOM_MAX_PARTICIPANTS=3", "AEDES_COMPAT_LEGACY_ENV=false")
 	if cfg.Room.MaxParticipants != 8 {
-		t.Fatalf("legacy env applied despite AEDES_COMPAT_MIROTALK_ENV=false: %d", cfg.Room.MaxParticipants)
+		t.Fatalf("legacy env applied despite AEDES_COMPAT_LEGACY_ENV=false: %d", cfg.Room.MaxParticipants)
 	}
 	for _, w := range warns {
-		if strings.Contains(w.Msg, "legacy MiroTalk") {
+		if strings.Contains(w.Msg, "legacy env") {
 			t.Errorf("legacy report with compat off: %s", w)
 		}
 	}
-	cfg, _ = mustLoad(t, "", secretEnv(t), "ROOM_MAX_PARTICIPANTS=3", "AEDES_COMPAT_MIROTALK_ENV=true")
+	cfg, _ = mustLoad(t, "", secretEnv(t), "ROOM_MAX_PARTICIPANTS=3", "AEDES_COMPAT_LEGACY_ENV=true")
 	if cfg.Room.MaxParticipants != 3 {
 		t.Fatal("explicit true must keep the mapping on")
 	}
-	if _, _, err := Load("", []string{secretEnv(t), "AEDES_COMPAT_MIROTALK_ENV=perhaps"}); err == nil {
-		t.Fatal("an invalid AEDES_COMPAT_MIROTALK_ENV must be an error")
+	if _, _, err := Load("", []string{secretEnv(t), "AEDES_COMPAT_LEGACY_ENV=perhaps"}); err == nil {
+		t.Fatal("an invalid AEDES_COMPAT_LEGACY_ENV must be an error")
 	}
 }
 
@@ -285,10 +285,10 @@ func TestLegacyPlaceholdersAreRefused(t *testing.T) {
 		env  []string
 		want string
 	}{
-		{"JWT_KEY MiroTalk default", list("JWT_KEY=mirotalkp2p_default_secret"), "auth.secret: is a placeholder"},
+		{"JWT_KEY public default", list("JWT_KEY=example_default_secret"), "auth.secret: is a placeholder"},
 		{"JWT_KEY changeme padded", list("JWT_KEY=changeme-changeme-changeme-changeme"), "auth.secret: is a placeholder"},
 		{"JWT_KEY too short", list("JWT_KEY=abc123XYZ"), "auth.secret: is 9 bytes"},
-		{"API_KEY_SECRET MiroTalk default", list("JWT_KEY="+randHex(t, 32), "API_KEY_SECRET=mirotalkp2p_default_secret"), "api.keys[0].key: is a placeholder"},
+		{"API_KEY_SECRET public default", list("JWT_KEY="+randHex(t, 32), "API_KEY_SECRET=example_default_secret"), "api.keys[0].key: is a placeholder"},
 		{"default host credentials", list("JWT_KEY="+randHex(t, 32), "HOST_PROTECTED=true", "HOST_USERS=username:password"), "default host credentials"},
 		{"default host credentials JSON", list("JWT_KEY="+randHex(t, 32), "HOST_PROTECTED=true", `HOST_USERS=[{"username":"username","password":"password","displayName":"username","allowedRooms":["*"]}]`), "default host credentials"},
 	}
@@ -308,7 +308,7 @@ func TestLegacyPlaceholdersAreRefused(t *testing.T) {
 }
 
 func TestLegacyOpenAIPlaceholderKeyIsNeverApplied(t *testing.T) {
-	// The template value of MiroTalk's .env is treated as "no key" ([03] 2.7), with a WARN.
+	// The template value of the public .env is treated as "no key" ([03] 2.7), with a WARN.
 	cfg, warns, errs := legacyOnly(t, nil, "CHATGPT_ENABLED=true", "CHATGPT_APIKEY=YourOpenAiApiKey")
 	if len(errs) != 0 || prov(cfg, "legacy-chatgpt").APIKey.IsSet() {
 		t.Fatalf("errs=%v provider=%+v", errs, prov(cfg, "legacy-chatgpt"))
@@ -576,7 +576,7 @@ func TestLegacyTZAndNodeEnvAreInfoOnly(t *testing.T) {
 	}
 }
 
-// parseDotenv reads KEY=value lines (comments and blanks skipped) from a MiroTalk-style .env file.
+// parseDotenv reads KEY=value lines (comments and blanks skipped) from a legacy-style .env file.
 func parseDotenv(t *testing.T, path string) []string {
 	t.Helper()
 	f, err := os.Open(path)
@@ -597,8 +597,8 @@ func parseDotenv(t *testing.T, path string) []string {
 	return out
 }
 
-func TestLegacyMirotalkEnvFile(t *testing.T) {
-	env := parseDotenv(t, filepath.Join("testdata", "mirotalk.env"))
+func TestLegacyEnvFile(t *testing.T) {
+	env := parseDotenv(t, filepath.Join("testdata", "legacy.env"))
 	cfg, warns := mustLoad(t, "", env...)
 	if cfg.Server.Listen != "0.0.0.0:3010" || cfg.Room.MaxParticipants != 5 || !cfg.Room.LobbyDefault ||
 		cfg.Auth.JWT.TTL.Std() != 2*time.Hour || cfg.Log.Format != "json" || cfg.Log.Level != "info" ||
@@ -607,7 +607,7 @@ func TestLegacyMirotalkEnvFile(t *testing.T) {
 		len(cfg.HTTP.CORS.Origins) != 2 || cfg.Brand.App.Name != "Example Meet" || cfg.Brand.OG["title"] != "Example Meet" ||
 		cfg.Brand.Widget["room_id"] != "support" || !cfg.API.ShowActiveRooms ||
 		len(cfg.API.Keys) != 1 || cfg.API.Keys[0].Name != "default" || !reflect.DeepEqual(cfg.TURN.StunURLs, []string{"stun:stun.example.com:3478"}) {
-		t.Fatalf("mirotalk.env misapplied: %+v", cfg.Server)
+		t.Fatalf("legacy.env misapplied: %+v", cfg.Server)
 	}
 	if len(cfg.Server.TrustedProxies) != len(rfc1918) {
 		t.Errorf("TRUST_PROXY=true: %v", cfg.Server.TrustedProxies)

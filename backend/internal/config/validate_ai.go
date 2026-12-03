@@ -405,7 +405,7 @@ func (v *validator) aiReferences(a *AIConfig) {
 	chatOn := a.Capabilities.Chat.Enabled
 
 	// V3. Deviation from a literal reading, kept deliberately: with chat switched off (a
-	// transcription-only or translation-only deployment, which MiroTalk allowed) there is no
+	// transcription-only or translation-only deployment, which is allowed) there is no
 	// chat provider to name; V4 then requires every enabled capability to name its own.
 	if dp := a.DefaultProvider; dp == "" {
 		if chatOn {

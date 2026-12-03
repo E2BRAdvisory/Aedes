@@ -114,7 +114,7 @@ func TestAPIKeyAuth(t *testing.T) {
 		{"prefix of a key", map[string]string{"Authorization": t16KeyA[:10]}, 401},
 		{"key plus suffix", map[string]string{"Authorization": t16KeyA + "x"}, 401},
 		{"x-api-key is not the header", map[string]string{"X-Api-Key": t16KeyA}, 401},
-		{"mirotalk default", map[string]string{"Authorization": "mirotalkp2p_default_secret"}, 401},
+		{"public example key", map[string]string{"Authorization": "example_default_secret"}, 401},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -1,7 +1,7 @@
 # Self-hosting Aedes
 
 This guide takes you from a clean machine to a server that other people can join from the Internet, and then covers
-what you will meet later: webhooks, demos through a tunnel, moving from MiroTalk P2P, and upgrades.
+what you will meet later: webhooks, demos through a tunnel, legacy environment variables, and upgrades.
 
 Contents
 
@@ -13,7 +13,7 @@ Contents
 6. [Optional services: AI, mail, metrics](#optional-services-ai-mail-metrics)
 7. [Webhooks](#webhooks)
 8. [Demos through ngrok](#demos-through-ngrok)
-9. [Migrating from MiroTalk P2P](#migrating-from-mirotalk-p2p)
+9. [Legacy environment variables](#legacy-environment-variables)
 10. [Upgrades and restarts](#upgrades-and-restarts)
 11. [Kubernetes](#kubernetes)
 12. [Troubleshooting](#troubleshooting)
@@ -442,30 +442,31 @@ The log prints `public tunnel open` with the address. Things to know:
 - With `server.tls` set, or in a binary built without the tag, `tunnel.enabled` only logs a warning and the server keeps
   serving locally; so does an unreachable ngrok service or a bad token. The authtoken is never logged.
 
-## Migrating from MiroTalk P2P
+## Legacy environment variables
 
-Aedes keeps the external contracts that integrations depend on, and nothing else of MiroTalk:
+Besides `config.yaml` and the `AEDES_*` variables, Aedes reads a set of legacy environment variables (`HOST`, `PORT`,
+`JWT_KEY`, ...), so that a `.env` file written for an older deployment keeps working while you move its settings into
+`config.yaml`. What matters for integrations:
 
-- **Kept**: the REST paths `/api/v1/stats`, `/token`, `/meetings`, `/meeting`, `/join`, `/activeRooms` (with the legacy
+- **Stable contracts**: the REST paths `/api/v1/stats`, `/token`, `/meetings`, `/meeting`, `/join`, `/activeRooms` (with the legacy
   `error` field on failures), the query parameters of `/join`, and the `join` and `disconnect` webhook payload shapes.
-- **Different**: the signaling transport is a native WebSocket, not Socket.IO, so MiroTalk clients and embeds cannot talk to
-  an Aedes server (and the other way round); users load the Aedes web app. `/api/v1/token` and `/meetings` are switched off
+- **Defaults**: the signaling transport is a native WebSocket. `/api/v1/token` and `/meetings` are switched off
   by default (`api.disabled: [token, meetings]`). Webhooks are signed (`X-Aedes-Signature`) and need `webhook.secret`; their
-  timestamps are ISO 8601 UTC and they carry additions (`event_id`, `api_version`, `room_id`, `peer_id`, `peer_role`).
+  timestamps are ISO 8601 UTC and they carry the fields `event_id`, `api_version`, `room_id`, `peer_id` and `peer_role`.
   Room passwords never appear in any response, and tokens are plain signed JWTs.
-- **Refused on purpose**: MiroTalk's template values for the JWT key and the API key secret, its default host-user
+- **Refused on purpose**: the well-known public example values for the JWT key and the API key secret, the default host-user
   password, and static TURN credentials. Aedes will not start with them.
 
 ### How the environment is read
 
-If the container or process still has MiroTalk's variables (a `.env` carried over, `HOST`, `PORT`, `JWT_KEY`, ...), Aedes
+If the container or process has legacy variables (a `.env` carried over, `HOST`, `PORT`, `JWT_KEY`, ...), Aedes
 reads them. The rules, in order:
 
 1. The YAML file wins: a variable is applied only when the key it maps to is **not** set in the configuration file.
 2. `AEDES_*` variables are applied after, so they override a migrated value.
 3. Each applied variable is logged at `WARN` with the name of the Aedes key it became (never its value); one that is
    ignored or had no effect is logged at `INFO` with the reason.
-4. `AEDES_COMPAT_MIROTALK_ENV=false` switches the whole mechanism off. Do that once you have moved the settings into
+4. `AEDES_COMPAT_LEGACY_ENV=false` switches the whole mechanism off. Do that once you have moved the settings into
    `config.yaml`: the warnings are a to-do list.
 
 Secrets in the table accept the `_FILE` form (`JWT_KEY_FILE=/run/secrets/jwt`). A variable that is invalid stops the
@@ -473,14 +474,14 @@ start-up, like any other invalid setting.
 
 ### Mapping by group
 
-| MiroTalk variables | Aedes setting | Notes |
+| Legacy variables | Aedes setting | Notes |
 |---|---|---|
 | `HOST`, `PORT` | `server.listen` | Joined as `HOST:PORT`. |
 | `TRUST_PROXY` | `server.trusted_proxies` | `true` trusts loopback and the private ranges, with a warning: list the real proxy CIDRs. `false` trusts nobody. A list of IPs or CIDRs is taken as it is. |
 | `NODE_ENV`, `TZ` | ignored | Go binary; timestamps are UTC. |
 | `LOGS_DEBUG`, `LOGS_JSON` | `log.level` (`debug`), `log.format` (`json` or `text`) | |
 | `LOGS_COLORS`, `LOGS_JSON_PRETTY` | ignored | |
-| `JWT_KEY` | `auth.secret` | MiroTalk's default value is refused; the key must be at least 32 bytes. Also read from `JWT_KEY_FILE`. |
+| `JWT_KEY` | `auth.secret` | The well-known public example value is refused; the key must be at least 32 bytes. Also read from `JWT_KEY_FILE`. |
 | `JWT_EXP` | `auth.jwt.ttl` | Maximum `auth.token.max_ttl` (7 days). |
 | `SESSION_SECRET` | ignored | The cookie key is derived from `auth.secret`. |
 | `CORS_ORIGIN` | `http.cors.origins` | |
@@ -504,7 +505,7 @@ start-up, like any other invalid setting.
 | `SHOW_ACTIVE_ROOMS` | `api.show_active_rooms` | |
 | other `SHOW_*` | not mapped yet | A warning names each one: set the flag under `buttons.<group>.<flag>` in `config.yaml`. |
 | `SURVEY_ENABLED`, `SURVEY_URL`, `REDIRECT_ENABLED`, `REDIRECT_URL` | `survey.*`, `redirect.*` | An enabled one needs its URL. |
-| `API_KEY_SECRET`, `API_DISABLED` | `api.keys` (a key named `default`), `api.disabled` | MiroTalk's default key is refused. |
+| `API_KEY_SECRET`, `API_DISABLED` | `api.keys` (a key named `default`), `api.disabled` | The well-known public example key is refused. |
 | `WEBHOOK_ENABLED`, `WEBHOOK_URL` | `webhook.enabled`, `webhook.url` | **New**: `webhook.secret` is required as soon as the webhook is enabled. |
 | `NGROK_ENABLED`, `NGROK_AUTH_TOKEN` | `tunnel.enabled`, `tunnel.authtoken` | Needs the `ngrok` build, see above. |
 | `SLACK_ENABLED`, `SLACK_SIGNING_SECRET` | `integrations.slack.*` | |
@@ -518,19 +519,19 @@ start-up, like any other invalid setting.
 | `BRAND_HTML_INJECTION`, `UI_LANGUAGE`, `UI_TRANSLATION_MODE` | `brand.html.injection`, `brand.default_language`, `brand.translation_fallback` | |
 | `APP_*`, `OG_*`, `SITE_*`, `WIDGET_*`, `WHO_ARE_YOU_*`, `SUPPORT_*`, `AUTHOR_*`, `LINKEDIN_URL`, `CONTACT_EMAIL`, `ABOUT_IMAGE_URL`, `COPYRIGHT_TEXT`, `EMAIL_LABEL`, `EMAIL_SUBJECT`, `APPLE_TOUCH_ICON_PATH` | `brand.app`, `brand.og`, `brand.site`, `brand.widget`, `brand.pages.who_are_you`, `brand.about`, ... | Plain text; the server escapes it. Page-text variables ending in `_TITLE`, `_LABEL`, `_DESCRIPTION` or `_HEADING` have no mapping yet: a warning lists each, set the text under `brand.*`. |
 
-### A migration, step by step
+### Moving the settings, step by step
 
-1. Start Aedes next to the old server with the old environment and read the log: every `WARN` names a variable and the
+1. Start Aedes with the legacy environment and read the log: every `WARN` names a variable and the
    key it was mapped to, every `INFO` one that was ignored.
 2. Write those settings in `config.yaml` (use [`docker/config.example.yaml`](../docker/config.example.yaml) as the base),
-   then set `AEDES_COMPAT_MIROTALK_ENV=false`.
-3. Create the secrets Aedes needs and MiroTalk did not: `AEDES_AUTH_SECRET`, `TURN_SECRET` (and `webhook.secret` if you use
+   then set `AEDES_COMPAT_LEGACY_ENV=false`.
+3. Create the secrets Aedes needs besides the legacy variables: `AEDES_AUTH_SECRET`, `TURN_SECRET` (and `webhook.secret` if you use
    webhooks).
-4. Point your reverse proxy at Aedes ([TLS and reverse proxy](#tls-and-reverse-proxy)); keep room URLs: `/join/<room>` and the
-   query parameters of `/join` work as before.
+4. Point your reverse proxy at Aedes ([TLS and reverse proxy](#tls-and-reverse-proxy)); room URLs `/join/<room>` and the
+   query parameters of `/join` are stable.
 5. Update webhook receivers: verify `X-Aedes-Signature` (see the example) and accept the extra fields.
 
-Rooms are not migrated: Aedes keeps no persistent room state, and the old server's live meetings stay on the old server.
+Aedes keeps no persistent room state: live meetings are not carried over by a restart or a move.
 
 ## Embedding and the support widget
 

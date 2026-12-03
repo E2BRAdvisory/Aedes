@@ -24,7 +24,7 @@ ai:
       models: [] # Se vuoto, il backend interroga GET {base_url}/models dinamicamente
       system_prompt: "Sei un assistente per meeting aziendali."
       extra_headers:
-        X-Source-App: "mirotalk-go"
+        X-Source-App: "aedes-test"
 
     - id: "openrouter"
       name: "OpenRouter Cloud"
@@ -34,4 +34,4 @@ ai:
       models: ["anthropic/claude-3.5-sonnet", "openai/gpt-4o", "google/gemini-2.0-flash-001"]
       extra_headers:
         HTTP-Referer: "https://meet.example.com"
-        X-Title: "MiroTalk Go"
+        X-Title: "Aedes"

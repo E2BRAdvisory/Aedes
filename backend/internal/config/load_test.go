@@ -159,7 +159,7 @@ func TestLoadInvalidFixtures(t *testing.T) {
 		{"short_secret.yaml", []string{"auth.secret", "at least 32"}},
 		{"low_entropy.yaml", []string{"auth.secret", "too little entropy"}},
 		{"repeated_pattern.yaml", []string{"auth.secret", "repeats"}},
-		{"mirotalk_default.yaml", []string{"auth.secret", "placeholder"}},
+		{"example_default.yaml", []string{"auth.secret", "placeholder"}},
 		{"unknown_key.yaml", []string{"server.lisen", "room.polls.maxx"}},
 		{"merge_key.yaml", []string{"room.<<", "merge keys are not supported"}},
 		{"access_rule_plain_password.yaml", []string{"access.rules[0].password: unknown key"}},
@@ -324,7 +324,7 @@ func TestLoadPrecedence(t *testing.T) {
 		t.Fatalf("YAML must beat defaults: %d", cfg.Room.MaxParticipants)
 	}
 
-	// Legacy MiroTalk env does not override a key the YAML sets...
+	// Legacy env does not override a key the YAML sets...
 	cfg, _ = mustLoad(t, yamlPath, append(env, "ROOM_MAX_PARTICIPANTS=7")...)
 	if cfg.Room.MaxParticipants != 5 {
 		t.Fatalf("legacy env overrode the YAML: %d", cfg.Room.MaxParticipants)
@@ -517,7 +517,7 @@ func TestLoadDefaultsFollowSpec(t *testing.T) {
 		{"room.polls.max", cfg.Room.Polls.Max, 20, "[02] 5.15 (<= 20 polls/room)"},
 		{"room.polls.options_max", cfg.Room.Polls.OptionsMax, 10, "[02] 5.15 (2..10 options)"},
 		{"room.breakout.enabled", cfg.Room.Breakout.Enabled, true, "[02] session.welcome example (features.breakout true, limits.breakoutMaxRooms 20)"},
-		{"room.expose_client_info", cfg.Room.ExposeClientInfo, true, "[02] PeerInfo.Client (omitted only when false); parity P1 peer info"},
+		{"room.expose_client_info", cfg.Room.ExposeClientInfo, true, "[02] PeerInfo.Client (omitted only when false)"},
 		{"gif.limit", cfg.GIF.Limit, 24, "[04] GifLimit (default 24, max 50)"},
 		{"gif.content_filter", cfg.GIF.ContentFilter, "high", "[04] /api/v1/gif/search"},
 		{"webhook.timeout", cfg.Webhook.Timeout, Duration(5 * time.Second), "[04] webhook delivery (per-attempt timeout 5 s)"},
@@ -588,7 +588,7 @@ func TestLoadDefaultsFollowSpec(t *testing.T) {
 		{"ai.capabilities.chat.room_context", cfg.AI.Capabilities.Chat.RoomContext, "ai_thread", "[03] 2.2, 5.1"},
 		{"ai.capabilities.chat.max_excerpt_messages", cfg.AI.Capabilities.Chat.MaxExcerptMessages, 20, "[05] R11 (max 20)"},
 		{"ai.capabilities.translate.enabled", cfg.AI.Capabilities.Translate.Enabled, false, "[03] 2.2"},
-		{"ai.capabilities.translate.max_chars", cfg.AI.Capabilities.Translate.MaxChars, 1000, "[03] 2.2 (MiroTalk CHAT_TRANSLATION_MAX_CHARS)"},
+		{"ai.capabilities.translate.max_chars", cfg.AI.Capabilities.Translate.MaxChars, 1000, "[03] 2.2 (legacy CHAT_TRANSLATION_MAX_CHARS)"},
 		{"ai.capabilities.translate.max_tokens", cfg.AI.Capabilities.Translate.MaxTokens, 1000, "[03] 2.2"},
 		{"ai.capabilities.translate.reasoning_effort", cfg.AI.Capabilities.Translate.ReasoningEffort, "none", "[03] 2.2"},
 		{"ai.capabilities.translate.rate_per_minute", cfg.AI.Capabilities.Translate.RatePerMinute, 20, "[03] 2.2"},

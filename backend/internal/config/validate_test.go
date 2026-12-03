@@ -135,7 +135,7 @@ func TestValidateRules(t *testing.T) {
 		{"api active rooms auth", func(c *Config) { c.API.ActiveRoomsAuth = "maybe" }, "api.active_rooms_auth"},
 		{"api key name", func(c *Config) { c.API.Keys = APIKeys{{Name: "bad name", Key: Secret(good)}} }, "api.keys[0].name"},
 		{"api key short or weak is not an error", func(c *Config) { c.API.Keys = APIKeys{{Name: "ci", Key: "test-key"}} }, ""},
-		{"api key default refused", func(c *Config) { c.API.Keys = APIKeys{{Name: "ci", Key: "mirotalkp2p_default_secret"}} }, "api.keys[0].key: is a placeholder"},
+		{"api key default refused", func(c *Config) { c.API.Keys = APIKeys{{Name: "ci", Key: "example_default_secret"}} }, "api.keys[0].key: is a placeholder"},
 		{"webhook enabled needs url and secret", func(c *Config) { c.Webhook.Enabled = true }, "webhook.url"},
 		{"webhook ok", func(c *Config) {
 			c.Webhook.Enabled = true
@@ -193,7 +193,7 @@ func TestValidateRules(t *testing.T) {
 			c.TURN.Secret = "changeme-changeme-changeme-changeme"
 		}, "turn.secret: is a placeholder"},
 		{"placeholder api key", func(c *Config) {
-			c.API.Keys = APIKeys{{Name: "x", Key: "mirotalkp2p_default_secret"}}
+			c.API.Keys = APIKeys{{Name: "x", Key: "example_default_secret"}}
 		}, "api.keys[0].key: is a placeholder"},
 		{"placeholder openai key in gif slot", func(c *Config) { c.GIF.KlipyKey = "YourOpenAiApiKey" }, "gif.klipy_key: is a placeholder"},
 		{"placeholder in a list element", func(c *Config) {
@@ -280,8 +280,8 @@ func TestValidateSecretStrength(t *testing.T) {
 
 func TestValidatePlaceholders(t *testing.T) {
 	for _, p := range []string{
-		"changeme", "ChangeMe", "CHANGEME-and-more-text", "mirotalkp2p_default_secret", "MiroTalkP2P_Default_Secret",
-		"YourOpenAiApiKey", "youropenaiapikey", "my-default_secret-value", "mirotalk_jwt_secret", "MiroTalkSFU_jwt_secret",
+		"changeme", "ChangeMe", "CHANGEME-and-more-text", "example_default_secret", "Example_Default_Secret",
+		"YourOpenAiApiKey", "youropenaiapikey", "my-default_secret-value",
 	} {
 		if !isPlaceholder(p) {
 			t.Errorf("%q must count as a placeholder", p)

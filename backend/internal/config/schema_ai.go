@@ -14,7 +14,7 @@ import (
 
 // The AI gateway section ([03] section 2.2 and 2.6). It lives in its own file so that it can
 // grow without touching schema.go. The reference block, the loading rules (precedence, the
-// AEDES_AI_* overrides, the legacy MiroTalk variables) and the validation rules V1-V14 are
+// AEDES_AI_* overrides, the legacy variables) and the validation rules V1-V14 are
 // in [03] section 2; the code is in env_ai.go, legacy_ai.go, normalize_ai.go and validate_ai.go.
 //
 // A *Config that Load returns is immutable: consumers share it (the hot-reload snapshot) and

@@ -138,7 +138,7 @@ func (a *accessState) restore(s accessSeed) {
 func (a *accessState) ready() bool { return a.pool != nil && a.limiter != nil }
 
 // resetEmpty forgets the lock and the join lock of a room that has nobody in it (and nothing saved): such a room
-// is created anew by the next joiner (in MiroTalk the room is destroyed with its last peer), and a lock that
+// is created anew by the next joiner (a room is destroyed with its last peer), and a lock that
 // outlived its members would lock the host out of his own room for as long as the hub idles.
 func (a *accessState) resetEmpty(h *hub) {
 	if a.lock == "" && !a.joinLocked {

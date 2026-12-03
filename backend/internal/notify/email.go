@@ -1,5 +1,5 @@
 // Package notify sends the operator alert for the first join of a room ([01] 3.x step 17,
-// parity row "Email alert on first join").
+// the "Email alert on first join" feature).
 //
 // What it does, and what it deliberately does not:
 //

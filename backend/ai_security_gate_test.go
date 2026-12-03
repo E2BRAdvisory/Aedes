@@ -72,7 +72,7 @@ var aiRevealPolicy = revealPolicy{
 		"internal/ai/client.go": "builds the Authorization header and the list of literals to scrub from upstream text",
 		"internal/ai/byok.go":   "the BYOK front: validates the key of the request",
 		// the two owners of the type outside the AI path
-		"internal/config/legacy_ai.go":   "copies the key of a legacy MiroTalk variable into the provider that replaces it",
+		"internal/config/legacy_ai.go":   "copies the key of a legacy variable into the provider that replaces it",
 		"internal/config/validate_ai.go": "checks the value of a header for line breaks before it is ever sent",
 	},
 }

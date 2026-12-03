@@ -171,7 +171,7 @@ func TestWSRateLimitPerTypeBucket(t *testing.T) {
 }
 
 // TestWSRateLimitSharedBuckets: poll.* types share one bucket and breakout.* another, which
-// is MiroTalk's 100 ms throttle for polls and breakout actions; the two do not drain each other.
+// is the 100 ms throttle for polls and breakout actions; the two do not drain each other.
 func TestWSRateLimitSharedBuckets(t *testing.T) {
 	pollRef := func() any { return map[string]any{"pollId": logging.NewID()} }
 	for _, tc := range []struct {

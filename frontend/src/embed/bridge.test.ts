@@ -139,7 +139,7 @@ describe('requestRedirect', () => {
     ['another id', (f: Fake) => ({ source: f.parent, origin: HOST, data: { type: ACK, id: 'other' } })],
     ['another type', (f: Fake) => ({ source: f.parent, origin: HOST, data: { type: 'aedes:hello', id: 'x' } })],
     ['a non-object', (f: Fake) => ({ source: f.parent, origin: HOST, data: ACK })],
-    ['the legacy alias', (f: Fake) => ({ source: f.parent, origin: HOST, data: { type: 'mirotalk:redirect-ack', id: 'x' } })],
+    ['a foreign prefix', (f: Fake) => ({ source: f.parent, origin: HOST, data: { type: 'other:redirect-ack', id: 'x' } })],
   ])('an ack from %s does not count: the page navigates by itself', async (_label, make) => {
     const f = makeWin({ ancestor: HOST });
     const p = requestRedirect(URL_OK, { win: f.win, newId: () => 'x' });

@@ -16,7 +16,7 @@ const (
 	FileBytesMaxDefault int64 = 2 << 30
 )
 
-// fileNameForbidden are the characters a file name must not contain (parity with isValidFileName).
+// fileNameForbidden are the characters a file name must not contain.
 const fileNameForbidden = `\/?*|:"<>`
 
 // validFileName normalises name and applies the name rules: 1..255 code points,

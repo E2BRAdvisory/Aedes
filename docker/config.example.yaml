@@ -2,7 +2,7 @@
 #
 # Copy to config.yaml and adjust. Precedence, later wins:
 #   built-in defaults -> this file -> ${VAR} interpolation of string values ->
-#   legacy MiroTalk env vars (only for keys not set here; AEDES_COMPAT_MIROTALK_ENV=false disables) ->
+#   legacy env vars (only for keys not set here; AEDES_COMPAT_LEGACY_ENV=false disables) ->
 #   AEDES_<SECTION>_<KEY> environment variables -> flags (--config, --listen, --log-level).
 #
 # * Every key below can be overridden from the environment: nested keys are joined with "_"
@@ -50,7 +50,7 @@ auth:
   # secret: provided by AEDES_AUTH_SECRET (never commit it).
   # host_users:                    # accounts allowed to host when access.host_protected is true
   #   - username: alice            # compact form also works: "alice:password:Alice:room1|room2,bob:password"
-  #     password: "<password or bcrypt hash>"   # the MiroTalk defaults (username/password) are refused
+  #     password: "<password or bcrypt hash>"   # the well-known example credentials (username/password) are refused
   #     display_name: Alice
   #     allowed_rooms: ["*"]
   presenters: []                   # verified identities (email or subject, "*" = anyone) that join as presenter

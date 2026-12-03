@@ -29,7 +29,7 @@ import (
 // 50 costs a handful of marshals, not 50). The views are built from a cached per-poll base that a vote or a
 // close invalidates.
 //
-// Live updates are throttled (parity: MiroTalk's 100 ms gap between poll events). A create, a close and a
+// Live updates are throttled (a 100 ms gap between poll events). A create, a close and a
 // delete are pushed at once; a vote is pushed to everybody at once when the poll has been quiet for 100 ms
 // (leading edge), and otherwise only to the voter (its own request must see its own result before the ack) while the
 // poll is marked pending; ONE hub timer (timerPollFlush, on the injected Clock) pushes the final tally to

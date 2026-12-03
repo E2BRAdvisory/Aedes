@@ -7,7 +7,7 @@ info:
     Aedes (*Aedes Emmanuelis*) is a self-hosted full-mesh WebRTC conferencing server (Go backend, React SPA).
     This document is the HTTP contract served by `backend/internal/api` (chi/v5). Related documents:
 
-    - `01-SYSTEM-ARCHITECTURE.md` — system overview, configuration keys (§6.3), parity matrix with MiroTalk P2P, deliberate fixes.
+    - `01-SYSTEM-ARCHITECTURE.md` — system overview, configuration keys (§6.3), deliberate design decisions.
     - `02-SIGNALING-PROTOCOL.md` — WebSocket envelope and message types (`room.joined` issues the room-scoped `apiToken`
       used here), connect-ticket semantics (§1.4) and the **single error-code registry** (§2.9).
     - `03-OPENAI-COMPATIBLE-AI-SPEC.md` — AI gateway design (BYOK, SSRF guard, streaming, prompts).
@@ -15,7 +15,7 @@ info:
 
     **Compatibility.** The paths `/api/v1/{stats,token,meetings,meeting,join,activeRooms}`, the page helpers
     (`/isRoomActive`, `/createRoomToken`, `/login`, `/brand`, …), `/slack`, `/mattermost` and the `join` / `disconnect`
-    webhook payloads are wire-compatible with MiroTalk P2P where stated. Deliberate differences (all documented on the
+    webhook payloads follow the shapes declared here. Notable behaviours (all documented on the
     operation): JSON errors carry a stable `code`; authentication failures return `401` instead of `403`; peer tokens are
     clean JWTs (no embedded password); room passwords never appear in any response; webhook timestamps are ISO 8601 and
     `disconnect` carries the real `peer_id`.
@@ -25,18 +25,18 @@ info:
     `protocol.ErrorCode` constants used on the WebSocket; REST-only codes such as `api.endpoint_disabled`,
     `auth.invalid_api_key`, `ai.byok_url_rejected` or `gif.disabled` are part of that registry too). `requestId` equals
     the `X-Request-Id` response header. Only the legacy routes `/api/v1/{stats,token,meetings,meeting,join,activeRooms}`
-    additionally carry a deprecated `error` string mirroring `message` (`LegacyError`), so MiroTalk-era clients that read
+    additionally carry a deprecated `error` string mirroring `message` (`LegacyError`), so older clients that read
     `error` keep working.
 
     **Rate limiting.** Token buckets per IP (HTTP) — and per peer/room for AI routes — expose IETF draft headers
     `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` and `Retry-After` on `429`.
 
-    **Disabled endpoints.** `api.disabled` (MiroTalk `API_DISABLED`, default `["token","meetings"]`) makes an endpoint
+    **Disabled endpoints.** `api.disabled` (legacy variable `API_DISABLED`, default `["token","meetings"]`) makes an endpoint
     answer `403 api.endpoint_disabled`.
 
     **Pages and real 404s.** The SPA shell is served only for the page routes listed under the `pages` tag. Any other
     unknown path or missing static asset returns a **real `404`** (an HTML not-found page for browser navigations, the
-    JSON `Error` with `api.not_found` under `/api/`), never a `200` SPA fallback (fix #14).
+    JSON `Error` with `api.not_found` under `/api/`), never a `200` SPA fallback.
   license:
     name: MIT
     identifier: MIT
@@ -50,11 +50,11 @@ servers:
 security: []
 tags:
   - name: meetings
-    description: MiroTalk-compatible REST API v1 for external applications (API-key protected).
+    description: REST API v1 for external applications (API-key protected).
   - name: session
     description: Short-lived tokens for the WebSocket handshake and ephemeral TURN credentials.
   - name: auth
-    description: Login, OIDC identity and room-creation helpers used by the SPA (MiroTalk-compatible paths).
+    description: Login, OIDC identity and room-creation helpers used by the SPA (fixed legacy paths).
   - name: ui-config
     description: Branding, buttons, themes and analytics configuration consumed by the SPA.
   - name: health
@@ -75,7 +75,7 @@ paths:
       tags: [meetings]
       operationId: getStats
       summary: Get server statistics
-      description: Number of active rooms and connected peers. MiroTalk-compatible response shape.
+      description: Number of active rooms and connected peers. Stable response shape.
       security:
         - ApiKey: []
       responses:
@@ -110,7 +110,7 @@ paths:
       summary: Issue a peer JWT
       description: |
         Issues a signed peer JWT with claims `{sub, name, presenter, rooms[], exp, iat, jti, scope}` that can be passed as
-        `token` in a join URL. Unlike MiroTalk, the password is never embedded in the token: when host users are configured
+        `token` in a join URL. The password is never embedded in the token: when host users are configured
         the credentials are verified here (constant-time) and the token only carries the identity.
         Disabled by default (`api.disabled` contains `token`).
       security:
@@ -152,8 +152,7 @@ paths:
       summary: List active meetings and their peers
       description: |
         Lists active rooms with public peer state. **Never** includes room passwords, lock secrets or tokens
-        (MiroTalk leaked the room password through this endpoint). The default shape follows MiroTalk's published
-        Swagger (`meetings` array); `format=legacy-map` returns the shape MiroTalk actually served (object keyed by
+        (no response of this endpoint carries them). The default shape is the `meetings` array; `format=legacy-map` returns the legacy shape (object keyed by
         room id, then by peer id) without its internal `lock`/`password`/`joinLock` keys.
         Disabled by default (`api.disabled` contains `meetings`).
       security:
@@ -231,7 +230,7 @@ paths:
       operationId: createJoinUrl
       summary: Create a direct join URL
       description: |
-        Builds a `/join?room=…` URL with MiroTalk-compatible query parameters
+        Builds a `/join?room=…` URL with the documented query parameters
         (`room,name,avatar,audio,video,screen,chat,hide,notify,duration,noiseSuppression,token`).
         When `token` is present a peer JWT is minted (same rules as `POST /api/v1/token`) and appended as `token=`.
         `noiseSuppression` is appended only when provided (omitted means server default).
@@ -285,8 +284,8 @@ paths:
       operationId: listActiveRooms
       summary: List active rooms (public dashboard)
       description: |
-        Backs the `/activeRooms` page. Enabled only when `api.show_active_rooms` is true (MiroTalk `SHOW_ACTIVE_ROOMS`);
-        otherwise `403 api.endpoint_disabled`. Public by default like MiroTalk; operators may require an API key or an
+        Backs the `/activeRooms` page. Enabled only when `api.show_active_rooms` is true (legacy variable `SHOW_ACTIVE_ROOMS`);
+        otherwise `403 api.endpoint_disabled`. Public by default; operators may require an API key or an
         authenticated session with `api.active_rooms_auth: required`.
       security:
         - {}
@@ -456,7 +455,7 @@ paths:
       operationId: isRoomActive
       summary: Check whether a room is active
       description: |
-        Used by the waiting room (polled every 5 s). MiroTalk-compatible body/response. Answers only when the deployment
+        Used by the waiting room (polled every 5 s). Fixed body/response. Answers only when the deployment
         requires authentication to create rooms (host protection, user auth or OIDC); otherwise `403 api.endpoint_disabled`.
         Rate-limited per IP to prevent room-name enumeration.
       requestBody:
@@ -540,7 +539,7 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '403':
-          description: Creation denied for this requester (MiroTalk-compatible body).
+          description: Creation denied for this requester (fixed legacy body).
           content:
             application/json:
               schema:
@@ -641,7 +640,7 @@ paths:
       summary: Host-user login
       description: |
         Verifies host-user credentials (bcrypt, constant-time; 5 failures per IP+user in 15 min → blocked 15 min) and
-        returns a peer JWT (default lifetime 1 h). MiroTalk-compatible response (`message` carries the token). Also sets the
+        returns a peer JWT (default lifetime 1 h). Legacy-shaped response (`message` carries the token). Also sets the
         sealed `__Host-aedes_sess` session cookie. Host authentication is per session, never a process-global flag.
       requestBody:
         required: true
@@ -679,7 +678,7 @@ paths:
       tags: [ui-config]
       operationId: getBrand
       summary: Get brand configuration
-      description: 'MiroTalk-compatible `{message: <brand>|false}`. The SPA caches it in sessionStorage.'
+      description: 'Legacy-shaped `{message: <brand>|false}`. The SPA caches it in sessionStorage.'
       responses:
         '200':
           description: Brand configuration or false.
@@ -702,7 +701,7 @@ paths:
       tags: [ui-config]
       operationId: getButtons
       summary: Get UI button visibility flags
-      description: 'MiroTalk-compatible `{message: <buttons>|false}`; groups `main`, `chat`, `caption`, `settings`, `remote`, `local`, `whiteboard`, plus Aedes `ai`.'
+      description: 'Legacy-shaped `{message: <buttons>|false}`; groups `main`, `chat`, `caption`, `settings`, `remote`, `local`, `whiteboard`, plus Aedes `ai`.'
       responses:
         '200':
           description: Button flags or false.
@@ -726,7 +725,7 @@ paths:
       tags: [ui-config]
       operationId: getThemes
       summary: Get custom themes
-      description: 'MiroTalk-compatible `{message: <themes>|false}`. Themes override `tokens.css` variables only.'
+      description: 'Legacy-shaped `{message: <themes>|false}`. Themes override `tokens.css` variables only.'
       responses:
         '200':
           description: Themes or false.
@@ -762,7 +761,7 @@ paths:
       tags: [health]
       operationId: getLiveness
       summary: Liveness probe
-      description: 'Returns 200 while the process is serving HTTP. Excluded from rate limiting; still subject to the IP allow-list (fix #6).'
+      description: 'Returns 200 while the process is serving HTTP. Excluded from rate limiting; still subject to the IP allow-list.'
       responses:
         '200':
           description: Alive.
@@ -1241,7 +1240,7 @@ paths:
       operationId: translateText
       summary: Translate a chat message
       description: |
-        REST twin of the `translate.request` signaling message (replaces MiroTalk `translateChatMessage`). Input is cleaned
+        REST twin of the `translate.request` signaling message (the translate request of the room). Input is cleaned
         (control/bidi characters removed) and capped at `translate.max_chars` (default 1000); per-peer limit
         `translate.rate_per_minute` (default 20). `targetLanguage` must be one of the advertised codes
         (`features.translation.languages` of `GET /api/v1/ai/providers`, default catalogue of 35), otherwise
@@ -1296,7 +1295,7 @@ paths:
       operationId: transcribeAudio
       summary: Transcribe an audio segment (Whisper-compatible)
       description: |
-        REST twin of `transcribe.request` (replaces MiroTalk `getWhisperTranscription`). Forwards the segment to
+        REST twin of `transcribe.request` (the transcription request of the room). Forwards the segment to
         `{base_url}/audio/transcriptions` (multipart, `verbose_json`) and applies the hallucination filter (phantom
         phrases; mean `no_speech_prob` > 0.6 and mean `avg_logprob` < −0.4). Filtered segments return `200` with
         `text:""` and `filtered:true`. Accepted types: webm, ogg, mp4, mpeg, wav (MIME and magic bytes must agree);
@@ -1353,7 +1352,7 @@ paths:
       operationId: searchGifs
       summary: Search GIFs (KLIPY proxy)
       description: |
-        Server-side proxy to KLIPY search. The KLIPY key stays on the server (MiroTalk shipped it to every joined peer).
+        Server-side proxy to KLIPY search. The KLIPY key stays on the server and is never sent to a peer.
         `content_filter` comes from server config (`gif.content_filter`, default `high`) and cannot be lowered by
         the client. Results are cached 60 s per (query, locale, page). Media URLs point to KLIPY's CDN and are loaded by
         the browser directly (CSP `img-src`/`media-src` allow the KLIPY media host); the UI shows "Powered by KLIPY".
@@ -1440,10 +1439,10 @@ paths:
       operationId: slackSlashCommand
       summary: Slack slash command
       description: |
-        Slack slash command endpoint (MiroTalk-compatible path). Verification (fix #11): `X-Slack-Request-Timestamp`
+        Slack slash command endpoint. Verification: `X-Slack-Request-Timestamp`
         within ±300 s, and `X-Slack-Signature == "v0=" + hex(HMAC-SHA256(integrations.slack.signing_secret, "v0:" + timestamp + ":" + RAW_BODY))`
-        computed over the **raw request bytes** (MiroTalk re-serialized the parsed body) and compared in constant time.
-        On success returns the meeting URL as `text/plain` (Slack shows it ephemerally), like MiroTalk.
+        computed over the **raw request bytes** (not a re-serialized body) and compared in constant time.
+        On success returns the meeting URL as `text/plain` (Slack shows it ephemerally).
         Returns `503 feature.disabled` when Slack integration is disabled (`integrations.slack.enabled: false`).
       security:
         - SlackSignature: []
@@ -1496,7 +1495,7 @@ paths:
       operationId: mattermostSlashCommand
       summary: Mattermost slash command
       description: |
-        Mattermost slash command (`/aedes`, alias `/p2p` for MiroTalk compatibility; the command may also be sent as
+        Mattermost slash command (`/aedes`, alias `/p2p`; the command may also be sent as
         `text`). The `token` field is compared in constant time with `integrations.mattermost.token`. Response is
         `{response_type: "in_channel", text}`. When `integrations.mattermost.secure` is on, the URL is
         `/mattermost/join/{roomToken}` with a 15-minute JWT room token (claims `{userId, roomId}`), otherwise a plain
@@ -1551,8 +1550,7 @@ paths:
         Verifies the room token (signature, expiry, claims `userId` + `roomId`), then sets a 2-minute HttpOnly
         `aedes_join_grant` cookie bound to that room with `Path=/api/v1/session` (so it is sent only to
         `POST /api/v1/session/connect-token`, which verifies and **consumes** it when the SPA mints its connect ticket) and
-        redirects (302) to `/join/{roomId}`. The token never ends up in the SPA URL, history or `Referer` (MiroTalk served
-        the client HTML at the token URL).
+        redirects (302) to `/join/{roomId}`. The token never ends up in the SPA URL, history or `Referer`.
       parameters:
         - name: roomToken
           in: path
@@ -1595,7 +1593,7 @@ paths:
       summary: Landing page
       description: |
         SPA shell for the landing page (create or join a room).
-        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (MiroTalk `OIDCAuth`), an
+        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (`auth.oidc.required`), an
         unauthenticated browser is redirected to the OIDC login.
       responses:
         '200':
@@ -1609,7 +1607,7 @@ paths:
       summary: New call page
       description: |
         SPA shell for the new-call page (room name generator, optional `#clavis` E2EE key generated client-side).
-        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (MiroTalk `OIDCAuth`), an
+        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (`auth.oidc.required`), an
         unauthenticated browser is redirected to the OIDC login.
       responses:
         '200':
@@ -1651,7 +1649,7 @@ paths:
       description: |
         SPA shell for the searchable active-rooms list (data from `GET /api/v1/activeRooms`, which is gated by
         `api.show_active_rooms`).
-        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (MiroTalk `OIDCAuth`), an
+        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (`auth.oidc.required`), an
         unauthenticated browser is redirected to the OIDC login.
       responses:
         '200':
@@ -1665,7 +1663,7 @@ paths:
       summary: Customize-room page
       description: |
         SPA shell for the join-URL builder (duration presets, share link, QR, optional `#clavis` toggle).
-        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (MiroTalk `OIDCAuth`), an
+        OIDC-guarded page: when OIDC is enabled with `auth.oidc.required: true` (`auth.oidc.required`), an
         unauthenticated browser is redirected to the OIDC login.
       responses:
         '200':
@@ -1696,15 +1694,15 @@ paths:
       operationId: pageJoin
       summary: Join page (query form)
       description: |
-        MiroTalk-compatible direct-join URL `/join?room=…&name=…&audio=…&video=…&screen=…&chat=…&hide=…&notify=…&duration=…&noiseSuppression=…&token=…`
+        Direct-join URL `/join?room=…&name=…&audio=…&video=…&screen=…&chat=…&hide=…&notify=…&duration=…&noiseSuppression=…&token=…`
         (as built by `POST /api/v1/join`). With at least the `room` parameter the SPA shell is served and reads the query
         (a `token` is presented only to `POST /api/v1/session/connect-token` as `peerToken`). **Without any query** the
-        server answers `302 /` (fix #14; MiroTalk rendered a half-initialised page).
+        server answers `302 /`.
       parameters:
         - name: room
           in: query
           required: false
-          description: Room id; required for the SPA to be served (other MiroTalk parameters are optional).
+          description: Room id; required for the SPA to be served (the other parameters are optional).
           schema:
             $ref: '#/components/schemas/RoomId'
       responses:
@@ -1896,12 +1894,12 @@ webhooks:
       operationId: webhookJoin
       summary: A peer joined a room
       description: |
-        Sent after a peer is admitted to a room (after lobby admission, if any). MiroTalk-compatible envelope
+        Sent after a peer is admitted to a room (after lobby admission, if any). Envelope
         `{event: "join", data: {...}}`: `data` carries the join configuration **minus every sensitive key**
         (`channel_password`, `peer_token`, `create_room_token`, `identity_token`, `oidc_presenter_token`,
         `breakout_token`, any key matching the redaction patterns), plus `peer_geo` (if IP lookup is enabled) and
         `timestamp`. Aedes additions: `room_id`, `peer_id`, `peer_role`, top-level `event_id` and `api_version`.
-        `timestamp` is ISO 8601 UTC (MiroTalk sent a locale-formatted string).
+        `timestamp` is ISO 8601 UTC (never a locale-formatted string).
 
         **Delivery** (all webhook events): `POST` with `Content-Type: application/json`, `User-Agent: Aedes-Webhook/1`,
         headers `X-Aedes-Event`, `X-Aedes-Delivery` (UUIDv7, stable across retries — use it for idempotency) and
@@ -1967,10 +1965,10 @@ webhooks:
       operationId: webhookDisconnect
       summary: A peer left a room
       description: |
-        MiroTalk-compatible `{event: "disconnect", data: {timestamp, room_id, peer, reason}}` with corrections:
-        `peer_id` is the real peer id (MiroTalk sent the room id in `peer`); `peer` is kept for compatibility and
+        `{event: "disconnect", data: {timestamp, room_id, peer, reason}}` where
+        `peer_id` is the real peer id; `peer` is kept for compatibility and
         **deprecated** (it now carries the peer id as well); `reason` uses Aedes values and `legacy_reason` the closest
-        Socket.IO-style string MiroTalk receivers may match on. Delivery, signature and retry policy as for `join`.
+        legacy disconnect-reason string, for receivers that match on it. Delivery, signature and retry policy as for `join`.
       security:
         - WebhookSignature: []
       parameters:
@@ -2124,9 +2122,9 @@ components:
       in: header
       name: Authorization
       description: |
-        Server API key (one of `api.keys[].key`; MiroTalk `API_KEY_SECRET` maps to a single entry). Accepted as the raw
-        value (`Authorization: <key>`, MiroTalk style) or as `Authorization: Bearer <key>`; compared in constant time.
-        Missing or wrong keys → `401 auth.invalid_api_key`. The default MiroTalk key `mirotalkp2p_default_secret` is
+        Server API key (one of `api.keys[].key`; legacy variable `API_KEY_SECRET` maps to a single entry). Accepted as the raw
+        value (`Authorization: <key>`) or as `Authorization: Bearer <key>`; compared in constant time.
+        Missing or wrong keys → `401 auth.invalid_api_key`. Well-known public example keys are
         refused at start-up.
     UserToken:
       type: http
@@ -2302,7 +2300,7 @@ components:
                   reason: private_address
                 requestId: 0193a1f2-aa11-7b2a-9f00-1a2b3c4d5e6f
     Unauthorized:
-      description: 'Missing, invalid or expired credentials (`auth.unauthorized`, `auth.token_expired`, `auth.invalid_api_key`, `auth.login_failed`). Legacy MiroTalk routes returned 403 here; Aedes uses 401 (fix #14).'
+      description: 'Missing, invalid or expired credentials (`auth.unauthorized`, `auth.token_expired`, `auth.invalid_api_key`, `auth.login_failed`). Authentication failures use 401.'
       headers:
         WWW-Authenticate:
           description: Authentication scheme hint (`Bearer`).
@@ -2346,7 +2344,7 @@ components:
             message: This endpoint has been disabled. Please contact the administrator for further information.
             requestId: 0193a1f2-aa15-7b2a-9f00-1a2b3c4d5e6f
     NotFound:
-      description: 'Resource not found (real 404, fix #14).'
+      description: 'Resource not found (real 404).'
       content:
         application/json:
           schema:
@@ -2378,7 +2376,7 @@ components:
           schema:
             type: string
     PageNotFound:
-      description: 'Real 404 for unknown pages and assets (never a 200 SPA fallback, fix #14).'
+      description: 'Real 404 for unknown pages and assets (never a 200 SPA fallback).'
       content:
         text/html:
           schema:
@@ -2504,7 +2502,7 @@ components:
               reason: header
             requestId: 0193a1f2-aa21-7b2a-9f00-1a2b3c4d5e6f
     LegacyBadRequest:
-      description: Malformed request on a legacy MiroTalk-compatible route (`LegacyError`, with the deprecated `error` mirror).
+      description: Malformed request on a legacy route (`LegacyError`, with the deprecated `error` mirror).
       content:
         application/json:
           schema:
@@ -2515,7 +2513,7 @@ components:
             requestId: 0193a1f2-aa22-7b2a-9f00-1a2b3c4d5e6f
             error: Request body is not valid JSON.
     LegacyUnauthorized:
-      description: 'Missing or invalid API key on a legacy route. MiroTalk returned 403; Aedes returns 401 (fix #14).'
+      description: 'Missing or invalid API key on a legacy route (401).'
       headers:
         WWW-Authenticate:
           description: Authentication scheme hint (`Bearer`).
@@ -2531,7 +2529,7 @@ components:
             requestId: 0193a1f2-aa23-7b2a-9f00-1a2b3c4d5e6f
             error: Unauthorized!
     LegacyEndpointDisabled:
-      description: Legacy route disabled by `api.disabled` / `api.show_active_rooms` (MiroTalk-compatible message).
+      description: Legacy route disabled by `api.disabled` / `api.show_active_rooms` (legacy message).
       content:
         application/json:
           schema:
@@ -2607,7 +2605,7 @@ components:
             error:
               type: string
               deprecated: true
-              description: Mirror of `message` for MiroTalk-era clients that read `error`.
+              description: Mirror of `message` for older clients that read `error`.
     ErrorCode:
       type: string
       description: |
@@ -2919,7 +2917,7 @@ components:
       properties:
         meetings:
           type: object
-          description: '`{ <roomId>: { <peerId>: MeetingPeer } }` (MiroTalk runtime shape, without internal keys).'
+          description: '`{ <roomId>: { <peerId>: MeetingPeer } }` (without internal keys).'
           additionalProperties:
             type: object
             additionalProperties:
@@ -3076,7 +3074,7 @@ components:
       properties:
         message:
           type: string
-          description: Peer JWT (MiroTalk field name).
+          description: Peer JWT.
         displayname:
           type: string
         allowedRooms:
@@ -3761,7 +3759,7 @@ components:
           type: object
     PeerInfo:
       type: object
-      description: Server-derived (from User-Agent) device information, MiroTalk-compatible key names.
+      description: Server-derived (from User-Agent) device information, legacy key names.
       additionalProperties: true
       properties:
         osName:
@@ -3797,7 +3795,7 @@ components:
           type: string
         peer_uuid:
           type: string
-          description: Client-generated stable id (MiroTalk `peer_uuid`).
+          description: Client-generated stable id (`peer_uuid`).
         peer_name:
           type: string
         peer_avatar:
@@ -3859,7 +3857,7 @@ components:
                 peer:
                   type: string
                   deprecated: true
-                  description: MiroTalk field (which wrongly carried the room id); now equal to `peer_id`.
+                  description: Deprecated; equal to `peer_id`.
                 peer_name:
                   type: string
                 reason:
@@ -3867,7 +3865,7 @@ components:
                   enum: [left, connection_lost, kicked, banned, ejected, time_limit, room_closed, server_shutdown, replaced]
                 legacy_reason:
                   type: string
-                  description: Closest Socket.IO disconnect reason (`client namespace disconnect`, `transport close`, `ping timeout`, `server namespace disconnect`, `server shutting down`).
+                  description: Closest legacy disconnect reason (`client namespace disconnect`, `transport close`, `ping timeout`, `server namespace disconnect`, `server shutting down`).
                 duration_seconds:
                   type: integer
                   minimum: 0

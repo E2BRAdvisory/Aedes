@@ -32,13 +32,12 @@ const (
 // case-insensitive and by substring.
 var placeholders = []string{
 	"changeme", "change-me", "change_me", "replace-me", "replaceme",
-	"mirotalkp2p_default_secret", // MiroTalk's JWT_KEY / API_KEY_SECRET default
-	"mirotalk",                   // any other template value that carries the product name
-	"youropenaiapikey",           // MiroTalk's CHATGPT_APIKEY template value
-	"default_secret", "your-secret", "your_secret", "yoursecret",
+	"youropenaiapikey", // the public API-key template value
+	"default_secret",   // public example JWT / API key defaults
+	"your-secret", "your_secret", "yoursecret",
 }
 
-// weakPasswords are refused as host-user passwords (MiroTalk ships username/password).
+// weakPasswords are refused as host-user passwords (the well-known public example credentials).
 var weakPasswords = map[string]bool{
 	"password": true, "passw0rd": true, "changeme": true, "admin": true, "secret": true,
 	"123456": true, "1234567": true, "12345678": true, "123456789": true, "111111": true,

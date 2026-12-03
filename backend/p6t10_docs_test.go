@@ -233,7 +233,7 @@ func TestP6T10DocumentedEnvironmentVariablesExist(t *testing.T) {
 		}
 	}
 	nonKey := map[string]bool{
-		"AEDES_CONFIG": true, "AEDES_COMPAT_MIROTALK_ENV": true, "AEDES_WEB_DEV_DIR": true,
+		"AEDES_CONFIG": true, "AEDES_COMPAT_LEGACY_ENV": true, "AEDES_WEB_DEV_DIR": true,
 		// read by the integration test of internal/turn (tag integration), not by the server
 		"AEDES_TEST_TURN_ADDR": true, "AEDES_TEST_TURN_SECRET": true,
 	}

@@ -9,7 +9,6 @@ Source       https://github.com/shiguredo/rnnoise-wasm (Emscripten build of http
 Extraction   The package embeds the module as a base64 string in dist/rnnoise.js. The bytes are decoded unchanged by
              frontend/scripts/extract-rnnoise-wasm.mjs (`node scripts/extract-rnnoise-wasm.mjs`, `--check` verifies); a unit
              test compares the committed file with the installed package and with the SHA-256 above.
-Not from      MiroTalk or any derivative of it (Aedes is a clean-room, MIT-licensed project).
 
 Licences
   - Wrapper/build of the WebAssembly module: Apache-2.0, (c) Shiguredo Inc. Full text: LICENSE-rnnoise-wasm-apache-2.0.txt

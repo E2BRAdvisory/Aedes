@@ -14,7 +14,7 @@ package auth
 //     (Keyring.Key(PurposeJWTPeer)) or from the JWKS by kid, so an HS256 token
 //     "signed" with the public key of the issuer cannot verify (HS/RS confusion);
 //   - a token above 4 KiB is rejected before any decoding; a CryptoJS token of
-//     the legacy MiroTalk format is recognised and rejected with its own error;
+//     the legacy format is recognised and rejected with its own error;
 //   - exp is required; exp, nbf and iat are checked with a 30 s leeway on an
 //     injectable clock; aud must contain the configured audience and iss must
 //     match;
@@ -74,7 +74,7 @@ const (
 	jwtJTIBytes      = 16
 
 	// legacyTokenPrefix is base64("Salted__"): the first bytes of every
-	// CryptoJS.AES.encrypt(...).toString() output, the MiroTalk token format.
+	// CryptoJS.AES.encrypt(...).toString() output, a legacy token format.
 	legacyTokenPrefix = "U2FsdGVkX1" // #nosec G101 -- the base64 of "Salted__", a format marker, not a credential
 
 	algHS256 = "HS256"
@@ -86,7 +86,7 @@ const (
 var (
 	// ErrJWTTooLarge: the token is longer than JWTMaxTokenBytes.
 	ErrJWTTooLarge = errors.New("auth: jwt: token too large")
-	// ErrJWTLegacyFormat: the token is in the CryptoJS format of MiroTalk, which
+	// ErrJWTLegacyFormat: the token is in the legacy CryptoJS format, which
 	// embeds a password and is not accepted; the user needs a new token.
 	ErrJWTLegacyFormat = errors.New("auth: jwt: legacy CryptoJS token format is not supported")
 	// ErrJWTMalformed: not a JWT, or a header/claim that cannot be decoded.

@@ -158,7 +158,7 @@ describe('redirect host (the embedding side of the bridge)', () => {
     ['a javascript: URL', { source: 'frame', origin: ORIGIN, data: { ...request, url: 'javascript:alert(1)' } }],
     ['credentials in the URL', { source: 'frame', origin: ORIGIN, data: { ...request, url: 'https://u:p@a.example' } }],
     ['a bad id', { source: 'frame', origin: ORIGIN, data: { ...request, id: 'a b' } }],
-    ['another type', { source: 'frame', origin: ORIGIN, data: { ...request, type: 'mirotalk:redirect' } }],
+    ['another type', { source: 'frame', origin: ORIGIN, data: { ...request, type: 'other:redirect' } }],
     ['a non-object', { source: 'frame', origin: ORIGIN, data: 'aedes:redirect' }],
   ])('ignores %s', (_label, init) => {
     const onRedirect = vi.fn();

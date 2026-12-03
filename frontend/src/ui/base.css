@@ -65,7 +65,7 @@ body {
   outline-offset: var(--ae-focus-offset);
 }
 
-/* prefers-reduced-motion: no transitions or animations, no smooth scrolling (parity row: media > prefers-reduced-motion). */
+/* prefers-reduced-motion: no transitions or animations, no smooth scrolling (prefers-reduced-motion). */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -286,7 +286,7 @@ type AIFeature struct {
 	BYOK      bool `json:"byok"`
 }
 
-// LinkFeature is an operator-configured external link (MiroTalk serverInfo.survey / redirect).
+// LinkFeature is an operator-configured external link (serverInfo.survey / redirect).
 type LinkFeature struct {
 	Active bool   `json:"active"`
 	URL    string `json:"url,omitempty"`
@@ -310,8 +310,8 @@ type Features struct {
 	Recording     bool               `json:"recording"`
 	Ban           bool               `json:"ban"`
 	E2EERelay     bool               `json:"e2eeRelay"`
-	Survey        LinkFeature        `json:"survey"`   // MiroTalk serverInfo.survey
-	Redirect      LinkFeature        `json:"redirect"` // MiroTalk serverInfo.redirect
+	Survey        LinkFeature        `json:"survey"`   // serverInfo.survey
+	Redirect      LinkFeature        `json:"redirect"` // serverInfo.redirect
 	HostProtected bool               `json:"hostProtected"`
 	UserAuth      bool               `json:"userAuth"`
 }

@@ -165,7 +165,7 @@ func webhookAvatar(avatar string) any {
 	}
 }
 
-// webhookPeerInfo is peer_info with the key names of MiroTalk ([04] PeerInfo): the declared "macOS 15.1" is split at
+// webhookPeerInfo is peer_info with the key names of [04] PeerInfo: the declared "macOS 15.1" is split at
 // its last space when what follows looks like a version. Nil when the browser declared nothing. Everything here is what the
 // client declared at join (length-limited and normalised by protocol.PeerClient.Validate, never verified): the receiver of the
 // webhook must treat it as informational, like the display name.

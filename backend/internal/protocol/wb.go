@@ -125,7 +125,7 @@ type WbStoredObject struct {
 	Object     Sealable `json:"object" tstype:"Sealable<FabricObject>"` // FabricObject | Sealed
 	Version    uint64   `json:"version"`                                // room version of the last mutation of this object
 	AuthorID   string   `json:"authorId"`
-	AuthorName string   `json:"authorName"` // up to 40 code points (parity)
+	AuthorName string   `json:"authorName"` // up to 40 code points
 }
 
 // WbMeta is the board metadata carried by part 1 of a snapshot (S to C).
