@@ -1482,6 +1482,10 @@ func TestResumeOfALobbyWaiterThatWasRejectedInGracePlaysTheRejection(t *testing.
 			host.recvType("lobby.list")
 			t14Idle(t, x, host.sess())
 			x.drop(bob)
+			// drop returns when the loss is queued, not when the hub knows it: what the hub is told next (a rejection, the
+			// lobby timeout) must find the waiter already "reconnecting", or the loss reaches a hub that has released the
+			// waiter and the session ends as a ghost (session.resume_expired). The idle slot is the hub's answer.
+			t14Idle(t, x, bob.sess())
 			tc.do(x, host, bob)
 			nb, w := x.resume(bob.w.ResumeToken)
 			if w.SessionID != bob.w.SessionID {
@@ -1516,6 +1520,7 @@ func TestResumeOfALobbyWaiterRefusedAtTheAdmissionInGracePlaysTheDenial(t *testi
 	host.recvType("lobby.list")
 	t14Idle(t, x, mem.sess())
 	x.drop(bob)
+	t14Idle(t, x, bob.sess()) // the hub knows the loss before the ban and the accept (see the rejected-in-grace test)
 	if ack := host.ackOf(host.send("moderation.ban", "room-a", mem.w.PeerID, protocol.ModerationBan{})); !ack.OK {
 		t.Fatalf("ban: %+v", ack)
 	}
@@ -1540,6 +1545,7 @@ func TestResumeOfALobbyWaiterAdmittedInGraceGetsTheSnapshot(t *testing.T) {
 	host.recvType("lobby.list")
 	t14Idle(t, x, host.sess())
 	x.drop(bob)
+	t14Idle(t, x, bob.sess()) // the hub knows the loss before the accept (see the rejected-in-grace test)
 	ack, pushes := host.ackWithPushes(host.send("lobby.accept", "room-a", bob.w.PeerID, protocol.LobbyAccept{}))
 	if !ack.OK {
 		t.Fatalf("accept = %+v", ack)
