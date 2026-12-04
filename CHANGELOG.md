@@ -5,7 +5,19 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
-## [1.20.0] - Unreleased
+## [1.20.0] - 2026-12-04
+
+Helm chart published with every release, and dependency security fixes.
+
+Upgrade note: Aedes keeps room state in memory. Upgrading restarts the server: running meetings end, browsers reconnect and
+rejoin, and anything held only by the server (polls in progress, the lobby queue, runtime room locks, whiteboard snapshots) is
+lost. Plan the upgrade for a quiet moment. See "Upgrades and restarts" in `docs/self-hosting.md`. No configuration key changes.
+
+### Security
+- `github.com/go-jose/go-jose/v4` 4.1.9 (indirect, through the OIDC login): fixes a denial of service on JWKs with RSA keys
+  (GHSA-mgcc-cww5-fp2q) and panics in JSON parsing (GHSA-vvm8-gf78-28g4) and CBC-HMAC processing (GHSA-4w3g-jfj2-cw2q).
+- `minimatch` 11.0.10 for the lint toolchain (development only, not in the bundle or the binary): GHSA-g3hv-75wg-m249,
+  GHSA-c859-jr93-m5j4.
 
 ### Added
 - Helm chart in `deploy/helm/` (server, optional coturn, ingress, cert-manager issuer, External Secrets, NetworkPolicy, `helm test`).
