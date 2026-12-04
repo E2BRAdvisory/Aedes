@@ -1,0 +1,32 @@
+Aedes has been deployed in namespace {{ .Release.Namespace }}.
+
+1. Ensure the secret "{{ include "aedes.secretName" . }}" exists in namespace "{{ .Release.Namespace }}" with at least:
+   - {{ .Values.secret.authSecretKey }} (>= 32 random chars, e.g. `openssl rand -hex 32`)
+{{- if eq (include "aedes.needTurnSecret" .) "true" }}
+   - {{ .Values.secret.turnSecretKey }} (>= 32 random chars, matching coturn static-auth-secret)
+{{- end }}
+
+2. Access URL:
+{{- if .Values.ingress.enabled }}
+   {{ ternary "https" "http" .Values.ingress.tls.enabled }}://{{ .Values.ingress.host }}
+{{- else }}
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "aedes.fullname" . }} 3000:{{ .Values.service.port }}
+   http://127.0.0.1:3000
+{{- end }}
+
+3. Check readiness:
+   kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "aedes.fullname" . }}
+   helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- $cfg := mergeOverwrite (deepCopy (.Values.config | default dict)) (deepCopy (.Values.extraConfig | default dict)) }}
+{{- $server := ($cfg.server | default dict) }}
+{{- if and .Values.ingress.enabled (empty ($server.trusted_proxies)) }}
+
+WARNING: config.server.trusted_proxies is empty while the Ingress is enabled: every client will look like the ingress
+controller (shared per-IP rate limits). Set it to the pod CIDR of your ingress controller.
+{{- end }}
+{{- if .Values.coturn.enabled }}
+
+4. coturn runs as DaemonSet {{ include "aedes.coturnName" . }} in namespace {{ .Values.coturn.namespace }} on the nodes labelled
+   {{ toJson .Values.coturn.nodeSelector }}; it needs the Secret "{{ .Values.coturn.existingSecret }}" there with the same
+   turn-secret, and config.turn.turn_urls must point browsers at those nodes (turn:<public-ip>:3478).
+{{- end }}

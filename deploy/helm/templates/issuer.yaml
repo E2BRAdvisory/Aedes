@@ -1,0 +1,21 @@
+{{- if .Values.issuer.create }}
+apiVersion: cert-manager.io/v1
+kind: {{ .Values.issuer.kind }}
+metadata:
+  name: {{ include "aedes.issuerName" . }}
+  {{- if eq .Values.issuer.kind "Issuer" }}
+  namespace: {{ .Release.Namespace }}
+  {{- end }}
+  labels:
+    {{- include "aedes.labels" . | nindent 4 }}
+spec:
+  acme:
+    email: {{ required "issuer.email is required when issuer.create is true" .Values.issuer.email | quote }}
+    server: {{ .Values.issuer.server | quote }}
+    privateKeySecretRef:
+      name: {{ default (include "aedes.issuerName" .) .Values.issuer.privateKeySecretName }}
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: {{ .Values.issuer.ingressClass }}
+{{- end }}

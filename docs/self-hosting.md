@@ -120,7 +120,8 @@ docker build -f docker/Dockerfile -t aedes:dev .
 docker run --rm --read-only -p 3000:3000 -e AEDES_AUTH_SECRET=$(openssl rand -hex 32) aedes:dev
 ```
 
-Kubernetes manifests are in [`deploy/kubernetes/`](../deploy/kubernetes/); see [Kubernetes](#kubernetes) below.
+Kubernetes manifests are in [`deploy/kubernetes/`](../deploy/kubernetes/), and every release also publishes a Helm chart
+(`oci://ghcr.io/e2bradvisory/charts/aedes`, source in [`deploy/helm/`](../deploy/helm/)); see [Kubernetes](#kubernetes) below.
 
 ## Configuration
 
@@ -768,6 +769,29 @@ the top of each file, edit the marked values, then `kubectl apply -f deploy/kube
   Pod Security level), on the nodes you label: `kubectl label node <node> aedes/turn=true`. Open 3478/udp, 3478/tcp and the
   relay range on those nodes' firewall; NetworkPolicy does not cover it. Behind a 1:1 NAT label exactly one node and set
   `turn-external-ip` in the `aedes-turn-settings` ConfigMap. Put the name browsers use for coturn in `turn.turn_urls`.
+
+### Helm chart
+
+The same deployment is packaged as a Helm chart in [`deploy/helm/`](../deploy/helm/), published by the release workflow
+for every tag as `oci://ghcr.io/e2bradvisory/charts/aedes`, with chart version and `appVersion` equal to the Aedes version
+(so the default image is the image of that release). Everything listed above applies unchanged: one replica, secrets created
+out of band and mounted as files, `config.server.trusted_proxies` to set, coturn optional (`coturn.enabled`) in its own
+namespace.
+
+```sh
+kubectl create namespace aedes
+kubectl label namespace aedes pod-security.kubernetes.io/enforce=restricted
+kubectl -n aedes create secret generic aedes-secrets \
+  --from-literal=auth-secret="$(openssl rand -hex 32)" --from-literal=turn-secret="$(openssl rand -hex 32)"
+helm install aedes oci://ghcr.io/e2bradvisory/charts/aedes --version <version> -n aedes \
+  --set ingress.enabled=true --set ingress.host=meet.example.org \
+  --set-json 'config.server.trusted_proxies=["10.42.0.0/16"]'
+helm test aedes -n aedes
+```
+
+The values (ingress and cert-manager issuer, External Secrets, NetworkPolicy, coturn, the optional secrets of the AI
+providers and integrations, any other key of the configuration under `extraConfig`) are described in
+[`deploy/helm/README.md`](../deploy/helm/README.md) and `helm show values`.
 
 ## Troubleshooting
 

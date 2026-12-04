@@ -1,0 +1,273 @@
+# Default values for aedes.
+# Aedes keeps room state in memory only; replicaCount must stay 1 with Recreate strategy.
+
+replicaCount: 1
+
+image:
+  repository: ghcr.io/e2bradvisory/aedes
+  # Defaults to .Chart.AppVersion if empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+namespace:
+  # Renders the release namespace with the Pod Security labels below. Only for rendered installs that apply the Namespace
+  # object themselves (`helm template | kubectl apply -f -`, Argo CD with CreateNamespace=false). Leave it false with
+  # `helm install`: Helm stores the release record in the namespace before it creates any object, so the namespace must
+  # already exist (`--create-namespace`, then label it: see README.md).
+  create: false
+  labels:
+    app.kubernetes.io/part-of: aedes
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+
+serviceAccount:
+  create: false
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: false
+
+revisionHistoryLimit: 3
+# Must stay above config.server.shutdown_timeout (default 10s).
+terminationGracePeriodSeconds: 15
+goMemLimit: "900MiB"
+compatLegacyEnv: false
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+
+probes:
+  startup:
+    enabled: true
+    periodSeconds: 2
+    failureThreshold: 30
+    timeoutSeconds: 3
+  liveness:
+    enabled: true
+    periodSeconds: 10
+    failureThreshold: 3
+    timeoutSeconds: 3
+  readiness:
+    enabled: true
+    periodSeconds: 5
+    failureThreshold: 2
+    timeoutSeconds: 3
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+secret:
+  # Out-of-band Secret (or target Secret populated by externalSecrets) mounted read-only as *_FILE paths.
+  existingSecret: aedes-secrets
+  mountPath: /run/secrets/aedes
+  # Required by Aedes unless auth.secret is otherwise supplied (must be >= 32 chars).
+  authSecretKey: auth-secret
+  # Mounted when coturn.enabled or config.turn.turn_urls is non-empty (must be >= 32 chars).
+  turnSecretKey: turn-secret
+  # Optional secret keys inside existingSecret (non-empty enables projection and *_FILE env wiring):
+  oidcClientSecretKey: ""
+  webhookSecretKey: ""
+  gifKlipyKey: ""
+  metricsTokenKey: ""
+  slackSigningSecretKey: ""
+  mattermostTokenKey: ""
+  smtpPasswordKey: ""
+  # Map of UPPER_SNAKE provider ID -> key inside existingSecret, e.g.:
+  #   OPENROUTER: openrouter-api-key
+  aiProviderSecretKeys: {}
+
+externalSecrets:
+  enabled: false
+  apiVersion: external-secrets.io/v1
+  refreshInterval: 1h
+  secretStoreRef:
+    name: openbao-central-hub
+    kind: ClusterSecretStore
+  # Defaults to secret.existingSecret if empty.
+  targetName: ""
+  # OpenBao secret path (required when externalSecrets.enabled is true).
+  remoteKey: ""
+  data:
+    - secretKey: auth-secret
+      remoteProperty: auth-secret
+    - secretKey: turn-secret
+      remoteProperty: turn-secret
+
+extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 3000
+  annotations: {}
+
+issuer:
+  create: false
+  # Defaults to "<fullname>-issuer" if empty.
+  name: ""
+  # Issuer or ClusterIssuer (referenced on Ingress when issuer.create or issuer.name is set).
+  kind: Issuer
+  # ACME account e-mail, required when issuer.create is true (Let's Encrypt refuses example.com addresses).
+  email: ""
+  server: https://acme-v02.api.letsencrypt.org/directory
+  # Defaults to issuer name if empty.
+  privateKeySecretName: ""
+  ingressClass: nginx
+
+ingress:
+  enabled: false
+  className: nginx
+  host: meet.example.com
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: "30m"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  tls:
+    enabled: true
+    # Defaults to "<fullname>-tls" if empty.
+    secretName: ""
+
+networkPolicy:
+  enabled: true
+  ingressNamespace: ingress-nginx
+  extraAllowedNamespaces: []
+  extraIngressRules: []
+
+coturn:
+  enabled: false
+  namespace: aedes-turn
+  createNamespace: false
+  revisionHistoryLimit: 3
+  image:
+    repository: coturn/coturn
+    tag: "4.19.2-alpine3.24@sha256:974824bdefa8759b7aa4508daf5066fdd9f5411e925055b6132fb2904aecca01"
+    pullPolicy: IfNotPresent
+  nodeSelector:
+    aedes/turn: "true"
+  tolerations: []
+  existingSecret: aedes-turn-secret
+  turnSecretKey: turn-secret
+  externalIp: ""
+  allowedPeerIp: ""
+  minPort: "49152"
+  maxPort: "65535"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 64Mi
+    limits:
+      cpu: "2"
+      memory: 256Mi
+  turnserverConf: |
+    # coturn configuration for Aedes (the TURN relay of a full-mesh WebRTC deployment).
+    use-auth-secret
+    realm=aedes
+    stale-nonce=600
+    fingerprint
+
+    listening-port=3478
+    no-tls
+
+    # Hardening (SSRF guard matching Aedes policy)
+    no-multicast-peers
+    no-tcp-relay
+    denied-peer-ip=0.0.0.0-0.255.255.255
+    denied-peer-ip=10.0.0.0-10.255.255.255
+    denied-peer-ip=100.64.0.0-100.127.255.255
+    denied-peer-ip=127.0.0.0-127.255.255.255
+    denied-peer-ip=169.254.0.0-169.254.255.255
+    denied-peer-ip=172.16.0.0-172.31.255.255
+    denied-peer-ip=192.0.0.0-192.0.0.255
+    denied-peer-ip=192.0.2.0-192.0.2.255
+    denied-peer-ip=192.88.99.0-192.88.99.255
+    denied-peer-ip=192.168.0.0-192.168.255.255
+    denied-peer-ip=198.18.0.0-198.19.255.255
+    denied-peer-ip=198.51.100.0-198.51.100.255
+    denied-peer-ip=203.0.113.0-203.0.113.255
+    denied-peer-ip=240.0.0.0-255.255.255.255
+    denied-peer-ip=::1
+    denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+    denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+    denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255
+    denied-peer-ip=64:ff9b:1::-64:ff9b:1:ffff:ffff:ffff:ffff:ffff
+    denied-peer-ip=2001:db8::-2001:db8:ffff:ffff:ffff:ffff:ffff:ffff
+    denied-peer-ip=100::-100::ffff:ffff:ffff:ffff
+
+    user-quota=16
+    total-quota=1200
+    max-bps=1000000
+    max-allocate-lifetime=3600
+
+    pidfile=/run/coturn/turnserver.pid
+    userdb=/run/coturn/turndb
+    log-file=stdout
+    simple-log
+
+# Image of the `helm test` pod (wget of /readyz through the Service), pinned by digest.
+tests:
+  image:
+    repository: busybox
+    tag: "1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478"
+    pullPolicy: IfNotPresent
+
+# Structured Aedes server config.yaml rendered into /etc/aedes/config.yaml.
+# Do NOT put secrets here; use secret.existingSecret (*_FILE mounts).
+config:
+  server:
+    listen: ":3000"
+    # When empty and ingress.enabled is true, defaults to "https://<ingress.host>" (or http when tls is disabled).
+    public_url: ""
+    # The pod addresses (CIDR) of YOUR ingress controller, e.g. ["10.42.0.0/16"] on k3s. Empty behind an ingress means
+    # every client looks like the controller: shared per-IP rate limits and a useless http.ip_allow. Do not list ranges
+    # where other workloads run (they could forge X-Forwarded-For); see deploy/kubernetes/config.yaml.
+    trusted_proxies: []
+    shutdown_timeout: 10s
+  http:
+    # Keep empty (or include the node addresses): kubelet probes come from the node and would get 403.
+    ip_allow: []
+  log:
+    level: info
+    format: json
+  turn:
+    stun_urls: []
+    turn_urls: []
+
+# Arbitrary additional Aedes YAML sections merged into config.yaml (see docker/config.example.yaml).
+extraConfig: {}

@@ -5,6 +5,14 @@ All notable changes to Aedes are recorded here, newest first. The format follows
 carries the upgrade note of [the self-hosting guide](docs/self-hosting.md#upgrades-and-restarts): Aedes keeps room state in
 memory, so installing a release restarts the server and ends running meetings.
 
+## [1.20.0] - Unreleased
+
+### Added
+- Helm chart in `deploy/helm/` (server, optional coturn, ingress, cert-manager issuer, External Secrets, NetworkPolicy, `helm test`).
+  The release workflow packages it with chart version and `appVersion` equal to the tag, pushes it to
+  `oci://ghcr.io/<owner>/charts/aedes` after the image, and attaches `aedes-<version>.tgz` to the GitHub Release (covered by
+  `SHA256SUMS`). See [the self-hosting guide](docs/self-hosting.md#helm-chart).
+
 ## [1.19.0] - 2026-12-03
 
 Post-plan release: release automation, visual identity, Italian README.

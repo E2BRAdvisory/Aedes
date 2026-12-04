@@ -1,0 +1,183 @@
+{{- if .Values.coturn.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "aedes.coturnName" . }}-settings
+  namespace: {{ .Values.coturn.namespace }}
+  labels:
+    {{- include "aedes.coturnLabels" . | nindent 4 }}
+data:
+  turn-external-ip: {{ .Values.coturn.externalIp | quote }}
+  turn-allowed-peer-ip: {{ .Values.coturn.allowedPeerIp | quote }}
+  turn-min-port: {{ .Values.coturn.minPort | quote }}
+  turn-max-port: {{ .Values.coturn.maxPort | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "aedes.coturnName" . }}-config
+  namespace: {{ .Values.coturn.namespace }}
+  labels:
+    {{- include "aedes.coturnLabels" . | nindent 4 }}
+data:
+  turnserver.conf: |
+    {{- .Values.coturn.turnserverConf | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "aedes.coturnName" . }}
+  namespace: {{ .Values.coturn.namespace }}
+  labels:
+    {{- include "aedes.coturnLabels" . | nindent 4 }}
+spec:
+  revisionHistoryLimit: {{ .Values.coturn.revisionHistoryLimit }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "aedes.coturnSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aedes.coturnSelectorLabels" . | nindent 8 }}
+        app.kubernetes.io/part-of: aedes
+      annotations:
+        checksum/coturn-config: {{ .Values.coturn.turnserverConf | sha256sum }}
+        checksum/coturn-settings: {{ list .Values.coturn.externalIp .Values.coturn.allowedPeerIp .Values.coturn.minPort .Values.coturn.maxPort | toJson | sha256sum }}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- with .Values.coturn.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.coturn.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 10
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65533
+        fsGroup: 65533
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: coturn
+          image: "{{ .Values.coturn.image.repository }}:{{ .Values.coturn.image.tag }}"
+          imagePullPolicy: {{ .Values.coturn.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              umask 077
+              secret=$(cat /run/secrets/turn/turn-secret)
+              if [ "${#secret}" -lt 32 ]; then
+                echo "coturn: the turn-secret must be at least 32 characters (openssl rand -hex 32)" >&2
+                exit 1
+              fi
+              conf=/run/coturn/turnserver.conf
+              {
+                cat /etc/coturn/turnserver.conf
+                printf 'static-auth-secret=%s\n' "$secret"
+                printf 'min-port=%s\nmax-port=%s\n' "$TURN_MIN_PORT" "$TURN_MAX_PORT"
+                if [ -n "${TURN_EXTERNAL_IP:-}" ]; then printf 'external-ip=%s\n' "$TURN_EXTERNAL_IP"; fi
+                if [ -n "${TURN_ALLOWED_PEER_IP:-}" ]; then printf 'allowed-peer-ip=%s\n' "$TURN_ALLOWED_PEER_IP"; fi
+              } > "$conf"
+              unset secret
+              exec turnserver -c "$conf"
+          env:
+            - name: TURN_EXTERNAL_IP
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "aedes.coturnName" . }}-settings
+                  key: turn-external-ip
+                  optional: true
+            - name: TURN_ALLOWED_PEER_IP
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "aedes.coturnName" . }}-settings
+                  key: turn-allowed-peer-ip
+                  optional: true
+            - name: TURN_MIN_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "aedes.coturnName" . }}-settings
+                  key: turn-min-port
+            - name: TURN_MAX_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "aedes.coturnName" . }}-settings
+                  key: turn-max-port
+          ports:
+            - name: turn-udp
+              containerPort: 3478
+              hostPort: 3478
+              protocol: UDP
+            - name: turn-tcp
+              containerPort: 3478
+              hostPort: 3478
+              protocol: TCP
+          startupProbe:
+            exec:
+              command: [turnutils_stunclient, -p, "3478", 127.0.0.1]
+            periodSeconds: 2
+            failureThreshold: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: [turnutils_stunclient, -p, "3478", 127.0.0.1]
+            periodSeconds: 30
+            failureThreshold: 3
+            timeoutSeconds: 5
+          {{- with .Values.coturn.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65533
+            capabilities:
+              drop: [ALL]
+              add: [NET_BIND_SERVICE]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: config
+              mountPath: /etc/coturn
+              readOnly: true
+            - name: secret
+              mountPath: /run/secrets/turn
+              readOnly: true
+            - name: run
+              mountPath: /run/coturn
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "aedes.coturnName" . }}-config
+            items:
+              - key: turnserver.conf
+                path: turnserver.conf
+        - name: secret
+          secret:
+            secretName: {{ .Values.coturn.existingSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.coturn.turnSecretKey }}
+                path: turn-secret
+        - name: run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
+{{- end }}

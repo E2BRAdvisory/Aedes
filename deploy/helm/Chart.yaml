@@ -1,0 +1,23 @@
+apiVersion: v2
+name: aedes
+description: Self-hosted full-mesh P2P WebRTC video conferencing platform (signaling, rooms, auth, TURN credentials, AI gateway)
+type: application
+# version and appVersion are the Aedes release (release.yml packages the chart with --version/--app-version = the tag);
+# keep them equal to the newest dated version of CHANGELOG.md (checked by backend/helm_chart_test.go).
+version: 1.19.0
+appVersion: "1.19.0"
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/E2BRAdvisory/aedes
+icon: https://raw.githubusercontent.com/E2BRAdvisory/aedes/main/frontend/public/icon-512.png
+sources:
+  - https://github.com/E2BRAdvisory/aedes
+keywords:
+  - webrtc
+  - videoconferencing
+  - aedes
+  - p2p
+annotations:
+  artifacthub.io/license: MIT
+maintainers:
+  - name: E2BR Advisory
+    email: info@e2br-advisory.com

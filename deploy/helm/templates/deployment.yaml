@@ -1,0 +1,215 @@
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- fail "aedes: replicaCount must be <= 1 (room state is in-memory and cannot be shared across pods)" }}
+{{- end }}
+{{- $mountPath := .Values.secret.mountPath | trimSuffix "/" -}}
+{{- $needTurn := eq (include "aedes.needTurnSecret" .) "true" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "aedes.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aedes.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "aedes.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aedes.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (include "aedes.serviceAccountName" .) }}
+      serviceAccountName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      enableServiceLinks: false
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: aedes
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: AEDES_CONFIG
+              value: /etc/aedes/config.yaml
+            - name: AEDES_COMPAT_LEGACY_ENV
+              value: {{ .Values.compatLegacyEnv | quote }}
+            {{- if .Values.goMemLimit }}
+            - name: GOMEMLIMIT
+              value: {{ .Values.goMemLimit | quote }}
+            {{- end }}
+            - name: AEDES_AUTH_SECRET_FILE
+              value: {{ printf "%s/auth-secret" $mountPath }}
+            {{- if $needTurn }}
+            - name: AEDES_TURN_SECRET_FILE
+              value: {{ printf "%s/turn-secret" $mountPath }}
+            {{- end }}
+            {{- if .Values.secret.oidcClientSecretKey }}
+            - name: AEDES_AUTH_OIDC_CLIENT_SECRET_FILE
+              value: {{ printf "%s/oidc-client-secret" $mountPath }}
+            {{- end }}
+            {{- if .Values.secret.webhookSecretKey }}
+            - name: AEDES_WEBHOOK_SECRET_FILE
+              value: {{ printf "%s/webhook-secret" $mountPath }}
+            {{- end }}
+            {{- if .Values.secret.gifKlipyKey }}
+            - name: AEDES_GIF_KLIPY_KEY_FILE
+              value: {{ printf "%s/gif-klipy-key" $mountPath }}
+            {{- end }}
+            {{- if .Values.secret.metricsTokenKey }}
+            - name: AEDES_OBSERVABILITY_METRICS_TOKEN_FILE
+              value: {{ printf "%s/metrics-token" $mountPath }}
+            {{- end }}
+            {{- if .Values.secret.slackSigningSecretKey }}
+            - name: AEDES_INTEGRATIONS_SLACK_SIGNING_SECRET_FILE
+              value: {{ printf "%s/slack-signing-secret" $mountPath }}
+            {{- end }}
+            {{- if .Values.secret.mattermostTokenKey }}
+            - name: AEDES_INTEGRATIONS_MATTERMOST_TOKEN_FILE
+              value: {{ printf "%s/mattermost-token" $mountPath }}
+            {{- end }}
+            {{- if .Values.secret.smtpPasswordKey }}
+            - name: AEDES_NOTIFY_EMAIL_SMTP_PASSWORD_FILE
+              value: {{ printf "%s/smtp-password" $mountPath }}
+            {{- end }}
+            {{- range $id := (keys (.Values.secret.aiProviderSecretKeys | default dict) | sortAlpha) }}
+            - name: {{ printf "AEDES_AI_PROVIDERS_%s_API_KEY_FILE" ($id | upper | replace "-" "_") }}
+              value: {{ printf "%s/ai-%s" $mountPath ($id | lower | replace "_" "-") }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.targetPort }}
+              protocol: TCP
+          {{- if .Values.probes.startup.enabled }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+          {{- end }}
+          {{- if .Values.probes.liveness.enabled }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+          {{- end }}
+          {{- if .Values.probes.readiness.enabled }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/aedes
+              readOnly: true
+            - name: secrets
+              mountPath: {{ $mountPath }}
+              readOnly: true
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "aedes.fullname" . }}-config
+            items:
+              - key: config.yaml
+                path: config.yaml
+        - name: secrets
+          secret:
+            secretName: {{ include "aedes.secretName" . }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.secret.authSecretKey }}
+                path: auth-secret
+              {{- if $needTurn }}
+              - key: {{ .Values.secret.turnSecretKey }}
+                path: turn-secret
+              {{- end }}
+              {{- if .Values.secret.oidcClientSecretKey }}
+              - key: {{ .Values.secret.oidcClientSecretKey }}
+                path: oidc-client-secret
+              {{- end }}
+              {{- if .Values.secret.webhookSecretKey }}
+              - key: {{ .Values.secret.webhookSecretKey }}
+                path: webhook-secret
+              {{- end }}
+              {{- if .Values.secret.gifKlipyKey }}
+              - key: {{ .Values.secret.gifKlipyKey }}
+                path: gif-klipy-key
+              {{- end }}
+              {{- if .Values.secret.metricsTokenKey }}
+              - key: {{ .Values.secret.metricsTokenKey }}
+                path: metrics-token
+              {{- end }}
+              {{- if .Values.secret.slackSigningSecretKey }}
+              - key: {{ .Values.secret.slackSigningSecretKey }}
+                path: slack-signing-secret
+              {{- end }}
+              {{- if .Values.secret.mattermostTokenKey }}
+              - key: {{ .Values.secret.mattermostTokenKey }}
+                path: mattermost-token
+              {{- end }}
+              {{- if .Values.secret.smtpPasswordKey }}
+              - key: {{ .Values.secret.smtpPasswordKey }}
+                path: smtp-password
+              {{- end }}
+              {{- range $id := (keys (.Values.secret.aiProviderSecretKeys | default dict) | sortAlpha) }}
+              - key: {{ index $.Values.secret.aiProviderSecretKeys $id }}
+                path: {{ printf "ai-%s" ($id | lower | replace "_" "-") }}
+              {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

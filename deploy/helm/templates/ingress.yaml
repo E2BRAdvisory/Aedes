@@ -1,0 +1,42 @@
+{{- if .Values.ingress.enabled }}
+{{- $fullName := include "aedes.fullname" . -}}
+{{- $annotations := deepCopy (.Values.ingress.annotations | default dict) -}}
+{{- if or .Values.issuer.create .Values.issuer.name -}}
+  {{- $issuerKey := ternary "cert-manager.io/cluster-issuer" "cert-manager.io/issuer" (eq .Values.issuer.kind "ClusterIssuer") -}}
+  {{- if and (not (hasKey $annotations "cert-manager.io/issuer")) (not (hasKey $annotations "cert-manager.io/cluster-issuer")) -}}
+    {{- $_ := set $annotations $issuerKey (include "aedes.issuerName" .) -}}
+  {{- end -}}
+{{- end -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "aedes.labels" . | nindent 4 }}
+  {{- with $annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ required "ingress.host is required when ingress.enabled is true" .Values.ingress.host }}
+      secretName: {{ include "aedes.tlsSecretName" . }}
+  {{- end }}
+  rules:
+    - host: {{ required "ingress.host is required when ingress.enabled is true" .Values.ingress.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullName }}
+                port:
+                  name: http
+{{- end }}

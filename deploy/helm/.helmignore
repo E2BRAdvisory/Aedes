@@ -1,0 +1,12 @@
+# Files left out of the packaged chart (helm package deploy/helm).
+.DS_Store
+.git/
+.gitignore
+*.tgz
+*.swp
+*.bak
+*.tmp
+*.orig
+*~
+.idea/
+.vscode/
