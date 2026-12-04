@@ -9,8 +9,10 @@
 #   2. frontend  builds the web bundle once, the same steps as docker/Dockerfile (yarn install --immutable, yarn build --no-copy);
 #   3. binaries  linux, darwin and windows on amd64 and arm64 (static, CGO off), the bundle embedded, version and commit stamped;
 #   4. image     docker/Dockerfile for linux/amd64 and linux/arm64, pushed to GHCR as <version>, only after the binaries were built;
-#   5. release   SHA-256 checksums of every archive and the GitHub Release, whose body is the changelog section;
-#   6. latest    the `latest` image tag, moved last: after the binaries, the image AND the release succeeded, and only when the tag
+#   5. chart     the Helm chart of deploy/helm, packaged with version and appVersion = the tag and pushed to GHCR as the OCI
+#                artifact oci://ghcr.io/<owner>/charts/aedes:<version>, only after the image it points at was pushed;
+#   6. release   SHA-256 checksums of every archive (and of the chart package) and the GitHub Release, whose body is the changelog section;
+#   7. latest    the `latest` image tag, moved last: after the binaries, the image AND the release succeeded, and only when the tag
 #                is the highest stable version that exists (a pre-release, or an older tag republished by hand, never moves it).
 #
 # A tag is plain MAJOR.MINOR.PATCH (1.19.0) with an optional pre-release suffix (1.19.0-rc.1); a suffix makes a pre-release: no
@@ -65,6 +67,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       image: ${{ steps.meta.outputs.image }}
+      chart: ${{ steps.meta.outputs.chart }}
       latest: ${{ steps.facts.outputs.latest }}
       commit: ${{ steps.facts.outputs.commit }}
       created: ${{ steps.facts.outputs.created }}
@@ -88,6 +91,8 @@ jobs:
             echo "tag=$tag"
             echo "prerelease=$prerelease"
             echo "image=ghcr.io/${OWNER,,}/aedes"
+            # under charts/: ghcr.io/<owner>/aedes:<version> is the image, the chart must not share its name and tags
+            echo "chart=oci://ghcr.io/${OWNER,,}/charts"
           } >> "$GITHUB_OUTPUT"
 
       # Full history and every tag: the checks below compare the tag with origin/main and with the other tags.
@@ -326,11 +331,74 @@ jobs:
             CREATED=${{ needs.prepare.outputs.created }}
 
   # ---------------------------------------------------------------------------------------------------------------
-  # release: checksums and the GitHub Release. Runs only when the binaries AND the image were built and pushed.
+  # chart: deploy/helm packaged with version and appVersion = the tag (so the default image.tag is the image of this very
+  # release) and pushed as an OCI artifact to oci://ghcr.io/<owner>/charts/aedes. It waits for the image: a chart is never
+  # published before the image it installs. Helm resolves "the newest version" by itself (pre-releases only with --devel),
+  # so there is no `latest` to move for the chart.
+  # ---------------------------------------------------------------------------------------------------------------
+  chart:
+    name: chart
+    needs: [prepare, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          persist-credentials: false
+
+      - name: Setup Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+          checksum-policy: required
+
+      - name: Package the chart
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          mkdir -p dist
+          helm package deploy/helm --version "$TAG" --app-version "$TAG" --destination dist
+          test -s "dist/aedes-$TAG.tgz"
+          # .helmignore keeps editor and OS files out of the package
+          if tar -tzf "dist/aedes-$TAG.tgz" | grep -E '(^|/)\.DS_Store$'; then echo "::error::the chart package contains .DS_Store"; exit 1; fi
+          helm show chart "dist/aedes-$TAG.tgz"
+
+      - name: Push the chart to GHCR
+        id: push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          CHART: ${{ needs.prepare.outputs.chart }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          helm push "dist/aedes-$TAG.tgz" "$CHART" 2>&1 | tee push.log
+          digest="$(sed -n 's/^Digest: *//p' push.log | tail -n 1)"
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::helm push printed no digest"; exit 1; fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          helm registry logout ghcr.io
+
+      - name: Upload the chart package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chart
+          path: dist/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # release: checksums and the GitHub Release. Runs only when the binaries, the image AND the chart were built and pushed.
   # ---------------------------------------------------------------------------------------------------------------
   release:
     name: release
-    needs: [prepare, binaries, image]
+    needs: [prepare, binaries, image, chart]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -343,6 +411,12 @@ jobs:
           merge-multiple: true
           path: dist
 
+      - name: Download the chart package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chart
+          path: dist
+
       - name: Download the release notes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -350,9 +424,13 @@ jobs:
           path: notes
 
       - name: SHA-256 checksums
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           cd dist
-          test "$(ls | wc -l)" -eq 6
+          # six archives and the chart package
+          test "$(ls | wc -l)" -eq 7
+          test -s "aedes-$TAG.tgz"
           sha256sum -- * > SHA256SUMS
           sha256sum --check --strict SHA256SUMS
           cat SHA256SUMS
@@ -366,11 +444,14 @@ jobs:
           LATEST: ${{ needs.prepare.outputs.latest }}
           IMAGE: ${{ needs.prepare.outputs.image }}
           DIGEST: ${{ needs.image.outputs.digest }}
+          CHART: ${{ needs.prepare.outputs.chart }}
+          CHART_DIGEST: ${{ needs.chart.outputs.digest }}
         run: |
           {
             cat notes/notes.md
             printf '\n\n---\n\n'
             printf 'Container image (linux/amd64, linux/arm64): `%s:%s` (`%s`).\n' "$IMAGE" "$TAG" "$DIGEST"
+            printf 'Helm chart: `helm install aedes %s/aedes --version %s` (`%s`; the package is attached too).\n' "$CHART" "$TAG" "$CHART_DIGEST"
             printf 'Binaries: one archive per OS and architecture; verify them with `sha256sum --check SHA256SUMS`.\n'
           } > body.md
           # the "Latest" mark follows the same rule as the image tag: the highest stable version only

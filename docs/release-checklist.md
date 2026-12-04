@@ -161,6 +161,12 @@ docker run --rm aedes:$VERSION --version                                     # a
 docker save aedes:$VERSION | gzip -c | wc -c                                 # compressed size: under 40 MB (41943040)
 docker compose -f docker/docker-compose.yml config -q
 docker compose -f docker/docker-compose.yml -f docker/docker-compose.desktop.yml config -q
+# the Helm chart that release.yml packages (backend/helm_chart_test.go, part of item 1, needs helm on the PATH)
+helm lint --strict deploy/helm
+helm template aedes deploy/helm -n aedes -f <(printf 'ingress: {enabled: true}\ncoturn: {enabled: true}\nissuer: {create: true, email: ops@example.org}\n') \
+  > "$TMPDIR/aedes-chart.yaml"
+(cd "$TMPDIR" && GOTOOLCHAIN=go1.26.11 go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary -skip Issuer aedes-chart.yaml)
+helm package deploy/helm --version $VERSION --app-version $VERSION -d "$TMPDIR" && tar -tzf "$TMPDIR/aedes-$VERSION.tgz"   # no .DS_Store
 # what release.yml will build, without pushing: both architectures (the stages cross-compile, no emulation is needed)
 docker buildx build -f docker/Dockerfile --platform linux/amd64,linux/arm64 \
   --build-arg VERSION=$VERSION --build-arg COMMIT=$COMMIT --build-arg CREATED=$(git log -1 --format=%cI) .
@@ -168,6 +174,7 @@ docker buildx build -f docker/Dockerfile --platform linux/amd64,linux/arm64 \
 
 - [ ] `--version` prints the tag and the commit; the image is under the size limit; the two-architecture build succeeds.
 - [ ] Both compose files validate.
+- [ ] The Helm chart lints strictly, its rendering passes kubeconform, and the package holds only the chart files.
 - [ ] TURN against a real coturn (needs Docker, can run locally): start the stack (on Docker Desktop with
       `-f docker/docker-compose.desktop.yml`, otherwise 3478 is not reachable from the host), then
       `AEDES_TEST_TURN_ADDR=127.0.0.1:3478 AEDES_TEST_TURN_SECRET=<TURN_SECRET of the stack> go -C backend test -race -count=1 -tags integration -run TestCoturnAllocation ./internal/turn/...`
@@ -260,6 +267,9 @@ Where: local.
       The image of item 4 printed `<tag>` for `--version`, and so does a binary built the same way:
       `go -C backend build -ldflags "-X github.com/E2BRAdvisory/aedes/backend/internal/buildinfo.Version=<tag> -X github.com/E2BRAdvisory/aedes/backend/internal/buildinfo.Commit=$(git rev-parse --short=7 HEAD)" -o bin/aedes ./cmd/server && backend/bin/aedes --version`
       (prints `aedes <tag> (<commit>)`; `backend/bin/` is ignored by git).
+- [ ] `deploy/helm/Chart.yaml`: `version` and `appVersion` are `<tag>` (`TestHelmChartVersionFollowsTheChangelog` fails until they
+      match the newest dated section). The workflow packages the chart with the tag anyway; the copy in the repository must
+      install the same image for whoever installs from a checkout.
 - [ ] Protocol version. Compare the signaling message types of the previous release with this one:
 
       ```sh
@@ -303,23 +313,26 @@ The workflow builds and publishes only; it does not test. In order: validates th
 `origin/main`, so tag a commit of `main`, never of a side branch) and extracts the notes from `CHANGELOG.md`; builds the web
 bundle once; builds the server for linux, darwin and windows on amd64 and arm64 with the bundle embedded; builds the image for
 linux/amd64 and linux/arm64 from `docker/Dockerfile` and pushes it to `ghcr.io/<owner>/aedes:<tag>` (only after the binaries
-built); writes `SHA256SUMS` and creates the GitHub Release with the changelog section as its body; and, last, moves `latest`.
+built); packages `deploy/helm` with version and appVersion `<tag>` and pushes it to `oci://ghcr.io/<owner>/charts/aedes` (only
+after the image); writes `SHA256SUMS` and creates the GitHub Release with the changelog section as its body; and, last, moves `latest`.
 `latest` (image tag and the "Latest" mark of the release) goes only to the highest stable version that exists: a pre-release, or
 an older tag republished by hand, never moves it. The commit stamped in the binaries and the image is `git rev-parse --short=7`.
 
 ```sh
-gh release view <tag>                                                        # notes, six archives and SHA256SUMS
+gh release view <tag>                                                        # notes, six archives, the chart package and SHA256SUMS
 mkdir -p /tmp/aedes-release && gh release download <tag> --dir /tmp/aedes-release
 (cd /tmp/aedes-release && shasum -a 256 -c SHA256SUMS)                       # every archive matches
 docker buildx imagetools inspect ghcr.io/<owner>/aedes:<tag>                 # linux/amd64 and linux/arm64
 docker run --rm ghcr.io/<owner>/aedes:<tag> --version                        # aedes <tag> (<commit>)
+helm show chart oci://ghcr.io/<owner>/charts/aedes --version <tag>           # version and appVersion: <tag>
 ```
 
-- [ ] The run is green, the release lists six archives and `SHA256SUMS`, and the checksums verify.
+- [ ] The run is green, the release lists six archives, `aedes-<tag>.tgz` (the chart) and `SHA256SUMS`, and the checksums verify.
+- [ ] `helm show chart` from GHCR prints `<tag>` as version and appVersion.
 - [ ] The image has both architectures, `--version` prints the tag and the commit, and `latest` (image and release mark) points at
       this tag only if it is the highest stable version.
-- [ ] The package `aedes` on GHCR is public (first release only: package settings, visibility), so `docs/self-hosting.md` works
-      without a login.
+- [ ] The packages `aedes` and `charts/aedes` on GHCR are public (first release of each only: package settings, visibility), so
+      `docs/self-hosting.md` works without a login.
 
 If a run fails: a transient failure is re-run (`gh run rerun <id>`, or `gh workflow run release.yml -f tag=<tag>`, which updates
 the release in place). If it failed in `prepare` (missing changelog section) and nothing was published, delete the tag

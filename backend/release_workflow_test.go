@@ -15,7 +15,8 @@ package backend_test
 //   - TestReleaseWorkflowBuildsAndPublishesOnly: no test step, the matrix of binaries, the two-architecture image pushed to GHCR
 //     with the version and commit build arguments only after the binaries, the checksums and the GitHub Release behind the image
 //     and the binaries, the `latest` tag moved last and only for the highest stable version, the tag commit checked against
-//     origin/main, and the release notes taken from the changelog first;
+//     origin/main, and the release notes taken from the changelog first; the Helm chart packaged with the tag as its version
+//     and pushed to GHCR under charts/ only after the image, and attached to the release;
 //   - TestExtractNotes*: the script that turns a CHANGELOG.md section into the release notes (the first step of the workflow);
 //   - TestReleaseDocsReferenceExistingScripts: every scripts/release/ file that the checklist or the workflow names exists.
 
@@ -230,7 +231,7 @@ func TestReleaseWorkflowBuildsAndPublishesOnly(t *testing.T) {
 		}
 	}
 	jobs := relMap(t, doc["jobs"], "jobs")
-	for _, name := range []string{"prepare", "frontend", "binaries", "image", "release"} {
+	for _, name := range []string{"prepare", "frontend", "binaries", "image", "chart", "release"} {
 		if _, ok := jobs[name]; !ok {
 			t.Errorf("job %q is missing", name)
 		}
@@ -252,6 +253,11 @@ func TestReleaseWorkflowBuildsAndPublishesOnly(t *testing.T) {
 		"--short=7",                             // the commit stamped in the binaries and in the image
 		"sort -V",                               // latest only for the highest stable version
 		"docker buildx imagetools create",       // latest is a registry-side tag of the pushed image
+		"helm package deploy/helm",              // the chart of the repository ...
+		`--version "$TAG" --app-version "$TAG"`, // ... with the version of the release, so image.tag defaults to its image
+		"helm push",                             // pushed as an OCI artifact
+		"/charts\"",                             // under charts/: ghcr.io/<owner>/aedes is the image
+		"-eq 7",                                 // six archives and the chart package in the release
 	} {
 		if !strings.Contains(strings.ReplaceAll(code, "[linux, darwin, windows]", "linux, darwin, windows"), want) {
 			t.Errorf("the workflow lacks %q", want)
@@ -259,10 +265,10 @@ func TestReleaseWorkflowBuildsAndPublishesOnly(t *testing.T) {
 	}
 	// the release is published only after the binaries AND the image exist; nothing is built before the notes are known
 	rel := relMap(t, jobs["release"], "job release")
-	if needs := relNeeds(rel["needs"]); !needs["prepare"] || !needs["binaries"] || !needs["image"] {
-		t.Errorf("release needs %v, want prepare, binaries and image", needs)
+	if needs := relNeeds(rel["needs"]); !needs["prepare"] || !needs["binaries"] || !needs["image"] || !needs["chart"] {
+		t.Errorf("release needs %v, want prepare, binaries, image and chart", needs)
 	}
-	for _, name := range []string{"frontend", "binaries", "image"} {
+	for _, name := range []string{"frontend", "binaries", "image", "chart"} {
 		if needs := relNeeds(relMap(t, jobs[name], "job "+name)["needs"]); !needs["prepare"] {
 			t.Errorf("job %s does not wait for prepare (the changelog section is checked there)", name)
 		}
@@ -270,6 +276,10 @@ func TestReleaseWorkflowBuildsAndPublishesOnly(t *testing.T) {
 	// nothing is pushed to the registry for a tag whose binaries do not build
 	if needs := relNeeds(relMap(t, jobs["image"], "job image")["needs"]); !needs["binaries"] {
 		t.Error("the image job does not wait for the binaries")
+	}
+	// a chart is never published before the image it installs
+	if needs := relNeeds(relMap(t, jobs["chart"], "job chart")["needs"]); !needs["image"] {
+		t.Error("the chart job does not wait for the image")
 	}
 	// `latest` moves last (after the release exists) and only when prepare says the tag is the highest stable version
 	latest := relMap(t, jobs["latest"], "job latest")
